@@ -6,6 +6,8 @@ extends Control
 signal tool_selected(kind: String, id: String)
 signal tool_deselected()
 signal rect_mode_changed(on: bool)
+## Variação de cor escolhida nas amostras (0 = original).
+signal variant_selected(index: int)
 signal action_pressed(action: String)
 
 const BAR_HEIGHT := 190
@@ -27,6 +29,9 @@ func _init() -> void:
 var _status: Label
 var _rect_switch: Control # interruptor Individual | Área (só para piso/chão)
 var _switch_buttons: Array = [] # [botão "Individual", botão "Área"]
+var _swatch_panel: PanelContainer # amostras de cor do item escolhido (estilo The Sims)
+var _swatch_row: HBoxContainer
+var _last_variant := {} # "tipo:id" -> última variação escolhida
 var _tool_allows_rect := false
 var _in_3d := false
 var _buttons := {}    # "tipo:id" -> botões (um item pode aparecer em mais de uma sub-aba)
@@ -39,6 +44,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE # cliques passam para a grade
 	_build_top_menu()
+	_build_swatches() # antes da barra: o primeiro botão já nasce marcado
 	_build_bottom_bar()
 	_build_hint()
 
@@ -53,6 +59,7 @@ func clear_selection() -> void:
 # Ao trocar de botão o antigo desliga antes do novo ligar; só avisa se nada ficou marcado.
 func _check_deselected() -> void:
 	if _group.get_pressed_button() == null:
+		_swatch_panel.hide()
 		tool_deselected.emit()
 
 
@@ -71,6 +78,82 @@ func set_3d_mode(on: bool) -> void:
 	_in_3d = on
 	_update_rect_visibility()
 	_hint.visible = on
+
+
+# ---------- Amostras de cor (variações) ----------
+
+func _build_swatches() -> void:
+	_swatch_panel = PanelContainer.new()
+	_swatch_panel.visible = false
+	add_child(_swatch_panel)
+	_swatch_panel.position = Vector2(8, 720 - BAR_HEIGHT - 46) # logo acima da barra de baixo
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	_swatch_panel.add_child(hb)
+	var lbl := Label.new()
+	lbl.text = "Cores:"
+	lbl.add_theme_font_size_override("font_size", 12)
+	hb.add_child(lbl)
+	_swatch_row = HBoxContainer.new()
+	_swatch_row.add_theme_constant_override("separation", 6)
+	hb.add_child(_swatch_row)
+
+
+## Mostra as variações do item escolhido como bolinhas de cor; some se ele não tiver variações.
+func _show_swatches(kind: String, id: String) -> void:
+	var vs: Array = []
+	match kind:
+		"object":
+			vs = Catalog.variants(id)
+		"floor", "ground":
+			vs = Catalog.surface_variants(kind, id)
+	for c in _swatch_row.get_children():
+		_swatch_row.remove_child(c)
+		c.queue_free()
+	if vs.size() <= 1:
+		_swatch_panel.hide()
+		return
+	var key := kind + ":" + id
+	var group := ButtonGroup.new()
+	var buttons: Array = []
+	for i in vs.size():
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = group
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(28, 28)
+		b.tooltip_text = vs[i][0]
+		var base := Color(vs[i][1])
+		b.add_theme_stylebox_override("normal", _swatch_style(base, false))
+		b.add_theme_stylebox_override("hover", _swatch_style(base.lightened(0.1), false))
+		b.add_theme_stylebox_override("pressed", _swatch_style(base, true))
+		b.add_theme_stylebox_override("hover_pressed", _swatch_style(base, true))
+		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		if vs[i][2] != "": # segunda cor (madeira, tampo...) num cantinho
+			var dot := ColorRect.new()
+			dot.color = Color(vs[i][2])
+			dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			dot.position = Vector2(15, 15)
+			dot.size = Vector2(9, 9)
+			b.add_child(dot)
+		b.toggled.connect(func(on):
+			if on:
+				_last_variant[key] = i
+				variant_selected.emit(i))
+		_swatch_row.add_child(b)
+		buttons.append(b)
+	_swatch_panel.show()
+	_swatch_panel.reset_size()
+	buttons[clampi(_last_variant.get(key, 0), 0, buttons.size() - 1)].button_pressed = true
+
+
+func _swatch_style(c: Color, selected: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = c
+	sb.set_corner_radius_all(14)
+	sb.set_border_width_all(3 if selected else 1)
+	sb.border_color = Color.WHITE if selected else Color(0, 0, 0, 0.5)
+	return sb
 
 
 ## Itens que precisam de miniatura: lista de [tipo, id].
@@ -203,21 +286,21 @@ func _build_bottom_bar() -> void:
 		["wall", "door_linked", "Porta conexa", "8a5a2b"],
 		["wall", "window_linked", "Janela conexa", "8fd3ff"],
 		["wall", "half_wall", "Meia parede", "8b909a"],
+		["wall", "high_wall", "Muro alto", "33363d"],
 		["wall", "fence", "Cerca", "a07a4a"],
 		["wall", "gate", "Portão", "c9a46b"],
 	], true)
 
-	var grounds := []
-	for id in Catalog.GROUNDS:
-		grounds.append(["ground", id, Catalog.GROUNDS[id]["name"], Catalog.GROUNDS[id]["color"]])
+	var grounds := [] # um botão por família; as variações ficam nas amostras de cor
+	for f in Catalog.GROUND_FAMILIES:
+		grounds.append(["ground", f["id"], f["name"], f["variants"][0][1]])
 	_tab(tabs, "Chão", grounds)
 
 	var floors := {}
-	for id in Catalog.FLOORS:
-		var f: Dictionary = Catalog.FLOORS[id]
+	for f in Catalog.FLOOR_FAMILIES:
 		if not floors.has(f["cat"]):
 			floors[f["cat"]] = []
-		floors[f["cat"]].append(["floor", id, f["name"], f["color"]])
+		floors[f["cat"]].append(["floor", f["id"], f["name"], f["variants"][0][1]])
 	_nested_tab(tabs, "Pisos", Catalog.FLOOR_CATEGORIES, floors)
 
 	var objs := {}
@@ -309,6 +392,7 @@ func _tab(tabs: Control, title: String, items: Array, select_first := false) -> 
 		b.toggled.connect(func(on):
 			if on:
 				tool_selected.emit(it[0], it[1])
+				_show_swatches(it[0], it[1])
 			else:
 				_check_deselected.call_deferred())
 		row.add_child(b)

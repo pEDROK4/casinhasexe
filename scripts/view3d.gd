@@ -23,6 +23,7 @@ const SOIL_COL := Color("5b4636")
 const POOL_RIM := Color("e3e6e8")
 
 const HALF_H := 0.8
+const HIGH_H := 2.6 # muro alto
 const FENCE_H := 0.95
 const WOOD_COL := Color("a8814f")
 const CAP_COL := Color("a9a193")
@@ -384,8 +385,8 @@ func _edge(e: Vector3i, id: String) -> void:
 	var ax := Vector3.RIGHT if horiz else Vector3.BACK
 	var o := Vector3(e.x, 0, e.y)
 	var t := WALL_T
-	if id == "wall" or id == "half_wall":
-		var wh := WALL_H if id == "wall" else HALF_H
+	if id == "wall" or id == "half_wall" or id == "high_wall":
+		var wh: float = {"wall": WALL_H, "half_wall": HALF_H, "high_wall": HIGH_H}[id]
 		_box(o + ax * 0.5 + Vector3.UP * wh / 2.0, _sz(horiz, 1.0 + t, wh, t), WALL_COL)
 		_box(o + ax * 0.5 + Vector3.UP * (wh + 0.02), _sz(horiz, 1.0 + t + 0.02, 0.04, t + 0.05), CAP_COL)   # capa
 		_box(o + ax * 0.5 + Vector3.UP * 0.06, _sz(horiz, 1.0 + t + 0.02, 0.12, t + 0.04), SKIRT_COL)       # rodapé
@@ -454,7 +455,7 @@ func _fence_edge(o: Vector3, ax: Vector3, horiz: bool, gate: bool) -> void:
 func _build_objects() -> void:
 	for o in data.objects:
 		var xf := object_xf(o["type"], o["pos"], o["rot"])
-		for part in Models.parts(o["type"]):
+		for part in Models.parts_v(o["type"], int(o.get("var", 0))):
 			_box_in(xf, part[0], part[1], part[2])
 
 

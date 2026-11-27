@@ -90,7 +90,7 @@ func _spec(kind: String, id: String) -> Dictionary:
 ## Trecho de aresta que mostra o item em contexto (portas/janelas entre paredes, etc.).
 func _wall_row(id: String) -> Array:
 	match id:
-		"wall", "half_wall", "fence":
+		"wall", "half_wall", "high_wall", "fence":
 			return [id, id, id]
 		"gate":
 			return ["fence", "gate", "fence"]

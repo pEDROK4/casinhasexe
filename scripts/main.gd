@@ -10,6 +10,8 @@ var history := History.new()
 
 var tool_kind := "wall"
 var tool_id := "wall"
+var tool_base := "wall" # id do botão escolhido (família, no caso de pisos/chão)
+var tool_var := 0        # variação de cor escolhida nas amostras
 var rot := 0
 var painting := false
 var erasing := false
@@ -63,6 +65,7 @@ func _ready() -> void:
 	layer.add_child(palette)
 	palette.tool_selected.connect(_on_tool_selected)
 	palette.tool_deselected.connect(_on_tool_deselected)
+	palette.variant_selected.connect(_on_variant_selected)
 	palette.rect_mode_changed.connect(func(on): rect_mode = on)
 	palette.action_pressed.connect(_on_action)
 	_save_dialog = _make_dialog(FileDialog.FILE_MODE_SAVE_FILE, "Salvar casa")
@@ -173,7 +176,7 @@ func _mouse_cell() -> Vector2i:
 ## Depois da primeira coisa apagada, o resto do traçado só apaga coisas do mesmo tipo
 ## (assim um clique no vasinho não leva a mesa embaixo, nem a parede atrás do quadro).
 func _erase(pf: Vector2) -> void:
-	var order := ["pick", "edge", "tile"] if mode_3d else ["wall", "edge", "surface", "floor", "tile"]
+	var order := ["pick", "edge", "tile"] if mode_3d else ["wall", "edge", "surface", "floor", "rug", "tile"]
 	for k in order:
 		match k:
 			"pick":
@@ -184,7 +187,7 @@ func _erase(pf: Vector2) -> void:
 						erase_lock = layer
 						data.remove_object(oi)
 						return
-			"wall", "surface", "floor":
+			"wall", "surface", "floor", "rug":
 				if erase_lock != "" and erase_lock != k:
 					continue
 				var oi := data.object_index_at_point(pf, [k])
@@ -225,7 +228,7 @@ func _move_begin(pf: Vector2) -> void:
 	if mode_3d:
 		i = view3d.pick_object()
 	else: # no 2D: o que está na parede, depois o que está em cima, depois o chão
-		for layer in ["wall", "surface", "floor"]:
+		for layer in ["wall", "surface", "floor", "rug"]:
 			i = data.object_index_at_point(pf, [layer])
 			if i >= 0:
 				break
@@ -255,7 +258,7 @@ func _move_end(pf: Vector2) -> void:
 	var pl := _placement(pf, held_type, held_rot)
 	var pos: Vector2i = pl[0]
 	var r: int = pl[1]
-	if data.place_object(held_type, pos, r):
+	if data.place_object(held_type, pos, r, int(held_orig.get("var", 0))):
 		var c0 := _rect_center(held_type, held_orig["pos"], held_orig["rot"])
 		var c1 := _rect_center(held_type, pos, r)
 		var dr: int = r - int(held_orig["rot"])
@@ -263,7 +266,7 @@ func _move_end(pf: Vector2) -> void:
 			var nc := c1 + (_rect_center(ch["type"], ch["pos"], ch["rot"]) - c0).rotated(deg_to_rad(dr))
 			var nrot := posmod(int(ch["rot"]) + dr, 360)
 			var sz := Vector2(BuildData.object_rect(ch["type"], Vector2i.ZERO, nrot).size)
-			data.force_place(ch["type"], Vector2i((nc * BuildData.SUB - sz / 2.0).round()), nrot)
+			data.force_place(ch["type"], Vector2i((nc * BuildData.SUB - sz / 2.0).round()), nrot, int(ch.get("var", 0)))
 		held_type = ""
 		held_orig = {}
 		held_children = []
@@ -278,9 +281,9 @@ func _move_end(pf: Vector2) -> void:
 
 ## Devolve o móvel segurado (e o que estava em cima) para onde estava.
 func _restore_held() -> void:
-	data.force_place(held_type, held_orig["pos"], held_orig["rot"])
+	data.force_place(held_type, held_orig["pos"], held_orig["rot"], int(held_orig.get("var", 0)))
 	for ch in held_children:
-		data.force_place(ch["type"], ch["pos"], ch["rot"])
+		data.force_place(ch["type"], ch["pos"], ch["rot"], int(ch.get("var", 0)))
 	held_type = ""
 	held_orig = {}
 	held_children = []
@@ -511,7 +514,7 @@ func _apply(pf: Vector2) -> void:
 		var pl := _placement(pf, tool_id, rot)
 		var opos: Vector2i = pl[0]
 		var orot: int = pl[1]
-		if not data.place_object(tool_id, opos, orot):
+		if not data.place_object(tool_id, opos, orot, tool_var):
 			var why := data.object_rule_error(tool_id, opos, orot)
 			if why != "":
 				palette.set_status(why)
@@ -540,6 +543,7 @@ func _refresh_cursor() -> void:
 		pt = held_type
 		pr = held_rot
 	view.preview_type = pt
+	view.preview_var = int(held_orig.get("var", 0)) if held_type != "" else tool_var
 	view.preview_rot = pr
 	if pt != "":
 		var pl := _placement(_mouse_cellf(), pt, pr)
@@ -566,10 +570,22 @@ func _refresh_cursor() -> void:
 func _on_tool_selected(kind: String, id: String) -> void:
 	tool_kind = kind
 	tool_id = id
+	tool_base = id
+	tool_var = 0 # a paleta manda a variação lembrada logo em seguida
 	view.show_grid = kind == "floor" or kind == "ground" or kind == "wall"
 	palette.set_rect_option(kind == "floor" or kind == "ground")
 	_refresh_cursor()
 	_update_status()
+
+
+## Amostra de cor escolhida: piso/chão vira o id da variação; móvel guarda o índice.
+func _on_variant_selected(i: int) -> void:
+	match tool_kind:
+		"floor", "ground":
+			tool_id = Catalog.surface_id(tool_base, i)
+		"object":
+			tool_var = i
+	_refresh_cursor()
 
 
 func _on_tool_deselected() -> void:

@@ -18,6 +18,8 @@ var floors: Array = []   # pisos por cima do chão ("" = sem piso)
 var hwalls: Array = []
 var vwalls: Array = []
 const NO_EDGE := Vector3i(-1, -1, -1)
+## Paredes que seguram itens de parede (quadro, TV...): a parede comum e o muro alto.
+const SOLID_WALLS := ["wall", "high_wall"]
 ## Móveis: lista de {type: String, pos: Vector2i, rot: int}.
 ## `pos` é o canto superior esquerdo em 1/SUB de tile (SUB=4 -> passos de 1/4 de tile).
 var objects: Array = []
@@ -114,8 +116,8 @@ func set_floor(c: Vector2i, id: String) -> void:
 ## Regras: porta/janela não entram em meia parede nem cerca; portão só em cerca.
 func wall_rule_error(e: Vector3i, id: String) -> String:
 	var cur := get_wall_edge(e)
-	if id in ["door", "window", "door_linked", "window_linked"] and cur in ["half_wall", "fence", "gate"]:
-		return "Meia parede e cerca não aceitam porta nem janela."
+	if id in ["door", "window", "door_linked", "window_linked"] and cur in ["half_wall", "fence", "gate", "high_wall"]:
+		return "Meia parede, muro alto e cerca não aceitam porta nem janela."
 	if id == "gate" and cur != "fence" and cur != "gate":
 		return "O portão só pode ser colocado em uma cerca."
 	return ""
@@ -132,10 +134,11 @@ func set_wall_edge(e: Vector3i, id: String) -> void:
 	drop_unsupported() # itens presos numa parede que deixou de existir
 
 
-func place_object(type: String, pos: Vector2i, rot: int) -> bool:
+## v = variação de cor (0 = original). Ela não muda tamanho nem regras, só a aparência.
+func place_object(type: String, pos: Vector2i, rot: int, v := 0) -> bool:
 	if not can_place_object(type, pos, rot):
 		return false
-	objects.append({"type": type, "pos": pos, "rot": rot})
+	objects.append({"type": type, "pos": pos, "rot": rot, "var": v})
 	changed.emit()
 	return true
 
@@ -219,8 +222,8 @@ func _cells_in(r: Rect2i) -> Array[Vector2i]:
 
 
 ## Coloca sem checar regras (usado para devolver um móvel ao lugar original).
-func force_place(type: String, pos: Vector2i, rot: int) -> void:
-	objects.append({"type": type, "pos": pos, "rot": rot})
+func force_place(type: String, pos: Vector2i, rot: int, v := 0) -> void:
+	objects.append({"type": type, "pos": pos, "rot": rot, "var": v})
 	changed.emit()
 
 
@@ -234,6 +237,8 @@ func erase_at_point(pf: Vector2) -> void:
 	var oi := object_index_at_point(pf, ["surface"]) # o que está em cima sai primeiro
 	if oi < 0:
 		oi = object_index_at_point(pf, ["floor"])
+	if oi < 0:
+		oi = object_index_at_point(pf, ["rug"]) # o tapete por último
 	if oi >= 0:
 		remove_object(oi)
 		return
@@ -302,7 +307,7 @@ func _wall_rule(type: String, pos: Vector2i, rot: int) -> String:
 	var a1 := ceili((r.end.x if horiz else r.end.y) / float(SUB)) - 1
 	for a in range(a0, a1 + 1):
 		var e := Vector3i(a, l, 0) if horiz else Vector3i(l, a, 1)
-		if get_wall_edge(e) != "wall":
+		if not get_wall_edge(e) in SOLID_WALLS:
 			return msg
 	return ""
 
@@ -317,7 +322,7 @@ func nearest_wall_edge(p: Vector2, max_dist := 1.0) -> Vector3i:
 	for y in range(cy - 1, cy + 3):
 		for x in range(cx - 1, cx + 2): # arestas horizontais (linha y, de x a x+1)
 			var e := Vector3i(x, y, 0)
-			if get_wall_edge(e) == "wall":
+			if get_wall_edge(e) in SOLID_WALLS:
 				var dd := p.distance_to(Vector2(clampf(p.x, x, x + 1), y))
 				if dd < best_d:
 					best_d = dd
@@ -325,7 +330,7 @@ func nearest_wall_edge(p: Vector2, max_dist := 1.0) -> Vector3i:
 	for y in range(cy - 1, cy + 2):
 		for x in range(cx - 1, cx + 3): # arestas verticais (linha x, de y a y+1)
 			var e := Vector3i(x, y, 1)
-			if get_wall_edge(e) == "wall":
+			if get_wall_edge(e) in SOLID_WALLS:
 				var dd := p.distance_to(Vector2(x, clampf(p.y, y, y + 1)))
 				if dd < best_d:
 					best_d = dd
@@ -418,7 +423,10 @@ static func object_rect(type: String, pos: Vector2i, rot: int) -> Rect2i:
 func to_json() -> String:
 	var objs := []
 	for o in objects:
-		objs.append({"type": o["type"], "x": o["pos"].x, "y": o["pos"].y, "rot": o["rot"]})
+		var od := {"type": o["type"], "x": o["pos"].x, "y": o["pos"].y, "rot": o["rot"]}
+		if int(o.get("var", 0)) > 0:
+			od["v"] = int(o["var"]) # variação de cor (só grava quando não é a original)
+		objs.append(od)
 	return JSON.stringify({
 		"version": 4, "cols": cols, "rows": rows,
 		"ground": ground, "floors": floors, "hwalls": hwalls, "vwalls": vwalls, "objects": objs,
@@ -467,7 +475,10 @@ func load_json(text: String) -> bool:
 			var rot := int(o["rot"])
 			var r := object_rect(o["type"], pos, rot)
 			if r.position.x >= 0 and r.position.y >= 0 and r.end.x <= cols * SUB and r.end.y <= rows * SUB:
-				objects.append({"type": o["type"], "pos": pos, "rot": rot})
+				var v := int(o.get("v", 0))
+				if v < 0 or v >= Catalog.variants(o["type"]).size():
+					v = 0
+				objects.append({"type": o["type"], "pos": pos, "rot": rot, "var": v})
 	changed.emit()
 	return true
 

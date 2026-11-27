@@ -28,6 +28,7 @@ var hover_vertex := Vector2i(-1, -1)      # canto da grade sob o cursor (ferrame
 var preview_type := ""
 var preview_pos := Vector2i.ZERO # em 1/SUB de tile
 var preview_rot := 0
+var preview_var := 0 # variação de cor do móvel em prévia
 
 
 func _ready() -> void:
@@ -74,14 +75,14 @@ func _draw() -> void:
 	ci.draw_rect(Rect2(Vector2.ZERO, Vector2(data.cols, data.rows) * cell_size), Color(0.2, 0.32, 0.16, 0.7), false, 2.0)
 	_draw_pool_rims()
 	# ordem: móveis de chão, o que está em cima deles, paredes, e o que está preso nas paredes
-	for layer in ["floor", "surface"]:
+	for layer in ["rug", "floor", "surface"]: # tapete por baixo de tudo
 		for o in data.objects:
 			if Catalog.mount(o["type"]) == layer:
-				_draw_object(o["type"], o["pos"], o["rot"], 1.0)
+				_draw_object(o["type"], o["pos"], o["rot"], 1.0, int(o.get("var", 0)))
 	_draw_walls()
 	for o in data.objects:
 		if Catalog.mount(o["type"]) == "wall":
-			_draw_object(o["type"], o["pos"], o["rot"], 1.0)
+			_draw_object(o["type"], o["pos"], o["rot"], 1.0, int(o.get("var", 0)))
 
 
 ## Desenha o chão base (ground=true) ou os pisos (ground=false).
@@ -97,27 +98,81 @@ func _draw_layer(ground: bool) -> void:
 			var r := Rect2(Vector2(x, y) * s, Vector2(s, s))
 			var line := Color.html(def["line"])
 			ci.draw_rect(r, Color.html(def["color"]))
-			match id:
-				"madeira", "deck":
-					ci.draw_line(r.position + Vector2(0, s * 0.5), r.position + Vector2(s, s * 0.5), line, 1.0)
-				"azulejo", "calcada":
-					ci.draw_rect(r.grow(-0.5), line, false, 1.0)
-				"cimento", "cascalho":
-					ci.draw_rect(Rect2(r.position + Vector2(8, 10), Vector2(2, 2)), line)
-					ci.draw_rect(Rect2(r.position + Vector2(26, 28), Vector2(2, 2)), line)
-				"piscina":
-					for k in [0.3, 0.65]:
-						ci.draw_line(r.position + Vector2(s * 0.15, s * k), r.position + Vector2(s * 0.45, s * k - 3), line, 1.5)
-						ci.draw_line(r.position + Vector2(s * 0.45, s * k - 3), r.position + Vector2(s * 0.85, s * k), line, 1.5)
-				"terra":
-					ci.draw_rect(Rect2(r.position + Vector2(9, 21), Vector2(3, 2)), line)
-					ci.draw_rect(Rect2(r.position + Vector2(24, 8), Vector2(3, 2)), line)
-				"areia":
-					ci.draw_rect(Rect2(r.position + Vector2(12, 24), Vector2(2, 2)), line)
-					ci.draw_rect(Rect2(r.position + Vector2(25, 10), Vector2(2, 2)), line)
-				"grama":
-					ci.draw_rect(Rect2(r.position + Vector2(10, 12), Vector2(2, 5)), line)
-					ci.draw_rect(Rect2(r.position + Vector2(27, 26), Vector2(2, 5)), line)
+			_draw_pattern(def["pattern"], r, s, x, y, line)
+
+
+## Desenho de cada tipo de piso/chão dentro de uma célula r (s = tamanho da célula).
+func _draw_pattern(pattern: String, r: Rect2, s: float, x: int, y: int, line: Color) -> void:
+	var o := r.position
+	match pattern:
+		"planks": # tábuas, com a emenda alternando de lugar
+			ci.draw_line(o + Vector2(0, s * 0.5), o + Vector2(s, s * 0.5), line, 1.0)
+			var j := s * (0.3 if (x + y) % 2 == 0 else 0.7)
+			ci.draw_line(o + Vector2(j, 0), o + Vector2(j, s * 0.5), line, 1.0)
+			ci.draw_line(o + Vector2(s - j, s * 0.5), o + Vector2(s - j, s), line, 1.0)
+		"parquet": # tacos: as tirinhas mudam de direção de célula em célula
+			for k in [1, 2]:
+				if (x + y) % 2 == 0:
+					ci.draw_line(o + Vector2(s * k / 3.0, 0), o + Vector2(s * k / 3.0, s), line, 1.0)
+				else:
+					ci.draw_line(o + Vector2(0, s * k / 3.0), o + Vector2(s, s * k / 3.0), line, 1.0)
+			ci.draw_rect(r.grow(-0.5), line, false, 1.0)
+		"grid":
+			ci.draw_rect(r.grow(-0.5), line, false, 1.0)
+		"bigtile": # placas grandes de 2x2 células
+			if x % 2 == 0:
+				ci.draw_line(o, o + Vector2(0, s), line, 1.0)
+			if y % 2 == 0:
+				ci.draw_line(o, o + Vector2(s, 0), line, 1.0)
+		"marble": # veios que variam de célula para célula
+			var a := s * (0.15 + ((x * 7 + y * 3) % 5) * 0.15)
+			var b := s * (0.2 + ((x * 3 + y * 5) % 4) * 0.2)
+			ci.draw_line(o + Vector2(0, a), o + Vector2(s * 0.5, (a + b) * 0.5 + s * 0.1), line, 1.0)
+			ci.draw_line(o + Vector2(s * 0.5, (a + b) * 0.5 + s * 0.1), o + Vector2(s, b), line, 1.0)
+		"hydraulic": # ladrilho: losango no meio e cantinhos
+			ci.draw_colored_polygon(PackedVector2Array([o + Vector2(s * 0.5, s * 0.18), o + Vector2(s * 0.82, s * 0.5),
+				o + Vector2(s * 0.5, s * 0.82), o + Vector2(s * 0.18, s * 0.5)]), line)
+			for cc in [Vector2.ZERO, Vector2(s, 0), Vector2(0, s), Vector2(s, s)]:
+				ci.draw_circle(o + cc, s * 0.14, line)
+			ci.draw_rect(r.grow(-0.5), line.lerp(Color.WHITE, 0.5), false, 1.0)
+		"mosaic": # pastilhas: grade 3x3
+			for k in [1, 2]:
+				ci.draw_line(o + Vector2(s * k / 3.0, 0), o + Vector2(s * k / 3.0, s), line, 1.0)
+				ci.draw_line(o + Vector2(0, s * k / 3.0), o + Vector2(s, s * k / 3.0), line, 1.0)
+			ci.draw_rect(r.grow(-0.5), line, false, 1.0)
+		"stones": # pedras irregulares
+			ci.draw_polyline(PackedVector2Array([o + Vector2(0, s * 0.42), o + Vector2(s * 0.55, s * 0.36), o + Vector2(s, s * 0.5)]), line, 1.0)
+			ci.draw_line(o + Vector2(s * 0.5, 0), o + Vector2(s * 0.46, s * 0.37), line, 1.0)
+			ci.draw_line(o + Vector2(s * 0.3, s * 0.4), o + Vector2(s * 0.36, s), line, 1.0)
+			ci.draw_line(o + Vector2(s * 0.75, s * 0.45), o + Vector2(s * 0.7, s), line, 1.0)
+		"waves": # pedra portuguesa: ondas
+			var pts := PackedVector2Array()
+			var ph := 0.0 if y % 2 == 0 else PI
+			for k in 9:
+				var t := k / 8.0
+				pts.append(o + Vector2(s * t, s * 0.5 + sin(t * TAU + ph) * s * 0.22))
+			ci.draw_polyline(pts, line, 2.0)
+		"dots":
+			ci.draw_rect(Rect2(o + Vector2(s * 0.27, s * 0.33), Vector2(2, 2)), line)
+			ci.draw_rect(Rect2(o + Vector2(s * 0.87, s * 0.93), Vector2(2, 2)), line)
+		"gravel": # brita: muitos pontinhos
+			for k in 7:
+				var px := float((x * 13 + y * 7 + k * 11) % 27 + 2)
+				var py := float((x * 5 + y * 17 + k * 19) % 27 + 2)
+				ci.draw_rect(Rect2(o + Vector2(px, py) * s / 30.0, Vector2(2, 2)), line)
+		"water":
+			for k in [0.3, 0.65]:
+				ci.draw_line(o + Vector2(s * 0.15, s * k), o + Vector2(s * 0.45, s * k - 3), line, 1.5)
+				ci.draw_line(o + Vector2(s * 0.45, s * k - 3), o + Vector2(s * 0.85, s * k), line, 1.5)
+		"soil":
+			ci.draw_rect(Rect2(o + Vector2(s * 0.3, s * 0.7), Vector2(3, 2)), line)
+			ci.draw_rect(Rect2(o + Vector2(s * 0.8, s * 0.27), Vector2(3, 2)), line)
+		"sand":
+			ci.draw_rect(Rect2(o + Vector2(s * 0.4, s * 0.8), Vector2(2, 2)), line)
+			ci.draw_rect(Rect2(o + Vector2(s * 0.83, s * 0.33), Vector2(2, 2)), line)
+		"grass":
+			ci.draw_rect(Rect2(o + Vector2(s * 0.33, s * 0.4), Vector2(2, 5)), line)
+			ci.draw_rect(Rect2(o + Vector2(s * 0.9, s * 0.87), Vector2(2, 5)), line)
 
 
 ## Borda da piscina: aparece sozinha onde um tile de piscina encosta num que não é.
@@ -165,6 +220,7 @@ func _draw_walls() -> void:
 
 
 const HALF_COL := Color(0.55, 0.57, 0.62)
+const HIGH_COL := Color(0.2, 0.21, 0.24)
 const FENCE_COL := Color(0.63, 0.48, 0.29)
 const GATE_COL := Color(0.79, 0.64, 0.42)
 
@@ -215,6 +271,10 @@ func _draw_edge_wall(e: Vector3i, id: String) -> void:
 		return
 	if id == "wall":
 		ci.draw_rect(Rect2(-th / 2, -th / 2, s + th, th), WALL)
+	elif id == "high_wall": # muro alto: mais grosso e mais escuro, com uma linha no meio
+		var th2 := th * 1.4
+		ci.draw_rect(Rect2(-th2 / 2, -th2 / 2, s + th2, th2), HIGH_COL)
+		ci.draw_line(Vector2(0, 0), Vector2(s, 0), HIGH_COL.lightened(0.25), 1.5)
 	else:
 		# batentes nas pontas da abertura (também fecham os cantos)
 		ci.draw_rect(Rect2(-th / 2, -th / 2, th, th), WALL)
@@ -242,7 +302,7 @@ func _draw_edge_wall(e: Vector3i, id: String) -> void:
 
 ## Desenha o móvel visto de cima, com as mesmas peças do modelo 3D, para a orientação
 ## ficar clara (encosto do sofá, travesseiro da cama...). A seta branca aponta a FRENTE.
-func _draw_object(type: String, pos: Vector2i, rot: int, alpha: float) -> void:
+func _draw_object(type: String, pos: Vector2i, rot: int, alpha: float, v := 0) -> void:
 	var def: Dictionary = Catalog.OBJECTS[type]
 	var s := float(cell_size)
 	var box := BuildData.object_rect(type, pos, rot)
@@ -252,7 +312,7 @@ func _draw_object(type: String, pos: Vector2i, rot: int, alpha: float) -> void:
 	if Catalog.mount(type) == "wall": # encosta na face da parede, não no meio dela
 		center += Vector2.DOWN.rotated(deg_to_rad(rot)) * (WALL_TH / 2.0)
 	ci.draw_set_transform(center, deg_to_rad(rot), Vector2.ONE)
-	for part in Models.parts_top_down(type):
+	for part in Models.parts_top_down_v(type, v):
 		var c: Color = part[2]
 		c.a = alpha
 		var sz := Vector2(part[1].x, part[1].z) * s
@@ -296,7 +356,7 @@ func _draw_cursor() -> void:
 	var origin := Vector2(hover) * cell_size
 	if preview_type != "":
 		var ok := data.can_place_object(preview_type, preview_pos, preview_rot)
-		_draw_object(preview_type, preview_pos, preview_rot, 0.55)
+		_draw_object(preview_type, preview_pos, preview_rot, 0.55, preview_var)
 		var fs := Vector2(BuildData.object_rect(preview_type, preview_pos, preview_rot).size) * cell_size / BuildData.SUB
 		ci.draw_rect(Rect2(Vector2(preview_pos) * cell_size / BuildData.SUB, fs), ACCENT if ok else BAD, false, 2.0)
 	else:
