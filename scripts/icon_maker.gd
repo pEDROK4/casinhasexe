@@ -60,12 +60,13 @@ func generate(requests: Array) -> void:
 func _spec(kind: String, id: String) -> Dictionary:
 	match kind:
 		"object":
-			var sz := Vector2(Catalog.OBJECTS[id]["size"])
+			var sz := Catalog.size_tiles(id)
 			var d := BuildData.new(4, 4)
 			var pos := Vector2i(roundi((4.0 - sz.x) / 2.0 * BuildData.SUB), roundi((4.0 - sz.y) / 2.0 * BuildData.SUB))
-			d.place_object(id, pos, 0)
+			d.force_place(id, pos, 0) # sem regras: a miniatura não tem piscina, mas a boia precisa aparecer
 			var h := Models.height(id)
-			return {"data": d, "terrain": false, "center": Vector3(2, h / 2.0, 2),
+			var elev := d.elevation_for(id, pos, 0) # itens de parede ficam no alto
+			return {"data": d, "terrain": false, "center": Vector3(2, elev + h / 2.0, 2),
 				"radius": 0.5 * sqrt(sz.x * sz.x + sz.y * sz.y + h * h)}
 		"wall":
 			var row := _wall_row(id)

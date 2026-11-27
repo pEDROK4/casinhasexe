@@ -14,6 +14,13 @@ const BAD := Color(0.9, 0.2, 0.2)
 var data: BuildData
 var cell_size := 40
 var hover := Vector2i(-1, -1)
+var show_grid := true: # a grade só aparece com piso, chão ou parede selecionado
+	set(v):
+		show_grid = v
+		queue_redraw()
+## Nó em que os helpers de desenho estão desenhando agora (o terreno ou a camada do cursor).
+var ci: CanvasItem = self
+var _cursor_layer: Node2D
 var hover_edge := Vector3i(-1, -1, -1)
 var preview_edges: Array = []            # trecho de parede em traçado (Vector3i)
 var preview_rect := Rect2i()               # retângulo de piso em traçado (em células); tamanho 0 = nenhum
@@ -23,18 +30,58 @@ var preview_pos := Vector2i.ZERO # em 1/SUB de tile
 var preview_rot := 0
 
 
+func _ready() -> void:
+	# cenário em volta (rua, casas...) numa camada própria, atrás do terreno
+	var sv := SceneryView.new()
+	sv.data = data
+	sv.cell_size = cell_size
+	sv.show_behind_parent = true
+	add_child(sv)
+	# cursor e prévias numa camada por cima: mexer o mouse só redesenha ela, não o terreno todo
+	_cursor_layer = Node2D.new()
+	add_child(_cursor_layer)
+	_cursor_layer.draw.connect(_on_cursor_layer_draw)
+
+
+## Redesenha só o cursor/prévias (barato; chamado a cada movimento do mouse).
+func refresh_cursor() -> void:
+	if _cursor_layer != null:
+		_cursor_layer.queue_redraw()
+
+
+## Redesenha o terreno e o cursor (quando os dados mudam).
+func redraw_all() -> void:
+	queue_redraw()
+	refresh_cursor()
+
+
+func _on_cursor_layer_draw() -> void:
+	ci = _cursor_layer
+	_draw_cursor()
+	ci = self
+
+
 func _draw() -> void:
+	ci = self
 	if data == null:
 		return
-	draw_rect(Rect2(Vector2.ZERO, Vector2(data.cols, data.rows) * cell_size), BG)
+	ci.draw_rect(Rect2(Vector2.ZERO, Vector2(data.cols, data.rows) * cell_size), BG)
 	_draw_layer(true)
 	_draw_layer(false)
-	_draw_grid()
+	if show_grid:
+		_draw_grid()
+	# contorno do terreno, para separar do cenário em volta
+	ci.draw_rect(Rect2(Vector2.ZERO, Vector2(data.cols, data.rows) * cell_size), Color(0.2, 0.32, 0.16, 0.7), false, 2.0)
 	_draw_pool_rims()
-	for o in data.objects:
-		_draw_object(o["type"], o["pos"], o["rot"], 1.0)
+	# ordem: móveis de chão, o que está em cima deles, paredes, e o que está preso nas paredes
+	for layer in ["floor", "surface"]:
+		for o in data.objects:
+			if Catalog.mount(o["type"]) == layer:
+				_draw_object(o["type"], o["pos"], o["rot"], 1.0)
 	_draw_walls()
-	_draw_cursor()
+	for o in data.objects:
+		if Catalog.mount(o["type"]) == "wall":
+			_draw_object(o["type"], o["pos"], o["rot"], 1.0)
 
 
 ## Desenha o chão base (ground=true) ou os pisos (ground=false).
@@ -49,28 +96,28 @@ func _draw_layer(ground: bool) -> void:
 			var def: Dictionary = Catalog.GROUNDS[id] if ground else Catalog.FLOORS[id]
 			var r := Rect2(Vector2(x, y) * s, Vector2(s, s))
 			var line := Color.html(def["line"])
-			draw_rect(r, Color.html(def["color"]))
+			ci.draw_rect(r, Color.html(def["color"]))
 			match id:
 				"madeira", "deck":
-					draw_line(r.position + Vector2(0, s * 0.5), r.position + Vector2(s, s * 0.5), line, 1.0)
+					ci.draw_line(r.position + Vector2(0, s * 0.5), r.position + Vector2(s, s * 0.5), line, 1.0)
 				"azulejo", "calcada":
-					draw_rect(r.grow(-0.5), line, false, 1.0)
+					ci.draw_rect(r.grow(-0.5), line, false, 1.0)
 				"cimento", "cascalho":
-					draw_rect(Rect2(r.position + Vector2(8, 10), Vector2(2, 2)), line)
-					draw_rect(Rect2(r.position + Vector2(26, 28), Vector2(2, 2)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(8, 10), Vector2(2, 2)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(26, 28), Vector2(2, 2)), line)
 				"piscina":
 					for k in [0.3, 0.65]:
-						draw_line(r.position + Vector2(s * 0.15, s * k), r.position + Vector2(s * 0.45, s * k - 3), line, 1.5)
-						draw_line(r.position + Vector2(s * 0.45, s * k - 3), r.position + Vector2(s * 0.85, s * k), line, 1.5)
+						ci.draw_line(r.position + Vector2(s * 0.15, s * k), r.position + Vector2(s * 0.45, s * k - 3), line, 1.5)
+						ci.draw_line(r.position + Vector2(s * 0.45, s * k - 3), r.position + Vector2(s * 0.85, s * k), line, 1.5)
 				"terra":
-					draw_rect(Rect2(r.position + Vector2(9, 21), Vector2(3, 2)), line)
-					draw_rect(Rect2(r.position + Vector2(24, 8), Vector2(3, 2)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(9, 21), Vector2(3, 2)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(24, 8), Vector2(3, 2)), line)
 				"areia":
-					draw_rect(Rect2(r.position + Vector2(12, 24), Vector2(2, 2)), line)
-					draw_rect(Rect2(r.position + Vector2(25, 10), Vector2(2, 2)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(12, 24), Vector2(2, 2)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(25, 10), Vector2(2, 2)), line)
 				"grama":
-					draw_rect(Rect2(r.position + Vector2(10, 12), Vector2(2, 5)), line)
-					draw_rect(Rect2(r.position + Vector2(27, 26), Vector2(2, 5)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(10, 12), Vector2(2, 5)), line)
+					ci.draw_rect(Rect2(r.position + Vector2(27, 26), Vector2(2, 5)), line)
 
 
 ## Borda da piscina: aparece sozinha onde um tile de piscina encosta num que não é.
@@ -83,22 +130,22 @@ func _draw_pool_rims() -> void:
 				continue
 			var o := Vector2(x, y) * s
 			if data.get_floor(c + Vector2i.UP) != "piscina":
-				draw_line(o + Vector2(-2, 0), o + Vector2(s + 2, 0), POOL_RIM, 4.0)
+				ci.draw_line(o + Vector2(-2, 0), o + Vector2(s + 2, 0), POOL_RIM, 4.0)
 			if data.get_floor(c + Vector2i.DOWN) != "piscina":
-				draw_line(o + Vector2(-2, s), o + Vector2(s + 2, s), POOL_RIM, 4.0)
+				ci.draw_line(o + Vector2(-2, s), o + Vector2(s + 2, s), POOL_RIM, 4.0)
 			if data.get_floor(c + Vector2i.LEFT) != "piscina":
-				draw_line(o + Vector2(0, -2), o + Vector2(0, s + 2), POOL_RIM, 4.0)
+				ci.draw_line(o + Vector2(0, -2), o + Vector2(0, s + 2), POOL_RIM, 4.0)
 			if data.get_floor(c + Vector2i.RIGHT) != "piscina":
-				draw_line(o + Vector2(s, -2), o + Vector2(s, s + 2), POOL_RIM, 4.0)
+				ci.draw_line(o + Vector2(s, -2), o + Vector2(s, s + 2), POOL_RIM, 4.0)
 
 
 func _draw_grid() -> void:
 	var w := data.cols * cell_size
 	var h := data.rows * cell_size
 	for x in data.cols + 1:
-		draw_line(Vector2(x * cell_size, 0), Vector2(x * cell_size, h), GRID, -1.0) # -1 = 1 pixel de tela, mesmo com zoom
+		ci.draw_line(Vector2(x * cell_size, 0), Vector2(x * cell_size, h), GRID, -1.0) # -1 = 1 pixel de tela, mesmo com zoom
 	for y in data.rows + 1:
-		draw_line(Vector2(0, y * cell_size), Vector2(w, y * cell_size), GRID, -1.0)
+		ci.draw_line(Vector2(0, y * cell_size), Vector2(w, y * cell_size), GRID, -1.0)
 
 
 const WALL_TH := 8.0
@@ -126,17 +173,17 @@ const GATE_COL := Color(0.79, 0.64, 0.42)
 func _draw_low_edge(id: String, s: float) -> void:
 	if id == "half_wall":
 		var th := WALL_TH * 0.7
-		draw_rect(Rect2(-th / 2, -th / 2, s + th, th), HALF_COL)
+		ci.draw_rect(Rect2(-th / 2, -th / 2, s + th, th), HALF_COL)
 	elif id == "fence":
-		draw_line(Vector2(0, 0), Vector2(s, 0), FENCE_COL, 2.0)
+		ci.draw_line(Vector2(0, 0), Vector2(s, 0), FENCE_COL, 2.0)
 		for a in [0.0, s * 0.5, s]:
-			draw_rect(Rect2(a - 2, -3, 4, 6), FENCE_COL.darkened(0.25))
+			ci.draw_rect(Rect2(a - 2, -3, 4, 6), FENCE_COL.darkened(0.25))
 	else: # gate
 		for a in [0.0, s]:
-			draw_rect(Rect2(a - 3, -4, 6, 8), FENCE_COL.darkened(0.25))
+			ci.draw_rect(Rect2(a - 3, -4, 6, 8), FENCE_COL.darkened(0.25))
 		var hinge := Vector2(3, 0)
-		draw_line(hinge, hinge + Vector2(0, -(s - 6)), GATE_COL, 2.0)
-		draw_arc(hinge, s - 6, -PI / 2, 0.0, 12, GATE_COL, 1.0)
+		ci.draw_line(hinge, hinge + Vector2(0, -(s - 6)), GATE_COL, 2.0)
+		ci.draw_arc(hinge, s - 6, -PI / 2, 0.0, 12, GATE_COL, 1.0)
 
 
 ## Tipos "conexos": vários lado a lado viram uma abertura só.
@@ -161,36 +208,36 @@ func _draw_edge_wall(e: Vector3i, id: String) -> void:
 	while linked and data.get_wall_edge(e + (Vector3i(n, 0, 0) if e.z == 0 else Vector3i(0, n, 0))) == id:
 		n += 1
 	var length := s * n
-	draw_set_transform(Vector2(e.x, e.y) * s, 0.0 if e.z == 0 else PI / 2, Vector2.ONE)
+	ci.draw_set_transform(Vector2(e.x, e.y) * s, 0.0 if e.z == 0 else PI / 2, Vector2.ONE)
 	if id == "half_wall" or id == "fence" or id == "gate":
 		_draw_low_edge(id, s)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	if id == "wall":
-		draw_rect(Rect2(-th / 2, -th / 2, s + th, th), WALL)
+		ci.draw_rect(Rect2(-th / 2, -th / 2, s + th, th), WALL)
 	else:
 		# batentes nas pontas da abertura (também fecham os cantos)
-		draw_rect(Rect2(-th / 2, -th / 2, th, th), WALL)
-		draw_rect(Rect2(length - th / 2, -th / 2, th, th), WALL)
+		ci.draw_rect(Rect2(-th / 2, -th / 2, th, th), WALL)
+		ci.draw_rect(Rect2(length - th / 2, -th / 2, th, th), WALL)
 		if id.begins_with("door"):
 			if n == 1:
 				var hinge := Vector2(th / 2, 0)
 				var leaf := s - th
-				draw_line(hinge, hinge + Vector2(0, -leaf), DOOR, 3.0)
-				draw_arc(hinge, leaf, -PI / 2, 0.0, 14, DOOR, 1.5)
+				ci.draw_line(hinge, hinge + Vector2(0, -leaf), DOOR, 3.0)
+				ci.draw_arc(hinge, leaf, -PI / 2, 0.0, 14, DOOR, 1.5)
 			else:
 				# porta dupla: duas folhas, uma em cada ponta, encontrando-se no meio
 				var leaf := length / 2.0 - th / 2
 				var h1 := Vector2(th / 2, 0)
 				var h2 := Vector2(length - th / 2, 0)
-				draw_line(h1, h1 + Vector2(0, -leaf), DOOR, 3.0)
-				draw_arc(h1, leaf, -PI / 2, 0.0, 14, DOOR, 1.5)
-				draw_line(h2, h2 + Vector2(0, -leaf), DOOR, 3.0)
-				draw_arc(h2, leaf, -PI, -PI / 2, 14, DOOR, 1.5)
+				ci.draw_line(h1, h1 + Vector2(0, -leaf), DOOR, 3.0)
+				ci.draw_arc(h1, leaf, -PI / 2, 0.0, 14, DOOR, 1.5)
+				ci.draw_line(h2, h2 + Vector2(0, -leaf), DOOR, 3.0)
+				ci.draw_arc(h2, leaf, -PI, -PI / 2, 14, DOOR, 1.5)
 		elif id.begins_with("window"):
-			draw_rect(Rect2(th / 2, -th / 2 + 1, length - th, th - 2), GLASS)
-			draw_line(Vector2(th / 2, 0), Vector2(length - th / 2, 0), Color.WHITE, 2.0)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			ci.draw_rect(Rect2(th / 2, -th / 2 + 1, length - th, th - 2), GLASS)
+			ci.draw_line(Vector2(th / 2, 0), Vector2(length - th / 2, 0), Color.WHITE, 2.0)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 ## Desenha o móvel visto de cima, com as mesmas peças do modelo 3D, para a orientação
@@ -200,46 +247,49 @@ func _draw_object(type: String, pos: Vector2i, rot: int, alpha: float) -> void:
 	var s := float(cell_size)
 	var box := BuildData.object_rect(type, pos, rot)
 	var center := (Vector2(box.position) + Vector2(box.size) / 2.0) * s / BuildData.SUB
-	var base := Vector2(def["size"]) * s
-	var foot := Rect2(-base / 2.0, base).grow(-1.5)
-	draw_set_transform(center, deg_to_rad(rot), Vector2.ONE)
+	var base := Catalog.size_tiles(type) * s
+	var foot := Rect2(-base / 2.0, base).grow(-1.5 if minf(base.x, base.y) > 12.0 else -0.5)
+	if Catalog.mount(type) == "wall": # encosta na face da parede, não no meio dela
+		center += Vector2.DOWN.rotated(deg_to_rad(rot)) * (WALL_TH / 2.0)
+	ci.draw_set_transform(center, deg_to_rad(rot), Vector2.ONE)
 	for part in Models.parts_top_down(type):
 		var c: Color = part[2]
 		c.a = alpha
 		var sz := Vector2(part[1].x, part[1].z) * s
 		var rr := Rect2(Vector2(part[0].x, part[0].z) * s - sz / 2.0, sz)
-		draw_rect(rr, c)
-		draw_rect(rr, c.darkened(0.35), false, 1.0)
+		ci.draw_rect(rr, c)
+		ci.draw_rect(rr, c.darkened(0.35), false, 1.0)
 	var edge := Color.html(def["color"]).darkened(0.55)
 	edge.a = alpha
-	draw_rect(foot, edge, false, 2.0)
-	# seta da frente (a frente é "para baixo" antes de girar)
-	var e := Vector2(0, foot.end.y)
-	var arrow := PackedVector2Array([e + Vector2(-7, -10), e + Vector2(7, -10), e + Vector2(0, -1)])
-	draw_colored_polygon(arrow, Color(1, 1, 1, 0.92 * alpha))
-	draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[0]]), Color(0.1, 0.1, 0.12, alpha), 1.5)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	ci.draw_rect(foot, edge, false, 2.0)
+	# seta da frente (a frente é "para baixo" antes de girar); itens pequenos não têm espaço
+	if foot.size.x >= 16.0 and foot.size.y >= 14.0:
+		var e := Vector2(0, foot.end.y)
+		var arrow := PackedVector2Array([e + Vector2(-7, -10), e + Vector2(7, -10), e + Vector2(0, -1)])
+		ci.draw_colored_polygon(arrow, Color(1, 1, 1, 0.92 * alpha))
+		ci.draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[0]]), Color(0.1, 0.1, 0.12, alpha), 1.5)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_cursor() -> void:
 	var s := float(cell_size)
 	if hover_vertex.x >= 0 and hover_vertex.x <= data.cols and hover_vertex.y >= 0 and hover_vertex.y <= data.rows:
-		draw_circle(Vector2(hover_vertex) * s, 4.0, ACCENT) # ponto de início do traçado
+		ci.draw_circle(Vector2(hover_vertex) * s, 4.0, ACCENT) # ponto de início do traçado
 	if preview_rect.size != Vector2i.ZERO:
 		var rr := Rect2(Vector2(preview_rect.position) * s, Vector2(preview_rect.size) * s)
-		draw_rect(rr, Color(ACCENT, 0.25))
-		draw_rect(rr, ACCENT, false, 2.0)
+		ci.draw_rect(rr, Color(ACCENT, 0.25))
+		ci.draw_rect(rr, ACCENT, false, 2.0)
 		return
 	if not preview_edges.is_empty():
 		for pe in preview_edges:
-			draw_set_transform(Vector2(pe.x, pe.y) * s, 0.0 if pe.z == 0 else PI / 2, Vector2.ONE)
-			draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, s + WALL_TH, WALL_TH), Color(ACCENT, 0.55))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			ci.draw_set_transform(Vector2(pe.x, pe.y) * s, 0.0 if pe.z == 0 else PI / 2, Vector2.ONE)
+			ci.draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, s + WALL_TH, WALL_TH), Color(ACCENT, 0.55))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	if data.edge_in_bounds(hover_edge):
-		draw_set_transform(Vector2(hover_edge.x, hover_edge.y) * s, 0.0 if hover_edge.z == 0 else PI / 2, Vector2.ONE)
-		draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, s + WALL_TH, WALL_TH), Color(ACCENT, 0.45))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		ci.draw_set_transform(Vector2(hover_edge.x, hover_edge.y) * s, 0.0 if hover_edge.z == 0 else PI / 2, Vector2.ONE)
+		ci.draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, s + WALL_TH, WALL_TH), Color(ACCENT, 0.45))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	if not data.in_bounds(hover):
 		return
@@ -248,6 +298,6 @@ func _draw_cursor() -> void:
 		var ok := data.can_place_object(preview_type, preview_pos, preview_rot)
 		_draw_object(preview_type, preview_pos, preview_rot, 0.55)
 		var fs := Vector2(BuildData.object_rect(preview_type, preview_pos, preview_rot).size) * cell_size / BuildData.SUB
-		draw_rect(Rect2(Vector2(preview_pos) * cell_size / BuildData.SUB, fs), ACCENT if ok else BAD, false, 2.0)
+		ci.draw_rect(Rect2(Vector2(preview_pos) * cell_size / BuildData.SUB, fs), ACCENT if ok else BAD, false, 2.0)
 	else:
-		draw_rect(Rect2(origin, Vector2(cell_size, cell_size)).grow(-1), ACCENT, false, 2.0)
+		ci.draw_rect(Rect2(origin, Vector2(cell_size, cell_size)).grow(-1), ACCENT, false, 2.0)

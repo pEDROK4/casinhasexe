@@ -58,7 +58,7 @@ func _check_deselected() -> void:
 
 func _build_hint() -> void:
 	_hint = Label.new()
-	_hint.text = "3D · arraste: girar · Shift+arraste ou botão do meio: mover · roda: zoom · WASD: andar · Q/E: girar · V: voltar ao 2D"
+	_hint.text = "3D · botão do meio (ou Alt+arrastar): girar · Shift+botão do meio: mover · roda: zoom · WASD: andar · Q/E: girar · V: voltar ao 2D"
 	_hint.add_theme_font_size_override("font_size", 12)
 	_hint.visible = false
 	add_child(_hint)
@@ -66,10 +66,9 @@ func _build_hint() -> void:
 	_hint.position.y = 8
 
 
-## No 3D a barra de ferramentas some e aparecem as dicas de câmera.
+## No 3D a barra de construção continua; só aparecem as dicas de câmera no topo.
 func set_3d_mode(on: bool) -> void:
 	_in_3d = on
-	_bar.visible = not on
 	_update_rect_visibility()
 	_hint.visible = on
 
@@ -136,14 +135,14 @@ func _seg_style(side: int, active: bool, hover: bool) -> StyleBoxFlat:
 	return sb
 
 
-## O interruptor só aparece com piso/chão selecionado (e fora do 3D).
+## O interruptor só aparece com piso/chão selecionado.
 func set_rect_option(tool_allows: bool) -> void:
 	_tool_allows_rect = tool_allows
 	_update_rect_visibility()
 
 
 func _update_rect_visibility() -> void:
-	_rect_switch.visible = _tool_allows_rect and not _in_3d
+	_rect_switch.visible = _tool_allows_rect
 
 
 func set_status(text: String) -> void:

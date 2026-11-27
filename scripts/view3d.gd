@@ -22,17 +22,6 @@ const GLASS_COL := Color(0.62, 0.84, 1.0, 0.35)
 const SOIL_COL := Color("5b4636")
 const POOL_RIM := Color("e3e6e8")
 
-# Cenário em volta (só visual, não dá para interagir)
-const GRASS_OUT := Color("7fb468")
-const ROAD_COL := Color("3b3e45")
-const SIDEWALK_COL := Color("cfc9bd")
-const LINE_COL := Color("e8d56a")
-const SIDEWALK_W := 1.6
-const ROAD_W := 5.0
-const CAR_COLORS := ["c0392b", "2e86c1", "27ae60", "f1c40f", "8e44ad", "ecf0f1", "e67e22"]
-const WALL_COLORS := ["e8dcc4", "cfe0e8", "f0cfd0", "f1e4a8", "d8d8d2", "c9dfc4", "e6c9a8"]
-const ROOF_COLORS := ["a8473a", "6b5545", "4f5560", "8a5a2b", "7a3b2a"]
-const DOOR_COLORS := ["8a5a2b", "2e4a6b", "7a2b2b", "3d6b4a"]
 const HALF_H := 0.8
 const FENCE_H := 0.95
 const WOOD_COL := Color("a8814f")
@@ -58,6 +47,9 @@ var _geo: Node3D
 var _opaque: Array = [] # [Transform3D, Color]
 var _glass: Array = []
 var _framed := false
+var _dirty := false
+var _scen_geo: Node3D # cenário em volta: feito uma vez só (não muda quando a casa muda)
+var _cursor_geo: Node3D # prévias da ferramenta (cursor, parede, retângulo, móvel fantasma)
 
 
 func _ready() -> void:
@@ -105,30 +97,149 @@ func _ground_axes() -> Array:
 	return [Vector3(cos(yaw), 0, -sin(yaw)), Vector3(-sin(yaw), 0, -cos(yaw))] # direita, frente
 
 
-## Chamado pelo controlador com os eventos de mouse enquanto o 3D está ativo.
-func handle_input(event: InputEvent) -> void:
+## Câmera do 3D. Retorna true se o evento era de câmera (aí as ferramentas não o recebem).
+## Botão do meio arrastando = girar (com Shift = mover); Alt+esquerdo também gira (touchpad);
+## sem ferramenta selecionada (free_left), o esquerdo sozinho gira. Roda = zoom.
+func handle_camera_input(event: InputEvent, free_left: bool) -> bool:
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if event.pressed:
+				dist = maxf(4.0, dist * 0.9) if event.button_index == MOUSE_BUTTON_WHEEL_UP else minf(170.0, dist / 0.9)
+				_update_cam()
+			return true
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			return true
+		if event.button_index == MOUSE_BUTTON_LEFT and (free_left or event.alt_pressed):
+			return true
+		return false
 	if event is InputEventMouseMotion:
 		var m: int = event.button_mask
-		if m & MOUSE_BUTTON_MASK_MIDDLE or (m & MOUSE_BUTTON_MASK_LEFT and event.shift_pressed):
+		var cam_drag: bool = (m & MOUSE_BUTTON_MASK_MIDDLE) != 0 or ((m & MOUSE_BUTTON_MASK_LEFT) != 0 and (free_left or event.alt_pressed))
+		if not cam_drag:
+			return false
+		if event.shift_pressed:
 			var ax := _ground_axes()
 			var k := dist * 0.0016
 			target -= ax[0] * event.relative.x * k
 			target += ax[1] * event.relative.y * k
-			_update_cam()
-		elif m & MOUSE_BUTTON_MASK_LEFT or m & MOUSE_BUTTON_MASK_RIGHT:
+		else:
 			yaw -= event.relative.x * 0.006
 			pitch = clampf(pitch + event.relative.y * 0.006, 0.1, 1.45)
-			_update_cam()
-	elif event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			dist = maxf(4.0, dist * 0.9)
-			_update_cam()
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			dist = minf(170.0, dist / 0.9)
-			_update_cam()
+		_update_cam()
+		return true
+	return false
+
+
+## Ponto do chão (em tiles, x = coluna, y = linha) sob o mouse. Longe demais = fora do terreno.
+func mouse_ground() -> Vector2:
+	var mp := get_viewport().get_mouse_position()
+	var o := cam.project_ray_origin(mp)
+	var dir := cam.project_ray_normal(mp)
+	if dir.y > -0.0001: # olhando para o céu
+		return Vector2(-10000, -10000)
+	var hit := o + dir * (-o.y / dir.y)
+	return Vector2(hit.x, hit.z)
+
+
+## Ponto (em tiles) onde o raio do mouse cruza o plano horizontal na altura h.
+func mouse_plane(h: float) -> Vector2:
+	var mp := get_viewport().get_mouse_position()
+	var o := cam.project_ray_origin(mp)
+	var dir := cam.project_ray_normal(mp)
+	if absf(dir.y) < 0.0001:
+		return Vector2(-10000, -10000)
+	var t := (h - o.y) / dir.y
+	if t <= 0.0:
+		return Vector2(-10000, -10000)
+	var hit := o + dir * t
+	return Vector2(hit.x, hit.z)
+
+
+## Para itens "em cima de móveis": o tampo mais próximo sob o mouse (ou o chão, se nenhum).
+## Assim a mira acerta o tampo da mesa, e não o chão atrás dela.
+func mouse_on_surfaces() -> Vector2:
+	var mp := get_viewport().get_mouse_position()
+	var o := cam.project_ray_origin(mp)
+	var dir := cam.project_ray_normal(mp)
+	var best := mouse_ground()
+	var best_t := INF
+	if dir.y < -0.0001:
+		best_t = -o.y / dir.y
+	else:
+		return best
+	for ob in data.objects:
+		if Catalog.mount(ob["type"]) != "floor" or not Catalog.OBJECTS[ob["type"]].has("top"):
+			continue
+		var t := (float(Catalog.OBJECTS[ob["type"]]["top"]) - o.y) / dir.y
+		if t <= 0.0 or t >= best_t:
+			continue
+		var hit := o + dir * t
+		if data.point_on_object(ob, Vector2(hit.x, hit.z)):
+			best_t = t
+			best = Vector2(hit.x, hit.z)
+	return best
+
+
+## Móvel mais próximo atingido pelo raio do mouse (qualquer camada), ou -1.
+func pick_object() -> int:
+	var mp := get_viewport().get_mouse_position()
+	var o := cam.project_ray_origin(mp)
+	var dir := cam.project_ray_normal(mp)
+	var best := -1
+	var best_t := INF
+	for i in data.objects.size():
+		var ob: Dictionary = data.objects[i]
+		var r := BuildData.object_rect(ob["type"], ob["pos"], ob["rot"])
+		var y0 := data.elevation_for(ob["type"], ob["pos"], ob["rot"])
+		var lo := Vector3(r.position.x, 0, r.position.y) / BuildData.SUB + Vector3(0, y0, 0)
+		var hi := Vector3(r.end.x, 0, r.end.y) / BuildData.SUB + Vector3(0, y0 + Models.height(ob["type"]), 0)
+		if Catalog.mount(ob["type"]) == "wall": # o desenho fica um pouco à frente da caixa
+			lo -= Vector3(0.12, 0, 0.12)
+			hi += Vector3(0.12, 0, 0.12)
+		var t := _ray_box(o, dir, lo, hi)
+		if t >= 0.0 and t < best_t:
+			best_t = t
+			best = i
+	return best
+
+
+## Distância ao longo do raio até a caixa alinhada aos eixos, ou -1 se não acerta.
+func _ray_box(o: Vector3, d: Vector3, lo: Vector3, hi: Vector3) -> float:
+	var tmin := -INF
+	var tmax := INF
+	for k in 3:
+		if absf(d[k]) < 0.000001:
+			if o[k] < lo[k] or o[k] > hi[k]:
+				return -1.0
+			continue
+		var t1 := (lo[k] - o[k]) / d[k]
+		var t2 := (hi[k] - o[k]) / d[k]
+		tmin = maxf(tmin, minf(t1, t2))
+		tmax = minf(tmax, maxf(t1, t2))
+	if tmax < maxf(tmin, 0.0):
+		return -1.0
+	return maxf(tmin, 0.0)
+
+
+## Pede para refazer a casa no próximo quadro (várias mudanças no mesmo quadro viram uma só).
+func mark_dirty() -> void:
+	_dirty = true
+
+
+## Volta a câmera para enquadrar o terreno.
+func reframe() -> void:
+	_framed = false
+	if data != null:
+		_framed = true
+		target = Vector3(data.cols / 2.0, 0, data.rows / 2.0)
+		dist = maxf(data.cols, data.rows) * 1.25
+		_update_cam()
 
 
 func _process(dt: float) -> void:
+	if _dirty:
+		_dirty = false
+		rebuild()
 	var d := Vector2(
 		float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
 		float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)))
@@ -151,13 +262,17 @@ func rebuild() -> void:
 	add_child(_geo)
 	_opaque.clear()
 	_glass.clear()
+	if surroundings and _scen_geo == null:
+		_build_surroundings()
+		_scen_geo = Node3D.new()
+		add_child(_scen_geo)
+		_scen_geo.add_child(_make_multimesh(_opaque, false))
+		_opaque.clear()
 
 	if terrain:
 		_build_terrain()
 	_build_walls()
 	_build_objects()
-	if surroundings:
-		_build_surroundings()
 
 	_geo.add_child(_make_multimesh(_opaque, false))
 	if not _glass.is_empty():
@@ -338,95 +453,56 @@ func _fence_edge(o: Vector3, ax: Vector3, horiz: bool, gate: bool) -> void:
 
 func _build_objects() -> void:
 	for o in data.objects:
-		var rect := BuildData.object_rect(o["type"], o["pos"], o["rot"])
-		var c2 := (Vector2(rect.position) + Vector2(rect.size) / 2.0) / BuildData.SUB
-		# o 2D gira no sentido horário visto de cima; no 3D isso é -ângulo em torno de Y
-		var xf := Transform3D(Basis(Vector3.UP, -deg_to_rad(o["rot"])), Vector3(c2.x, 0, c2.y))
+		var xf := object_xf(o["type"], o["pos"], o["rot"])
 		for part in Models.parts(o["type"]):
 			_box_in(xf, part[0], part[1], part[2])
 
 
+## Onde o móvel fica no 3D: centro da caixa, na altura certa (chão, tampo ou parede),
+## girado; itens de parede encostam na face da parede.
+func object_xf(type: String, pos: Vector2i, rot: int) -> Transform3D:
+	var rect := BuildData.object_rect(type, pos, rot)
+	var c2 := (Vector2(rect.position) + Vector2(rect.size) / 2.0) / BuildData.SUB
+	# o 2D gira no sentido horário visto de cima; no 3D isso é -ângulo em torno de Y
+	var basis := Basis(Vector3.UP, -deg_to_rad(rot))
+	var origin := Vector3(c2.x, data.elevation_for(type, pos, rot), c2.y)
+	if Catalog.mount(type) == "wall":
+		origin += basis * Vector3(0, 0, WALL_T / 2.0)
+	return Transform3D(basis, origin)
+
+
 # ---------- Cenário em volta (rua, casas, árvores, carros) ----------
-## Tudo aqui é decoração fixa gerada com uma semente: sempre igual, sem dados nem cliques.
-## A rua passa pela FRENTE do terreno (a borda de baixo no 2D).
+## O layout vem de Scenery (o mesmo que o 2D desenha); aqui só vira caixas 3D.
 
 func _build_surroundings() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 12345
+	var sc := Scenery.generate(data.cols, data.rows)
 	var rows_f := float(data.rows)
-	var cx := data.cols / 2.0
+	var cx: float = sc["cx"]
+	var road_z: float = sc["road_z"]
+	var far_z: float = sc["far_z"]
 	var big := 600.0
 	# chão amplo, um pouco abaixo do terreno (não briga com ele e esconde a borda de "ilha")
-	_box(Vector3(cx, -0.55, rows_f / 2.0), Vector3(big, 1.0, big), GRASS_OUT)
-
-	# calçada, rua e calçada do outro lado
-	var road_z := rows_f + SIDEWALK_W
-	_box(Vector3(cx, 0.03, rows_f + SIDEWALK_W / 2.0), Vector3(big, 0.16, SIDEWALK_W), SIDEWALK_COL)
-	_box(Vector3(cx, 0.0, road_z + ROAD_W / 2.0), Vector3(big, 0.1, ROAD_W), ROAD_COL)
-	var far_z := road_z + ROAD_W
-	_box(Vector3(cx, 0.03, far_z + SIDEWALK_W / 2.0), Vector3(big, 0.16, SIDEWALK_W), SIDEWALK_COL)
-	var zc := road_z + ROAD_W / 2.0
+	_box(Vector3(cx, -0.55, rows_f / 2.0), Vector3(big, 1.0, big), Scenery.GRASS_OUT)
+	_box(Vector3(cx, 0.03, rows_f + Scenery.SIDEWALK_W / 2.0), Vector3(big, 0.16, Scenery.SIDEWALK_W), Scenery.SIDEWALK_COL)
+	_box(Vector3(cx, 0.0, road_z + Scenery.ROAD_W / 2.0), Vector3(big, 0.1, Scenery.ROAD_W), Scenery.ROAD_COL)
+	_box(Vector3(cx, 0.03, far_z + Scenery.SIDEWALK_W / 2.0), Vector3(big, 0.16, Scenery.SIDEWALK_W), Scenery.SIDEWALK_COL)
+	var zc := road_z + Scenery.ROAD_W / 2.0
 	var x := cx - 110.0
 	while x < cx + 110.0: # faixa central tracejada
-		_box(Vector3(x, 0.055, zc), Vector3(1.2, 0.01, 0.14), LINE_COL)
+		_box(Vector3(x, 0.055, zc), Vector3(1.2, 0.01, 0.14), Scenery.LINE_COL)
 		x += 2.6
-
-	# carros estacionados nas duas pistas
-	for i in 6:
-		var near := i % 2 == 0
-		var carx := cx - 66.0 + i * 24.0 + rng.randf_range(-6.0, 6.0)
-		var lane := road_z + (1.15 if near else ROAD_W - 1.15)
-		var xf := Transform3D(Basis(Vector3.UP, PI / 2 if near else -PI / 2), Vector3(carx, 0.05, lane))
-		for part in Models.parts_colored("carro", CAR_COLORS[rng.randi() % CAR_COLORS.size()]):
+	for car in sc["cars"]:
+		var xf := Transform3D(Basis(Vector3.UP, car["yaw"]), Vector3(car["pos"].x, 0.05, car["pos"].y))
+		for part in car["parts"]:
 			_box_in(xf, part[0], part[1], part[2])
-
-	# árvores na calçada (fora da frente do terreno) e postes do outro lado
-	var tx := cx - 80.0
-	while tx < cx + 80.0:
-		if absf(tx - cx) > data.cols / 2.0 + 4.0:
-			_decor("arvore", Vector3(tx, 0.11, rows_f + 0.8), 0.0, 0.85)
-		_decor("poste", Vector3(tx + 4.0, 0.11, far_z + 0.8), 0.0, 1.0)
-		tx += 8.0
-
-	# casas: do lado do terreno (olhando para a rua), atrás dele e do outro lado da rua
-	var lot := Rect2(-3, -3, data.cols + 6, data.rows + 6)
-	var placed: Array = []
-	for j in 5:
-		for i in range(-6, 7):
-			var w := rng.randf_range(8.0, 10.0)
-			var d := rng.randf_range(7.0, 9.0)
-			var hx := cx + 13.0 * i
-			var hz := rows_f - 5.0 - 12.0 * j
-			var r := Rect2(hx - w / 2.0 - 1.0, hz - d / 2.0 - 1.0, w + 2.0, d + 2.0)
-			if r.intersects(lot) or rng.randf() < 0.12:
-				continue
-			_house(Vector3(hx, 0.0, hz), w, d, 0.0, rng)
-			placed.append(r)
-	for i in range(-6, 7):
-		var w2 := rng.randf_range(8.0, 10.0)
-		var d2 := rng.randf_range(7.0, 9.0)
-		var hx2 := cx + 13.0 * i
-		var hz2 := far_z + SIDEWALK_W + 3.0 + d2 / 2.0
-		if rng.randf() < 0.12:
-			continue
-		_house(Vector3(hx2, 0.0, hz2), w2, d2, PI, rng) # de frente para a rua
-		placed.append(Rect2(hx2 - w2 / 2.0 - 1.0, hz2 - d2 / 2.0 - 1.0, w2 + 2.0, d2 + 2.0))
-
-	# árvores e arbustos espalhados pelos quintais
-	for k in 90:
-		var p := Vector2(cx + rng.randf_range(-90.0, 90.0), rng.randf_range(-50.0, rows_f + 40.0))
-		var yaw := rng.randf() * TAU
-		var sc := rng.randf_range(0.8, 1.4)
-		var tree := rng.randf() < 0.75
-		if lot.grow(2.0).has_point(p) or (p.y > rows_f - 1.0 and p.y < far_z + SIDEWALK_W + 1.0):
-			continue
-		var blocked := false
-		for r in placed:
-			if r.grow(1.5).has_point(p):
-				blocked = true
-				break
-		if not blocked:
-			_decor("arvore" if tree else "arbusto", Vector3(p.x, -0.05, p.y), yaw, sc)
+	for p in sc["street_trees"]:
+		_decor("arvore", Vector3(p.x, 0.11, p.y), 0.0, 0.85)
+	for p in sc["posts"]:
+		_decor("poste", Vector3(p.x, 0.11, p.y), 0.0, 1.0)
+	for h in sc["houses"]:
+		_house(h)
+	for t in sc["trees"]:
+		_decor(t["type"], Vector3(t["pos"].x, -0.05, t["pos"].y), t["yaw"], t["scale"])
 
 
 func _decor(type: String, pos: Vector3, yaw: float, scale: float) -> void:
@@ -436,19 +512,19 @@ func _decor(type: String, pos: Vector3, yaw: float, scale: float) -> void:
 
 
 ## Casa de vizinho: caixa + telhado de duas águas + porta, janelas e chaminé.
-## A frente fica no lado +z; `yaw` gira a casa inteira.
-func _house(pos: Vector3, w: float, d: float, yaw: float, rng: RandomNumberGenerator) -> void:
-	var xf := Transform3D(Basis(Vector3.UP, yaw), pos)
-	var wall := Color(WALL_COLORS[rng.randi() % WALL_COLORS.size()])
-	var roof := Color(ROOF_COLORS[rng.randi() % ROOF_COLORS.size()])
-	var door := Color(DOOR_COLORS[rng.randi() % DOOR_COLORS.size()])
+func _house(hd: Dictionary) -> void:
+	var w: float = hd["w"]
+	var d: float = hd["d"]
+	var wall: Color = hd["wall"]
+	var roof: Color = hd["roof"]
+	var xf := Transform3D(Basis(Vector3.UP, hd["yaw"]), Vector3(hd["pos"].x, 0.0, hd["pos"].y))
 	var h := 2.6
 	_box_in(xf, Vector3(0, h / 2.0, 0), Vector3(w, h, d), wall)
 	_box_in(xf, Vector3(0, 0.15, 0), Vector3(w + 0.12, 0.3, d + 0.12), wall.darkened(0.25)) # base
 
 	# telhado: duas placas inclinadas que se encontram na cumeeira (ao longo de z)
 	var th := deg_to_rad(28.0)
-	var ov := 0.5
+	var ov := Scenery.ROOF_OVERHANG
 	var half := w / 2.0 + ov
 	var rh := (w / 2.0) * tan(th) # altura da cumeeira acima das paredes
 	var slab_len := half / cos(th) + 0.1
@@ -456,8 +532,7 @@ func _house(pos: Vector3, w: float, d: float, yaw: float, rng: RandomNumberGener
 	var cy := h + rh - drop / 2.0
 	for sgn in [-1, 1]:
 		_box_in(xf, Vector3(sgn * half / 2.0, cy, 0), Vector3(slab_len, 0.16, d + 2.0 * ov), roof, Basis(Vector3.BACK, -th * sgn))
-	# empena (o triângulo das pontas), em degraus
-	for i in 3: # cada degrau usa a largura do TOPO dele, para ficar sempre dentro do telhado
+	for i in 3: # empena em degraus; cada degrau usa a largura do TOPO dele, para ficar dentro do telhado
 		var width := w * (1.0 - (i + 1.0) / 4.0)
 		for ez in [-1, 1]:
 			_box_in(xf, Vector3(0, h + (i + 0.5) * rh / 4.0, ez * (d / 2.0 - 0.06)), Vector3(width, rh / 4.0 + 0.01, 0.12), wall)
@@ -465,11 +540,54 @@ func _house(pos: Vector3, w: float, d: float, yaw: float, rng: RandomNumberGener
 	# porta e janelas
 	var glass := Color("b9dcef")
 	var frame := Color("f2efe9")
-	_box_in(xf, Vector3(-w * 0.22, 1.0, d / 2.0 + 0.03), Vector3(0.95, 2.0, 0.06), door)
+	_box_in(xf, Vector3(-w * 0.22, 1.0, d / 2.0 + 0.03), Vector3(0.95, 2.0, 0.06), hd["door"])
 	_box_in(xf, Vector3(w * 0.25, 1.5, d / 2.0 + 0.02), Vector3(1.4, 1.2, 0.05), frame)
 	_box_in(xf, Vector3(w * 0.25, 1.5, d / 2.0 + 0.04), Vector3(1.2, 1.0, 0.05), glass)
 	for sx in [-1, 1]:
 		for sz in [-1, 1]:
 			_box_in(xf, Vector3(sx * (w / 2.0 + 0.03), 1.5, sz * d * 0.22), Vector3(0.06, 1.0, 1.2), glass)
-	# chaminé
-	_box_in(xf, Vector3(w * 0.22 * (1 if rng.randf() < 0.5 else -1), h + rh + 0.15, -d * 0.15), Vector3(0.6, 1.5, 0.6), Color("9a5a48"))
+	_box_in(xf, Vector3(w * 0.22 * hd["chimney"], h + rh + 0.15, -d * 0.15), Vector3(0.6, 1.5, 0.6), Scenery.CHIMNEY_COL)
+
+
+# ---------- Prévias da ferramenta no 3D ----------
+## Usa o mesmo estado de prévia que o 2D (GridView), desenhado com caixas translúcidas.
+
+func update_cursor(gv: GridView) -> void:
+	if _cursor_geo != null:
+		remove_child(_cursor_geo)
+		_cursor_geo.queue_free()
+		_cursor_geo = null
+	var items: Array = []
+	var acc := Color(0.25, 0.55, 1.0, 0.45)
+	var bad := Color(0.95, 0.25, 0.2, 0.5)
+	if gv.show_grid: # grade fininha sobre o terreno
+		var line := Color(1, 1, 1, 0.28)
+		for x in data.cols + 1:
+			items.append([Transform3D(Basis.from_scale(Vector3(0.03, 0.01, data.rows)), Vector3(x, 0.07, data.rows / 2.0)), line])
+		for y in data.rows + 1:
+			items.append([Transform3D(Basis.from_scale(Vector3(data.cols, 0.01, 0.03)), Vector3(data.cols / 2.0, 0.07, y)), line])
+	var hv := gv.hover_vertex
+	if hv.x >= 0 and hv.x <= data.cols and hv.y >= 0 and hv.y <= data.rows:
+		items.append([Transform3D(Basis.from_scale(Vector3(0.14, 0.5, 0.14)), Vector3(hv.x, 0.25, hv.y)), Color(0.25, 0.55, 1.0, 0.9)])
+	if gv.preview_rect.size != Vector2i.ZERO:
+		var r := gv.preview_rect
+		items.append([Transform3D(Basis.from_scale(Vector3(r.size.x, 0.05, r.size.y)), Vector3(r.position.x + r.size.x / 2.0, 0.09, r.position.y + r.size.y / 2.0)), acc])
+	elif not gv.preview_edges.is_empty() or data.edge_in_bounds(gv.hover_edge):
+		var edges: Array = gv.preview_edges if not gv.preview_edges.is_empty() else [gv.hover_edge]
+		for e in edges:
+			var horiz: bool = e.z == 0
+			var ax := Vector3.RIGHT if horiz else Vector3.BACK
+			items.append([Transform3D(Basis.from_scale(_sz(horiz, 1.0 + WALL_T, WALL_H, WALL_T + 0.04)), Vector3(e.x, 0, e.y) + ax * 0.5 + Vector3.UP * WALL_H / 2.0), acc])
+	elif gv.preview_type != "":
+		var ok := data.can_place_object(gv.preview_type, gv.preview_pos, gv.preview_rot)
+		var xf := object_xf(gv.preview_type, gv.preview_pos, gv.preview_rot)
+		xf.origin.y += 0.02
+		for part in Models.parts(gv.preview_type): # "fantasma" do móvel, azul ou vermelho
+			items.append([xf * Transform3D(Basis.from_scale(part[1] * 1.01), part[0]), acc if ok else bad])
+	elif data.in_bounds(gv.hover):
+		items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(gv.hover.x + 0.5, 0.08, gv.hover.y + 0.5)), acc])
+	if items.is_empty():
+		return
+	_cursor_geo = Node3D.new()
+	add_child(_cursor_geo)
+	_cursor_geo.add_child(_make_multimesh(items, true))
