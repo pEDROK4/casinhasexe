@@ -51,6 +51,25 @@ var _framed := false
 var _dirty := false
 var _scen_geo: Node3D # cenário em volta: feito uma vez só (não muda quando a casa muda)
 var _cursor_geo: Node3D # prévias da ferramenta (cursor, parede, retângulo, móvel fantasma)
+var _surf := {}   # "floor/id" ou "ground/id" -> caixas com a textura daquele piso
+var _glow: Array = [] # partes que acendem à noite (cúpulas, lâmpadas, fogo)
+var _lamps: Array = []      # luzes da casa: [posição, cor, alcance, força]
+var _scen_lamps: Array = [] # postes da rua
+var _scen_glow: Array = []
+var _mats := {}
+
+# ---------- Hora do dia ----------
+const MAX_LAMPS := 8 # luzes acesas ao mesmo tempo (as mais perto da câmera); mais que isso pesa no PC
+var time_of_day := 13.0
+var moon: DirectionalLight3D
+var lamp_level := 0.0 # 0 = dia (luzes apagadas) .. 1 = noite
+var _sky: Node3D      # sol, lua e estrelas (seguem a câmera)
+var _sun_disk: MeshInstance3D
+var _moon_disk: MeshInstance3D
+var _stars: MultiMeshInstance3D
+var _lamp_pool: Array = []
+var _lamp_timer := 0.0
+var _lamp_target := Vector3(INF, 0, 0)
 
 
 func _ready() -> void:
@@ -58,7 +77,13 @@ func _ready() -> void:
 	light.rotation_degrees = Vector3(-55, -35, 0)
 	light.shadow_enabled = shadows
 	light.light_energy = SUN_ENERGY
+	light.shadow_normal_bias = 2.5 # sol da manhã/tarde: evita o quadriculado na grama
 	add_child(light)
+	moon = DirectionalLight3D.new()
+	moon.light_color = Color(0.62, 0.72, 1.0)
+	moon.shadow_enabled = false # sombra da lua gera chuvisco em placas Intel antigas
+	moon.visible = false
+	add_child(moon)
 
 	env = Environment.new()
 	env.background_mode = Environment.BG_CLEAR_COLOR if transparent else Environment.BG_COLOR
@@ -77,6 +102,16 @@ func _ready() -> void:
 	cam.far = 600
 	add_child(cam)
 	_update_cam()
+	if not transparent: # miniaturas não têm céu nem hora do dia
+		_build_sky()
+		for i in MAX_LAMPS:
+			var l := OmniLight3D.new()
+			l.visible = false
+			l.shadow_enabled = false
+			l.omni_attenuation = 1.4
+			add_child(l)
+			_lamp_pool.append(l)
+	set_time(time_of_day)
 
 
 func set_active(on: bool) -> void:
@@ -241,6 +276,12 @@ func _process(dt: float) -> void:
 	if _dirty:
 		_dirty = false
 		rebuild()
+	if _sky != null:
+		_sky.position = cam.position
+	_lamp_timer -= dt
+	if _lamp_timer <= 0.0 and target.distance_to(_lamp_target) > 0.5:
+		_lamp_timer = 0.25
+		_update_lamps()
 	var d := Vector2(
 		float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
 		float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)))
@@ -263,21 +304,35 @@ func rebuild() -> void:
 	add_child(_geo)
 	_opaque.clear()
 	_glass.clear()
+	_glow.clear()
+	_surf.clear()
+	_lamps.clear()
 	if surroundings and _scen_geo == null:
 		_build_surroundings()
 		_scen_geo = Node3D.new()
 		add_child(_scen_geo)
-		_scen_geo.add_child(_make_multimesh(_opaque, false))
+		_scen_geo.add_child(_make_multimesh(_opaque, "opaque"))
+		_scen_geo.add_child(_make_multimesh(_glow, "glow"))
+		_scen_glow = _glow.duplicate()
+		_scen_lamps = _lamps.duplicate()
 		_opaque.clear()
+		_glow.clear()
+		_lamps.clear()
 
 	if terrain:
 		_build_terrain()
 	_build_walls()
 	_build_objects()
 
-	_geo.add_child(_make_multimesh(_opaque, false))
+	_geo.add_child(_make_multimesh(_opaque, "opaque"))
 	if not _glass.is_empty():
-		_geo.add_child(_make_multimesh(_glass, true))
+		_geo.add_child(_make_multimesh(_glass, "glass"))
+	if not _glow.is_empty():
+		_geo.add_child(_make_multimesh(_glow, "glow"))
+	for key in _surf:
+		_geo.add_child(_make_multimesh(_surf[key], key))
+	_lamp_target = Vector3(INF, 0, 0) # escolhe de novo quais luzes acendem
+	_update_lamps()
 	if not _framed:
 		_framed = true
 		target = Vector3(data.cols / 2.0, 0, data.rows / 2.0)
@@ -293,27 +348,70 @@ func frame(center: Vector3, distance: float) -> void:
 	_update_cam()
 
 
-func _make_multimesh(items: Array, glass: bool) -> MultiMeshInstance3D:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = BoxMesh.new() # caixa unitária; cada instância escala e gira
-	mm.instance_count = items.size()
-	for i in items.size():
-		mm.set_instance_transform(i, items[i][0])
-		mm.set_instance_color(i, items[i][1])
+const CHUNK := 8.0 # a geometria é dividida em pedaços: cada luz de abajur só pesa nos pedaços perto dela
+
+
+## Junta as caixas em MultiMesh, em pedaços de CHUNK x CHUNK. `kind`: "opaque", "glass",
+## "glow" (acende à noite) ou "floor/id" / "ground/id" (com a textura do piso).
+func _make_multimesh(items: Array, kind: String) -> Node3D:
+	var root := Node3D.new()
+	var groups := {}
+	for it in items:
+		var o: Vector3 = it[0].origin
+		var k := Vector2i(floori(o.x / CHUNK), floori(o.z / CHUNK))
+		if not groups.has(k):
+			groups[k] = []
+		groups[k].append(it)
+	var mat := _material(kind)
+	for k in groups:
+		var list: Array = groups[k]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = _unit_box()
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i][0])
+			mm.set_instance_color(i, list[i][1])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = mat
+		if kind == "glass":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+	return root
+
+
+static var _box_mesh: BoxMesh
+static func _unit_box() -> BoxMesh: # caixa unitária; cada instância escala e gira
+	if _box_mesh == null:
+		_box_mesh = BoxMesh.new()
+	return _box_mesh
+
+
+func _material(kind: String) -> Material:
+	if _mats.has(kind):
+		return _mats[kind]
+	if kind.begins_with("floor/") or kind.begins_with("ground/"):
+		# piso com textura (desenho da família + cores da variação), presa ao mundo:
+		# tiles vizinhos continuam o desenho sem emenda
+		var parts := kind.split("/")
+		_mats[kind] = SurfaceTex.material(parts[0], parts[1])
+		return _mats[kind]
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.9
 	# sem brilho especular: evita ruído no cálculo de luz de algumas placas de vídeo
 	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	var mi := MultiMeshInstance3D.new()
-	mi.multimesh = mm
-	if glass:
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.material_override = mat
-	return mi
+	match kind:
+		"glass":
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		"glow":
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.82, 0.5)
+			mat.emission_energy_multiplier = lamp_level * 1.3
+	_mats[kind] = mat
+	return mat
 
 
 func _box(center: Vector3, size: Vector3, col: Color, glass := false) -> void:
@@ -331,17 +429,22 @@ func _build_terrain() -> void:
 	for y in data.rows:
 		for x in data.cols:
 			var c := Vector2i(x, y)
-			var shade := 0.04 if (x + y) % 2 == 0 else 0.0 # xadrez leve ajuda a ler a escala
+			# a cor já vem na textura; o branco da caixa só multiplica
 			var f := data.get_floor(c)
 			if f == "piscina":
 				# sem chão aqui: a água fica um pouco abaixo do nível do terreno
-				_box(Vector3(x + 0.5, -GROUND_T + 0.04, y + 0.5), Vector3(1, 0.08, 1), Color.html(Catalog.FLOORS[f]["color"]).darkened(shade))
+				_surf_box("floor/" + f, Vector3(x + 0.5, -GROUND_T + 0.04, y + 0.5), Vector3(1, 0.08, 1))
 				continue
-			var g: Dictionary = Catalog.GROUNDS[data.get_ground(c)]
-			_box(Vector3(x + 0.5, -GROUND_T / 2.0, y + 0.5), Vector3(1, GROUND_T, 1), Color.html(g["color"]).darkened(shade))
+			_surf_box("ground/" + data.get_ground(c), Vector3(x + 0.5, -GROUND_T / 2.0, y + 0.5), Vector3(1, GROUND_T, 1))
 			if f != "":
-				_box(Vector3(x + 0.5, FLOOR_T / 2.0, y + 0.5), Vector3(1, FLOOR_T, 1), Color.html(Catalog.FLOORS[f]["color"]).darkened(shade))
+				_surf_box("floor/" + f, Vector3(x + 0.5, FLOOR_T / 2.0, y + 0.5), Vector3(1, FLOOR_T, 1))
 	_build_pool_rims()
+
+
+func _surf_box(key: String, center: Vector3, size: Vector3) -> void:
+	if not _surf.has(key):
+		_surf[key] = []
+	_surf[key].append([Transform3D(Basis.from_scale(size), center), Color.WHITE])
 
 
 ## Borda de pedra da piscina: aparece sozinha onde um tile de piscina encosta num que não é.
@@ -455,7 +558,20 @@ func _fence_edge(o: Vector3, ax: Vector3, horiz: bool, gate: bool) -> void:
 func _build_objects() -> void:
 	for o in data.objects:
 		var xf := object_xf(o["type"], o["pos"], o["rot"])
-		for part in Models.parts_v(o["type"], int(o.get("var", 0))):
+		_add_parts(o["type"], xf, Models.parts_v(o["type"], int(o.get("var", 0))))
+
+
+## Peças de um móvel; se ele for uma luz, a peça que acende vai para o grupo "glow"
+## e a posição dela vira uma lâmpada.
+func _add_parts(type: String, xf: Transform3D, parts: Array) -> void:
+	var li: Dictionary = Catalog.OBJECTS[type].get("light", {}) if Catalog.OBJECTS.has(type) else {}
+	var gi: int = li.get("part", -1)
+	for i in parts.size():
+		var part: Array = parts[i]
+		if i == gi:
+			_glow.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2]])
+			_lamps.append([xf * part[0], Color(li.get("color", "ffd29a")), float(li.get("range", 4.5)), float(li.get("energy", 1.0))])
+		else:
 			_box_in(xf, part[0], part[1], part[2])
 
 
@@ -508,8 +624,7 @@ func _build_surroundings() -> void:
 
 func _decor(type: String, pos: Vector3, yaw: float, scale: float) -> void:
 	var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * scale), pos)
-	for part in Models.parts(type):
-		_box_in(xf, part[0], part[1], part[2])
+	_add_parts(type, xf, Models.parts(type))
 
 
 ## Casa de vizinho: caixa + telhado de duas águas + porta, janelas e chaminé.
@@ -591,4 +706,147 @@ func update_cursor(gv: GridView) -> void:
 		return
 	_cursor_geo = Node3D.new()
 	add_child(_cursor_geo)
-	_cursor_geo.add_child(_make_multimesh(items, true))
+	_cursor_geo.add_child(_make_multimesh(items, "glass"))
+
+
+# ---------- Sol, lua, céu e luzes ----------
+
+func _build_sky() -> void:
+	_sky = Node3D.new()
+	add_child(_sky)
+	_sun_disk = _disk(14.0, Color(1.0, 0.95, 0.75))
+	_moon_disk = _disk(9.0, Color(0.88, 0.9, 1.0))
+	# estrelas: pontinhos espalhados numa cúpula em volta da câmera
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _unit_box()
+	mm.instance_count = 260
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in mm.instance_count:
+		var d := Vector3(rng.randf_range(-1, 1), 0.0, rng.randf_range(-1, 1)).normalized()
+		d.y = rng.randf_range(0.03, 0.5) # perto do horizonte: é o que a câmera enxerga
+		var sz := rng.randf_range(0.8, 1.6)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * sz), d.normalized() * 380.0))
+	_stars = MultiMeshInstance3D.new()
+	_stars.multimesh = mm
+	_stars.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_color = Color(1, 1, 1, 0)
+	_stars.material_override = sm
+	_sky.add_child(_stars)
+
+
+func _disk(radius: float, col: Color) -> MeshInstance3D:
+	var m := SphereMesh.new()
+	m.radius = radius
+	m.height = radius * 2.0
+	m.radial_segments = 24
+	m.rings = 12
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+	mat.disable_fog = true
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sky.add_child(mi)
+	return mi
+
+
+## Direção (para onde está no céu) de um astro que nasce às `rise` horas e se põe 12h depois:
+## nasce no leste (+x), passa alto (~70°) inclinado para +z e se põe no oeste.
+static func _sky_dir(h: float, rise: float) -> Vector3:
+	var th := fposmod(h - rise, 24.0) / 12.0 * PI
+	var tilt := deg_to_rad(20.0)
+	# o caminho é girado 35°: luz alinhada com a grade (eixos x/z) gera chuvisco na sombra
+	return Basis(Vector3.UP, deg_to_rad(-35.0)) * Vector3(cos(th), sin(th) * cos(tilt), sin(th) * sin(tilt))
+
+
+## Direção da luz: gira junto com o astro, mas nunca abaixo de 30° de altura
+## (luz rasante demais deixa a sombra quadriculada).
+static func _light_dir(d: Vector3) -> Vector3:
+	var flat := Vector3(d.x, 0.0, d.z).normalized()
+	var alt := maxf(asin(clampf(d.y, -1.0, 1.0)), deg_to_rad(30.0))
+	return flat * cos(alt) + Vector3.UP * sin(alt)
+
+
+## Onde desenhar o sol/lua: mais baixo que a posição real (a câmera quase não olha para cima).
+static func _sky_pos(d: Vector3) -> Vector3:
+	return Vector3(d.x, d.y * 0.4, d.z).normalized() * 300.0
+
+
+## Muda a hora (0..24): posição e cor do sol, lua, céu, luz ambiente e luzes da casa.
+func set_time(h: float) -> void:
+	time_of_day = fposmod(h, 24.0)
+	if transparent:
+		return # miniaturas: luz fixa
+	var sun_dir := _sky_dir(time_of_day, 6.0)
+	var moon_dir := _sky_dir(time_of_day, 18.0)
+	var elev := sun_dir.y # >0 de dia
+	var day := smoothstep(-0.12, 0.3, elev)       # 0 noite .. 1 dia pleno
+	var low := 1.0 - smoothstep(0.0, 0.45, absf(elev)) # sol perto do horizonte = luz alaranjada
+	var night := 1.0 - smoothstep(-0.2, 0.05, elev)
+
+	# sol
+	light.visible = elev > -0.05
+	if light.visible:
+		# a luz nunca fica rasante demais: sol baixo de verdade causa "acne" de sombra (quadriculado)
+		light.basis = Basis.looking_at(-_light_dir(sun_dir), Vector3.UP)
+	light.light_color = Color(1.0, 0.97, 0.92).lerp(Color(1.0, 0.55, 0.28), low)
+	light.light_energy = SUN_ENERGY * smoothstep(-0.05, 0.18, elev) * (1.0 + 0.25 * low)
+	# lua
+	moon.visible = night > 0.01 and moon_dir.y > 0.0
+	if moon.visible:
+		moon.basis = Basis.looking_at(-_light_dir(moon_dir), Vector3.UP)
+	moon.light_energy = 0.16 * night
+	# céu e luz ambiente
+	var sky_day := Color(0.62, 0.80, 0.93)
+	var sky_night := Color(0.03, 0.05, 0.12)
+	var sky_sunset := Color(0.98, 0.58, 0.38)
+	env.background_color = sky_night.lerp(sky_day, day).lerp(sky_sunset, low * 0.65 * (1.0 - night * 0.6))
+	env.ambient_light_color = Color(0.32, 0.38, 0.62).lerp(Color(0.78, 0.82, 0.88), day).lerp(Color(0.95, 0.75, 0.6), low * 0.3)
+	env.ambient_light_energy = lerpf(0.13, AMBIENT_ENERGY, day)
+	# sol e lua visíveis no céu
+	if _sky != null:
+		_sun_disk.visible = elev > -0.06
+		_sun_disk.position = _sky_pos(sun_dir)
+		(_sun_disk.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.95, 0.75).lerp(Color(1.0, 0.5, 0.2), low)
+		_moon_disk.visible = moon_dir.y > -0.04
+		_moon_disk.position = _sky_pos(moon_dir)
+		(_stars.material_override as StandardMaterial3D).albedo_color.a = night * 0.9
+		_stars.visible = night > 0.02
+	# luzes da casa: acendem no fim da tarde
+	lamp_level = 1.0 - smoothstep(-0.1, 0.06, elev)
+	# luzes acesas + sombra do sol geram chuvisco em placas Intel antigas: quando as luzes
+	# acendem o sol já está quase sumindo, então a sombra dele sai
+	light.shadow_enabled = shadows and lamp_level <= 0.0
+	if _mats.has("glow"):
+		(_mats["glow"] as StandardMaterial3D).emission_energy_multiplier = lamp_level * 1.3
+	_update_lamps()
+
+
+## Acende as lâmpadas mais perto do centro da câmera (as da casa têm preferência sobre os postes).
+func _update_lamps() -> void:
+	_lamp_target = target
+	if _lamp_pool.is_empty():
+		return
+	var cands: Array = []
+	if lamp_level > 0.01:
+		for l in _lamps:
+			cands.append([l[0].distance_to(target) * 0.5, l])
+		for l in _scen_lamps:
+			cands.append([l[0].distance_to(target), l])
+		cands.sort_custom(func(a, b): return a[0] < b[0])
+	for i in _lamp_pool.size():
+		var node: OmniLight3D = _lamp_pool[i]
+		node.visible = i < cands.size()
+		if node.visible:
+			var l: Array = cands[i][1]
+			node.position = l[0]
+			node.light_color = l[1]
+			node.omni_range = l[2]
+			node.light_energy = l[3] * lamp_level

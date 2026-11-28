@@ -68,6 +68,8 @@ func _ready() -> void:
 	palette.variant_selected.connect(_on_variant_selected)
 	palette.rect_mode_changed.connect(func(on): rect_mode = on)
 	palette.action_pressed.connect(_on_action)
+	SurfaceTex.warm_up() # texturas dos pisos do 3D, em segundo plano
+	palette.time_changed.connect(func(h: float): view3d.set_time(h))
 	_save_dialog = _make_dialog(FileDialog.FILE_MODE_SAVE_FILE, "Salvar casa")
 	_save_dialog.file_selected.connect(_save_to)
 	_load_dialog = _make_dialog(FileDialog.FILE_MODE_OPEN_FILE, "Carregar casa")
@@ -758,3 +760,7 @@ func _demo_house() -> void:
 	data.place_object("planta", Vector2i(5, 4) * BuildData.SUB, 0)
 	data.place_object("cama", Vector2i(11, 5) * BuildData.SUB, 0)
 	data.place_object("vaso", Vector2i(12, 8) * BuildData.SUB, 0)
+
+
+func _exit_tree() -> void:
+	SurfaceTex.finish()

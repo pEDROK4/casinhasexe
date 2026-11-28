@@ -9,6 +9,8 @@ signal rect_mode_changed(on: bool)
 ## Variação de cor escolhida nas amostras (0 = original).
 signal variant_selected(index: int)
 signal action_pressed(action: String)
+## Hora do dia escolhida (0..24), só no 3D.
+signal time_changed(hour: float)
 
 const BAR_HEIGHT := 190
 const MENU_HEIGHT := 32
@@ -38,6 +40,10 @@ var _buttons := {}    # "tipo:id" -> botões (um item pode aparecer em mais de u
 var _requests: Array = [] # [tipo, id] únicos, para gerar as miniaturas
 var _bar: Control    # barra inferior (escondida no 3D)
 var _hint: Label     # dicas de câmera (só no 3D)
+var _time_panel: PanelContainer # relógio: hora do dia (só no 3D)
+var _time_slider: HSlider
+var _time_label: Label
+var _time_play: Button
 
 
 func _ready() -> void:
@@ -47,6 +53,8 @@ func _ready() -> void:
 	_build_swatches() # antes da barra: o primeiro botão já nasce marcado
 	_build_bottom_bar()
 	_build_hint()
+	_build_time_panel()
+	set_process(false)
 
 
 ## Tira a seleção da ferramenta atual.
@@ -78,6 +86,65 @@ func set_3d_mode(on: bool) -> void:
 	_in_3d = on
 	_update_rect_visibility()
 	_hint.visible = on
+	_time_panel.visible = on
+	set_process(on and _time_play.button_pressed)
+
+
+# ---------- Hora do dia ----------
+
+func _build_time_panel() -> void:
+	_time_panel = PanelContainer.new()
+	_time_panel.visible = false
+	add_child(_time_panel)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	_time_panel.add_child(hb)
+	_time_label = Label.new()
+	_time_label.custom_minimum_size.x = 92
+	hb.add_child(_time_label)
+	_time_slider = HSlider.new()
+	_time_slider.min_value = 0.0
+	_time_slider.max_value = 24.0
+	_time_slider.step = 0.0
+	_time_slider.focus_mode = Control.FOCUS_NONE # setas/WASD continuam movendo a câmera
+	_time_slider.custom_minimum_size = Vector2(220, 24)
+	_time_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_time_slider.tooltip_text = "Hora do dia: arraste para mudar a posição do sol (à noite aparece a lua e as luzes acendem)"
+	hb.add_child(_time_slider)
+	_time_play = Button.new()
+	_time_play.text = "▶"
+	_time_play.toggle_mode = true
+	_time_play.focus_mode = Control.FOCUS_NONE
+	_time_play.tooltip_text = "Deixar o tempo passar (1 hora a cada 2 segundos)"
+	_time_play.toggled.connect(func(on: bool):
+		_time_play.text = "❚❚" if on else "▶"
+		set_process(on))
+	hb.add_child(_time_play)
+	_time_slider.value_changed.connect(_on_time_slider)
+	_time_slider.value = 13.0
+	_on_time_slider(13.0)
+	_time_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_time_panel.position = Vector2(1280 - 380 - 8, 34)
+
+
+func _on_time_slider(v: float) -> void:
+	var h := int(v) % 24
+	var m := int((v - floorf(v)) * 60.0)
+	var icon := "☀" if h >= 6 and h < 18 else "☾"
+	_time_label.text = "%s  %02d:%02d" % [icon, h, m]
+	time_changed.emit(v)
+
+
+func set_time_of_day(h: float) -> void:
+	_time_slider.value = h
+
+
+func _process(dt: float) -> void: # tempo passando (botão ▶)
+	var v := _time_slider.value + dt * 0.5
+	if v >= 24.0:
+		v -= 24.0
+	_time_slider.set_value_no_signal(v)
+	_on_time_slider(v)
 
 
 # ---------- Amostras de cor (variações) ----------
