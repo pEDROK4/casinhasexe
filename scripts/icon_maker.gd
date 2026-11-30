@@ -81,6 +81,25 @@ func _spec(kind: String, id: String) -> Dictionary:
 				d.hwalls[1][x] = "wall"
 				d.paint[BuildData.paint_key(Vector3i(x, 1, 0), 1)] = id
 			return {"data": d, "terrain": false, "center": Vector3(2.0, 0.75, 1.0), "radius": 1.05}
+		"trim": # pedaço de parede bege com o acabamento branco na frente
+			var d := BuildData.new(4, 3)
+			for x in range(1, 3):
+				d.hwalls[1][x] = "wall"
+				d.paint[BuildData.paint_key(Vector3i(x, 1, 0), 1)] = "tinta:3" if Catalog.PAINTS.has("tinta:3") else "tinta"
+				d.trims[BuildData.paint_key(Vector3i(x, 1, 0), 1)] = {id: "f4f1ea"}
+			return {"data": d, "terrain": false, "center": Vector3(2.0, 0.75, 1.0), "radius": 1.05}
+		"found", "plat": # bloco elevado com piso de madeira (e uma portinha com degraus na fundação)
+			var d := BuildData.new(4, 4)
+			for y in range(1, 3):
+				for x in range(1, 3):
+					d.floors[y][x] = "madeira"
+					if kind == "found":
+						d.found[BuildData._ck(Vector2i(x, y))] = true
+					else:
+						d.plat[BuildData._ck(Vector2i(x, y))] = 0.45
+			if kind == "found":
+				d.hwalls[3][1] = "door_opening"
+			return {"data": d, "terrain": true, "center": Vector3(2.0, 0.3, 2.0), "radius": 1.7}
 		"roof": # casinha 2 x 2 com esse telhado
 			var d := BuildData.new(4, 4)
 			for k in range(1, 3):

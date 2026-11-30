@@ -12,6 +12,27 @@ static func _b(p: Array, x: float, y: float, z: float, w: float, h: float, d: fl
 	p.append([Vector3(x, y, z), Vector3(w, h, d), col])
 
 
+## Lance de escada do ponto a ao b (visto de cima, em tiles locais), subindo de h0 a h1
+## em n degraus maciços de largura w. rail = corrimão dos dois lados.
+static func _flight(p: Array, a: Vector2, b: Vector2, w: float, h0: float, h1: float, n: int, c: Color, rail := true) -> void:
+	var d := b - a
+	var along_x := absf(d.x) > absf(d.y)
+	var step := d.length() / n
+	var railc := Color("2b2b2e")
+	for k in n:
+		var hk := h0 + (h1 - h0) * (k + 1) / n
+		var m := a + d * (k + 0.5) / n
+		var sz := Vector3(step, hk, w) if along_x else Vector3(w, hk, step)
+		_b(p, m.x, hk / 2.0, m.y, sz.x, sz.y, sz.z, c if k % 2 == 0 else c.lightened(0.06))
+		_b(p, m.x, hk + 0.012, m.y, sz.x + 0.01, 0.025, sz.z + 0.01, c.darkened(0.18))
+		if rail:
+			for s in [-1, 1]:
+				var off := Vector2(0, s * (w / 2.0 - 0.04)) if along_x else Vector2(s * (w / 2.0 - 0.04), 0)
+				_b(p, m.x + off.x, hk + 0.62, m.y + off.y, step + 0.01 if along_x else 0.04, 0.04, 0.04 if along_x else step + 0.01, railc)
+				if k % 3 == 0 or k == n - 1:
+					_b(p, m.x + off.x, hk + 0.31, m.y + off.y, 0.035, 0.62, 0.035, railc)
+
+
 ## Água animada no 3D (reflexos andando). glass = transparente (aquário, cascata).
 static func _w(p: Array, x: float, y: float, z: float, w: float, h: float, d: float, col: Color, glass := false) -> void:
 	p.append([Vector3(x, y, z), Vector3(w, h, d), col, "water_glass" if glass else "water"])
@@ -2097,6 +2118,62 @@ static func _build(type: String, col_override := "", accent_override := "") -> A
 			_b(p, 0, 0.495, 0, 0.26, 0.01, 0.02, Color("1c1c1e"))
 			_b(p, 0, 0.2, 0.101, 0.26, 0.24, 0.005, Color(0.85, 0.93, 1.0, 0.5))
 			_b(p, 0, 0.12, 0.09, 0.24, 0.1, 0.01, Color("f4f1ea"))
+		"coluna": # 1/4 x 1/4, da altura de uma parede média (o 3D estica até a parede)
+			_b(p, 0, 0.05, 0, 0.24, 0.1, 0.24, c.darkened(0.12))
+			_b(p, 0, 0.8, 0, 0.19, 1.5, 0.19, c)
+			_b(p, 0, 1.56, 0, 0.24, 0.08, 0.24, c.darkened(0.12))
+		"coluna_redonda": # cilindro de mentira: caixa chanfrada (octógono visto de cima)
+			_s(p, 0, 0.05, 0, 0.25, 0.1, 0.25, c.darkened(0.12), 0.05)
+			_s(p, 0, 0.8, 0, 0.2, 1.5, 0.2, c, 0.06)
+			_s(p, 0, 1.56, 0, 0.25, 0.08, 0.25, c.darkened(0.12), 0.05)
+		"coluna_classica": # 1/2 x 1/2: base em degraus, fuste com caneluras e capitel
+			_b(p, 0, 0.04, 0, 0.48, 0.08, 0.48, c.darkened(0.1))
+			_b(p, 0, 0.12, 0, 0.4, 0.08, 0.4, c.darkened(0.05))
+			_s(p, 0, 0.83, 0, 0.3, 1.34, 0.3, c, 0.07)
+			for k in 4: # caneluras (sulcos verticais)
+				var a := k * PI / 2.0
+				_b(p, sin(a) * 0.152, 0.83, cos(a) * 0.152, 0.03 if k % 2 == 0 else 0.004, 1.2, 0.004 if k % 2 == 0 else 0.03, c.darkened(0.18))
+			_b(p, 0, 1.52, 0, 0.4, 0.06, 0.4, c.darkened(0.05))
+			_b(p, 0, 1.57, 0, 0.48, 0.06, 0.48, c.darkened(0.1))
+		"coluna_madeira": # pilar de madeira com mão-francesa em cima
+			_b(p, 0, 0.04, 0, 0.24, 0.08, 0.24, Color("6b6f75"))
+			_b(p, 0, 0.8, 0, 0.17, 1.5, 0.17, c)
+			_b(p, 0, 1.56, 0, 0.22, 0.08, 0.22, c.darkened(0.2))
+		"escada_l": # 2 x 2: sobe pela coluna da esquerda, patamar no fundo, vira para a direita
+			var H := BuildData.LEVEL_H
+			_flight(p, Vector2(-0.5, 1.0), Vector2(-0.5, 0.0), 0.92, 0.0, H * 0.45, 5, c)
+			_b(p, -0.5, H * 0.5 / 2.0, -0.5, 0.96, H * 0.5, 0.96, c.darkened(0.05))     # patamar
+			_b(p, -0.5, H * 0.5 + 0.012, -0.5, 0.97, 0.025, 0.97, c.darkened(0.18))
+			_flight(p, Vector2(0.0, -0.5), Vector2(1.0, -0.5), 0.92, H * 0.5, H, 5, c)
+		"escada_u": # 2 x 3: sobe pela esquerda até o patamar do fundo e volta pela direita
+			var H := BuildData.LEVEL_H
+			_flight(p, Vector2(-0.5, 1.5), Vector2(-0.5, -0.5), 0.92, 0.0, H * 0.47, 6, c)
+			_b(p, 0, H * 0.5 / 2.0, -1.0, 1.96, H * 0.5, 0.96, c.darkened(0.05))         # patamar
+			_b(p, 0, H * 0.5 + 0.012, -1.0, 1.97, 0.025, 0.97, c.darkened(0.18))
+			_flight(p, Vector2(0.5, -0.5), Vector2(0.5, 1.5), 0.92, H * 0.5, H, 6, c)
+		"escada_larga": # 2 x 3: reta e larga
+			_flight(p, Vector2(0, 1.5), Vector2(0, -1.5), 1.9, 0.0, BuildData.LEVEL_H, 10, c)
+		"escada_moderna": # 1 x 3: degraus flutuando presos numa viga lateral, sem corrimão
+			var H := BuildData.LEVEL_H
+			var n := 10
+			for k in n:
+				var hk := (k + 1) * H / n
+				var zk := 1.5 - 3.0 * (k + 0.5) / n
+				_b(p, 0.05, hk - 0.03, zk, 0.8, 0.06, 3.0 / n - 0.03, c)
+			for k in 6: # viga em degraus (do lado esquerdo)
+				var t0 := float(k) / 6.0
+				_b(p, -0.42, H * (t0 + 1.0 / 12.0), 1.5 - 3.0 * (t0 + 1.0 / 12.0), 0.08, H / 6.0 + 0.1, 0.55, Color("2b2b2e"))
+		"escada_caracol": # 2 x 2: degraus em volta de um mastro, subindo em espiral
+			var H := BuildData.LEVEL_H
+			var n := 12
+			_b(p, 0, H / 2.0 + 0.3, 0, 0.12, H + 0.6, 0.12, Color("4f5560"))           # mastro
+			for k in n:
+				var a := TAU * k / n
+				var hk := (k + 1) * H / n
+				var r := 0.5
+				_b(p, sin(a) * r, hk - 0.03, cos(a) * r, 0.62, 0.06, 0.62, c if k % 2 == 0 else c.lightened(0.06))
+				_b(p, sin(a) * 0.92, hk + 0.45, cos(a) * 0.92, 0.035, 0.9, 0.035, Color("2b2b2e"))  # balaústre
+				_b(p, sin(a) * 0.92, hk + 0.9, cos(a) * 0.92, 0.12, 0.035, 0.12, Color("2b2b2e"))   # corrimão
 		"escada": # 1 x 3: sobe da frente (+z) para trás até a altura de um andar, com corrimão
 			var n := 10
 			var rail := Color("2b2b2e")

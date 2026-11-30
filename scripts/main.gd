@@ -45,10 +45,15 @@ var erase_lock := ""
 var warned := false # há uma mensagem de regra na barra de status
 var held_type := ""   # móvel sendo movido ("" = nenhum)
 var held_rot := 0
+var held_dy := 0.0  # altura ajustada (9/0) do móvel segurado
+var lift := 0.0     # altura ajustada (9/0) do móvel do catálogo que vai ser colocado
+var paint_part := "full" # pintura: "full" parede inteira, "top" metade de cima, "bottom" metade de baixo
 var held_orig := {}    # posição/rotação originais, para voltar se a nova for inválida
 var held_children: Array = [] # itens que estavam em cima do móvel sendo movido (vão junto)
 var held_copy := false # Ctrl+arrastar com Mover: leva uma cópia e o original fica
 var last_pos := Vector2.ZERO # última posição do mouse (em células) durante o traço
+var sfx: Sfx                  # sons (criado depois da barra, para o 1º item não "clicar" ao abrir)
+var _changes := 0             # quantas vezes os dados mudaram (para saber se uma ação fez algo)
 
 
 func _ready() -> void:
@@ -65,6 +70,7 @@ func _ready() -> void:
 	_fit_view()
 	add_child(view)
 	data.changed.connect(view.redraw_all)
+	data.changed.connect(func(): _changes += 1)
 	data.changed.connect(func(): if mode_3d: view3d.mark_dirty())
 	data.changed.connect(func(): if palette != null and view3d != null: palette.show_level(data.level, view3d.show_roofs))
 	data.items_dropped.connect(_on_items_dropped)
@@ -83,6 +89,16 @@ func _ready() -> void:
 	palette.action_pressed.connect(_on_action)
 	palette.level_selected.connect(_set_level)
 	palette.roofs_toggled.connect(_set_roofs)
+	palette.walls_cycled.connect(_cycle_walls)
+	sfx = Sfx.new()
+	add_child(sfx)
+	palette.sound_toggled.connect(_set_muted)
+	palette.wall_height_cycled.connect(_cycle_wall_height)
+	palette.paint_part_changed.connect(func(p: String):
+		paint_part = p
+		_update_status())
+	palette.show_wall_height(data.build_h)
+	palette.show_sound(not sfx.muted)
 	SurfaceTex.warm_up() # texturas dos pisos do 3D, em segundo plano
 	palette.time_changed.connect(func(h: float): view3d.set_time(h))
 
@@ -95,6 +111,7 @@ func _ready() -> void:
 	view3d.data = data
 	view3d.traffic = traffic
 	add_child(view3d)
+	palette.show_walls(view3d.wall_mode)
 	view3d.set_active(false)
 	_update_status()
 
@@ -119,7 +136,7 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed:
 		panning = false
-	if event is InputEventKey and event.keycode == KEY_SHIFT:
+	if event is InputEventKey and (event.keycode == KEY_SHIFT or event.keycode == KEY_ALT):
 		_refresh_cursor()
 	# garante que o traço termina mesmo se o mouse soltar sobre o painel
 	if event is InputEventMouseButton and not event.pressed and painting:
@@ -135,11 +152,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if mode_3d:
 		# 3D: botão do meio/roda (ou Alt+esquerdo, ou esquerdo sem ferramenta) mexem na câmera;
 		# o resto segue para as mesmas ferramentas do 2D
-		if view3d.handle_camera_input(event, tool_kind == "none"):
+		if view3d.handle_camera_input(event, tool_kind == "none", not _placing_object()):
 			return
 	elif _handle_2d_camera(event):
 		return
 	if event is InputEventMouseButton and event.pressed:
+		get_viewport().gui_release_focus() # clicou no terreno: a busca solta o teclado
 		if event.button_index == MOUSE_BUTTON_LEFT and tool_kind == "pick":
 			_pick(_mouse_cellf())
 			return
@@ -157,14 +175,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif tool_kind == "wall" or tool_kind == "room":
 				_wall_begin(last_pos)
 			elif _room_fill_tool():
-				_room_fill(_mouse_cell(), erasing)
+				_room_fill(_mouse_cellf(), erasing)
 				return
 			elif tool_kind == "roof" and erasing: # botão direito: tira o telhado daqui
 				var ri := data.roof_at(_mouse_cell(), data.level)
 				if ri >= 0:
 					data.remove_roof(ri)
 				return
-			elif _rect_tool() and (not erasing or tool_kind == "erase" or tool_kind == "floor"):
+			elif _rect_tool() and (not erasing or tool_kind in ["erase", "floor", "found", "plat"]):
 				_rect_begin(Vector2i(floori(last_pos.x), floori(last_pos.y)))
 			_apply(last_pos)
 	elif event is InputEventMouseMotion:
@@ -179,7 +197,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ctrl: bool = event.ctrl_pressed or event.meta_pressed
 		match event.keycode:
 			KEY_R:
-				_rotate()
+				# R: 45° · Alt+R: 15° (giro fino) · com Shift gira para o outro lado
+				_rotate((15 if event.alt_pressed else 45) * (-1 if event.shift_pressed else 1))
 			KEY_ESCAPE:
 				_escape()
 			KEY_DELETE, KEY_BACKSPACE:
@@ -190,6 +209,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				_set_level(data.level - 1)
 			KEY_T:
 				_set_roofs(not view3d.show_roofs)
+			KEY_P, KEY_END:
+				_cycle_walls()
+			KEY_M:
+				_set_muted(not sfx.muted)
+			KEY_U:
+				_cycle_wall_height()
+			KEY_9, KEY_KP_9:
+				_lift(-1, event.shift_pressed)
+			KEY_0, KEY_KP_0:
+				_lift(1, event.shift_pressed)
 			KEY_H:
 				palette.select_tool("move", "all")
 			KEY_I:
@@ -232,47 +261,81 @@ func _mouse_cell() -> Vector2i:
 ## Depois da primeira coisa apagada, o resto do traçado só apaga coisas do mesmo tipo
 ## (assim um clique no vasinho não leva a mesa embaixo, nem a parede atrás do quadro).
 func _erase(pf: Vector2) -> void:
-	var order := ["pick", "edge", "tile"] if mode_3d else ["wall", "edge", "surface", "floor", "rug", "tile"]
-	for k in order:
-		match k:
-			"pick":
-				var oi := view3d.pick_object()
-				if oi >= 0:
-					var layer := Catalog.mount(data.objects[oi]["type"])
-					if erase_lock == "" or erase_lock == layer:
-						erase_lock = layer
-						data.remove_object(oi)
-						return
-			"wall", "surface", "floor", "rug":
-				if erase_lock != "" and erase_lock != k:
-					continue
-				var oi := data.object_index_at_point(pf, [k])
-				if oi >= 0:
-					erase_lock = k
-					data.remove_object(oi)
-					return
-			"edge":
-				if erase_lock != "" and erase_lock != "edge":
-					continue
-				var ne := BuildData.nearest_edge(pf)
-				if ne["dist"] < 0.18 and data.get_wall_edge(ne["edge"]) != "":
-					erase_lock = "edge"
-					data.set_wall_edge(ne["edge"], "")
-					return
-			"tile":
-				if erase_lock != "" and erase_lock != "tile":
-					continue
-				if data.clear_floor_at(pf):
-					erase_lock = "tile"
-					return
+	# o mesmo alvo que fica destacado sob o cursor; arrastando, só apaga coisas da mesma
+	# camada da primeira (não come a mesa quando você queria só os itens em cima dela)
+	var tg := _target(pf, true)
+	if tg["obj"] >= 0:
+		var layer := Catalog.mount(data.objects[tg["obj"]]["type"])
+		if erase_lock == "" or erase_lock == layer:
+			erase_lock = layer
+			data.remove_object(tg["obj"])
+		return
+	if tg["edge"] != BuildData.NO_EDGE:
+		if erase_lock == "" or erase_lock == "edge":
+			erase_lock = "edge"
+			data.set_wall_edge(tg["edge"], "")
+		return
+	if (erase_lock == "" or erase_lock == "tile") and data.clear_floor_at(pf):
+		erase_lock = "tile"
+
+
+## Destaque do que a ferramenta vai pegar: móvel (Demolir, Mover, Conta-gotas), parede
+## inteira (Demolir, Conta-gotas) ou um lado da parede (Pintura).
+func _update_hover_target(pf: Vector2) -> void:
+	view.hover_object = -1
+	view.hover_face = []
+	if held_type != "" or rect_active or wall_active:
+		return
+	match tool_kind:
+		"erase", "move", "pick":
+			view.hover_color = {"erase": Color(0.95, 0.25, 0.2), "move": Color(0.25, 0.55, 1.0), "pick": Color(1.0, 0.65, 0.15)}[tool_kind]
+			var tg := _target(pf, tool_kind != "move")
+			view.hover_object = tg["obj"]
+			if tg["obj"] < 0 and tg["edge"] != BuildData.NO_EDGE:
+				view.hover_face = [tg["edge"], -1] # -1 = a parede toda
+		"paint", "trim":
+			if not _room_fill_tool():
+				view.hover_color = Color(0.25, 0.55, 1.0)
+				view.hover_face = _paint_face(pf)
+
+
+## O que está sob o cursor para Demolir/Mover/Conta-gotas: {"obj": índice ou -1,
+## "edge": parede ou NO_EDGE, "side": lado da parede}. É o mesmo cálculo do destaque.
+## 3D: o que o raio do mouse acerta primeiro (peça por peça dos móveis, ou a parede).
+## 2D: item de parede, depois a parede (se walls), depois o de cima, o de chão e o tapete,
+## sempre pelo formato de verdade do móvel.
+func _target(pf: Vector2, walls: bool) -> Dictionary:
+	var out := {"obj": -1, "edge": BuildData.NO_EDGE, "side": 0}
+	if mode_3d:
+		var po := view3d._pick_object_t()
+		var pw: Dictionary = view3d.pick_wall() if walls else {"edge": BuildData.NO_EDGE, "t": INF}
+		if po[0] >= 0 and po[1] <= pw["t"]:
+			out["obj"] = po[0]
+		elif pw["edge"] != BuildData.NO_EDGE:
+			out["edge"] = pw["edge"]
+			out["side"] = pw["side"]
+		return out
+	out["obj"] = data.best_object_at(pf, ["wall"])
+	if out["obj"] < 0 and walls:
+		var ne := data.nearest_built_edge(pf, 0.18)
+		if ne["edge"] != BuildData.NO_EDGE:
+			out["edge"] = ne["edge"]
+			out["side"] = BuildData.side_of(ne["edge"], pf)
+			return out
+	if out["obj"] < 0:
+		out["obj"] = data.best_object_at(pf, ["surface", "floor", "rug"])
+	return out
 
 
 ## Posição (em 1/SUB de tile) do móvel atual centralizado no ponto pf.
-## Normal: encaixa em tiles inteiros. Com Shift: encaixa em 1/4 de tile.
+## Normal: passos de 1/4 de tile. Shift: tiles inteiros. Alt: livre (1/16 de tile).
 func _object_pos(pf: Vector2, type: String, r: int) -> Vector2i:
-	# móveis ficam livres (passos de 1/4 de tile); com Shift, encaixam no grid
-	var step := BuildData.SUB if Input.is_key_pressed(KEY_SHIFT) else 1
+	var step := _place_step()
 	var half := Vector2(BuildData.object_rect(type, Vector2i.ZERO, r).size) / BuildData.SUB / 2.0
+	if Catalog.OBJECTS[type].get("snap", "") == "vertex" and not Input.is_key_pressed(KEY_ALT):
+		# colunas: centro no canto da grade mais próximo (onde as paredes se encontram)
+		var v := Vector2(roundf(pf.x), roundf(pf.y))
+		return Vector2i(((v - half) * BuildData.SUB).round())
 	var tl := (pf - half) * BuildData.SUB
 	return Vector2i(roundi(tl.x / step) * step, roundi(tl.y / step) * step)
 
@@ -280,21 +343,16 @@ func _object_pos(pf: Vector2, type: String, r: int) -> Vector2i:
 ## Mover: pega o móvel sob o cursor (ele sai dos dados e vira preview no cursor).
 ## Se for um móvel com tampo, o que está em cima dele vai junto.
 func _move_begin(pf: Vector2) -> void:
-	var i := -1
-	if mode_3d:
-		i = view3d.pick_object()
-	else: # no 2D: o que está na parede, depois o que está em cima, depois o chão
-		for layer in ["wall", "surface", "floor", "rug"]:
-			i = data.object_index_at_point(pf, [layer])
-			if i >= 0:
-				break
+	var i: int = _target(pf, false)["obj"] # o mesmo que está destacado
 	if i < 0:
 		return
 	held_orig = data.objects[i].duplicate()
+	held_dy = float(held_orig.get("dy", 0.0))
 	held_type = held_orig["type"]
 	held_rot = held_orig["rot"]
 	held_children = []
 	held_copy = Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META)
+	_play("lift")
 	var remove: Array = [i]
 	if Catalog.mount(held_type) == "floor" and Catalog.OBJECTS[held_type].has("top"):
 		for k in data.objects.size():
@@ -313,10 +371,13 @@ func _move_begin(pf: Vector2) -> void:
 ## Solta o móvel na nova posição (e o que estava em cima, deslocado e girado junto).
 ## Se a posição for inválida, tudo volta para onde estava.
 func _move_end(pf: Vector2) -> void:
+	_sync_free_place()
 	var pl := _placement(pf, held_type, held_rot)
 	var pos: Vector2i = pl[0]
 	var r: int = pl[1]
-	if data.place_object(held_type, pos, r, int(held_orig.get("var", 0))):
+	var placed := data.place_object(held_type, pos, r, int(held_orig.get("var", 0)), held_dy)
+	_play("place" if placed else "bad")
+	if placed:
 		var c0 := _rect_center(held_type, held_orig["pos"], held_orig["rot"])
 		var c1 := _rect_center(held_type, pos, r)
 		var dr: int = r - int(held_orig["rot"])
@@ -324,7 +385,7 @@ func _move_end(pf: Vector2) -> void:
 			var nc := c1 + (_rect_center(ch["type"], ch["pos"], ch["rot"]) - c0).rotated(deg_to_rad(dr))
 			var nrot := posmod(int(ch["rot"]) + dr, 360)
 			var sz := Vector2(BuildData.object_rect(ch["type"], Vector2i.ZERO, nrot).size)
-			data.force_place(ch["type"], Vector2i((nc * BuildData.SUB - sz / 2.0).round()), nrot, int(ch.get("var", 0)))
+			data.force_place(ch["type"], Vector2i((nc * BuildData.SUB - sz / 2.0).round()), nrot, int(ch.get("var", 0)), float(ch.get("dy", 0.0)))
 		held_type = ""
 		held_orig = {}
 		held_children = []
@@ -341,9 +402,9 @@ func _move_end(pf: Vector2) -> void:
 ## Se era uma cópia (Ctrl), ela só some: o original nunca saiu do lugar.
 func _restore_held() -> void:
 	if not held_copy:
-		data.force_place(held_type, held_orig["pos"], held_orig["rot"], int(held_orig.get("var", 0)))
+		data.force_place(held_type, held_orig["pos"], held_orig["rot"], int(held_orig.get("var", 0)), float(held_orig.get("dy", 0.0)))
 		for ch in held_children:
-			data.force_place(ch["type"], ch["pos"], ch["rot"], int(ch.get("var", 0)))
+			data.force_place(ch["type"], ch["pos"], ch["rot"], int(ch.get("var", 0)), float(ch.get("dy", 0.0)))
 	held_type = ""
 	held_orig = {}
 	held_children = []
@@ -365,7 +426,7 @@ func _placement(pf: Vector2, type: String, r: int) -> Array:
 		e = BuildData.nearest_edge(pf)["edge"]
 	var sz := Catalog.size_tiles(type) # x = largura ao longo da parede, y = profundidade
 	var dq := roundi(sz.y * BuildData.SUB)
-	var step := BuildData.SUB if Input.is_key_pressed(KEY_SHIFT) else 1
+	var step := _place_step()
 	if e.z == 0: # parede horizontal (linha y = e.y)
 		var front := pf.y >= e.y # do lado de baixo, virado para baixo
 		var x0 := roundi((pf.x - sz.x / 2.0) * BuildData.SUB / step) * step
@@ -379,6 +440,7 @@ func _placement(pf: Vector2, type: String, r: int) -> Array:
 func _discard_held() -> void:
 	if held_type == "":
 		return
+	_play("erase")
 	if held_copy: # a cópia nunca existiu nos dados: só some
 		held_type = ""
 	else:
@@ -392,20 +454,16 @@ func _discard_held() -> void:
 ## Conta-gotas: copia o que está sob o cursor (móvel, parede, piso ou chão), com a mesma
 ## cor, e já deixa a ferramenta pronta para colocar outro igual.
 func _pick(pf: Vector2) -> void:
-	var oi := -1
-	if mode_3d:
-		oi = view3d.pick_object()
-	else:
-		for layer in ["wall", "surface", "floor", "rug"]:
-			oi = data.object_index_at_point(pf, [layer])
-			if oi >= 0:
-				break
+	var tg := _target(pf, true)
+	var oi: int = tg["obj"]
 	if oi >= 0:
 		var o: Dictionary = data.objects[oi]
 		rot = int(o["rot"])
 		palette.select_tool("object", o["type"], int(o.get("var", 0)))
 		return
-	var ne := BuildData.nearest_edge(pf)
+	var ne := data.nearest_built_edge(pf, 0.45)
+	if mode_3d or tg["edge"] != BuildData.NO_EDGE:
+		ne = {"edge": tg["edge"], "dist": 0.0}
 	var wid := data.get_wall_edge(ne["edge"])
 	var face := _paint_face(pf)
 	if not face.is_empty() and Catalog.wall_base(wid) == "wall" and data.get_paint(face[0], face[1]) != "":
@@ -414,6 +472,8 @@ func _pick(pf: Vector2) -> void:
 		return
 	if ne["dist"] < 0.18 and wid != "":
 		palette.select_tool("wall", Catalog.wall_base(wid), int(wid.get_slice(":", 1)) if ":" in wid else 0)
+		if BuildData.uses_height(wid): # conta-gotas pega a altura também
+			_set_build_height(data.wall_h_index(ne["edge"]))
 		return
 	var c := Vector2i(floori(pf.x), floori(pf.y))
 	if not data.in_bounds(c):
@@ -429,34 +489,48 @@ func _pick(pf: Vector2) -> void:
 ## Lado de parede sob o cursor (para pintar): [aresta, lado], ou [] se longe de parede.
 ## O lado é o mesmo em que o cursor está (em cima/embaixo da linha, ou esquerda/direita).
 func _paint_face(pf: Vector2) -> Array:
-	var ne := BuildData.nearest_edge(pf)
+	if mode_3d: # 3D: a parede que o mouse acerta, do lado que está virado para a câmera
+		var pw := view3d.pick_wall()
+		var w3 := Catalog.wall_base(data.get_wall_edge(pw["edge"]))
+		if pw["edge"] == BuildData.NO_EDGE or w3 in ["fence", "gate", "hedge"]:
+			return []
+		return [pw["edge"], pw["side"]]
+	var ne := data.nearest_built_edge(pf, 0.45) # reta ou diagonal
 	var e: Vector3i = ne["edge"]
 	var wid := Catalog.wall_base(data.get_wall_edge(e))
-	if ne["dist"] > 0.45 or wid == "" or wid in ["fence", "gate", "hedge"]:
+	if e == BuildData.NO_EDGE or wid in ["fence", "gate", "hedge"]:
 		return []
-	var side := (1 if pf.y >= e.y else 0) if e.z == 0 else (1 if pf.x >= e.x else 0)
-	return [e, side]
+	return [e, BuildData.side_of(e, pf)]
 
 
 ## Piso (ou pintura) no modo Cômodo, ou Shift+clique: o espaço fechado por paredes todo.
 func _room_fill_tool() -> bool:
-	return (tool_kind == "floor" or tool_kind == "paint") and (paint_mode == "room" or Input.is_key_pressed(KEY_SHIFT))
+	return tool_kind in ["floor", "paint", "trim"] and (paint_mode == "room" or Input.is_key_pressed(KEY_SHIFT))
 
 
-func _room_fill(c: Vector2i, clear: bool) -> void:
+## Cor escolhida nas amostras do acabamento (rodapé, friso, moldura).
+func _trim_color() -> String:
+	return Catalog.V_TRIM[clampi(tool_var, 0, Catalog.V_TRIM.size() - 1)][1]
+
+
+func _room_fill(pf: Vector2, clear: bool) -> void:
 	painting = false
-	var cells := data.room_cells(c)
-	if cells.is_empty():
+	var c := Vector2i(floori(pf.x), floori(pf.y))
+	var tris := data.room_tris(pf) # em triângulos: cômodos cortados por diagonal ficam certinhos
+	if tris.is_empty():
 		palette.set_status("Isso não é um cômodo fechado: feche o espaço com paredes (porta e janela também fecham).")
 		warned = true
 		return
 	var snap := data.to_json()
 	if tool_kind == "paint": # pinta todas as paredes do cômodo, só do lado de dentro
-		data.set_paints(data.room_faces(c), "" if clear else tool_id)
+		data.set_paints(data.room_faces(c, pf), "" if clear else tool_id, paint_part)
+	elif tool_kind == "trim": # acabamento em todas as paredes do cômodo
+		data.set_trims(data.room_faces(c, pf), tool_id, "" if clear else _trim_color())
 	else:
-		data.set_floor_cells(cells, "" if clear else tool_id)
+		data.set_floor_tris(tris, "" if clear else tool_id)
 	if data.to_json() != snap:
 		history.record(snap)
+		_play("erase" if clear else ("paint" if tool_kind in ["paint", "trim"] else "floor"))
 
 
 func _on_items_dropped(count: int) -> void:
@@ -466,7 +540,7 @@ func _on_items_dropped(count: int) -> void:
 
 ## Piso/chão em retângulo: arrasta de uma célula à outra e preenche ao soltar.
 func _rect_tool() -> bool:
-	return tool_kind == "roof" or (paint_mode == "area" and (tool_kind == "floor" or tool_kind == "ground" or tool_kind == "erase"))
+	return tool_kind in ["roof", "found", "plat"] or (paint_mode == "area" and (tool_kind == "floor" or tool_kind == "ground" or tool_kind == "erase"))
 
 
 func _rect_begin(c: Vector2i) -> void:
@@ -491,6 +565,13 @@ func _rect_cells() -> Rect2i:
 
 
 func _rect_commit() -> void:
+	var n := _changes
+	_rect_commit_tool()
+	if _changes != n:
+		_play("erase" if tool_kind == "erase" or erasing else ("roof" if tool_kind == "roof" else ("wall" if tool_kind in ["found", "plat"] else "floor")))
+
+
+func _rect_commit_tool() -> void:
 	rect_active = false
 	var r := _rect_cells()
 	if tool_kind == "erase":
@@ -502,7 +583,19 @@ func _rect_commit() -> void:
 		data.add_roof(r, tool_id, vs[clampi(tool_var, 0, vs.size() - 1)][1])
 		_refresh_cursor()
 		return
-	if tool_kind == "floor" and data.level > 0 and Catalog.is_pool(tool_id):
+	if tool_kind == "found":
+		if data.level != 0:
+			palette.set_status("A fundação é só no térreo.")
+			warned = true
+			return
+		data.set_found(r, not erasing)
+		_refresh_cursor()
+		return
+	if tool_kind == "plat":
+		data.set_plat(r, 0.0 if erasing else data.build_plat)
+		_refresh_cursor()
+		return
+	if tool_kind == "floor" and data.level != 0 and Catalog.is_pool(tool_id):
 		palette.set_status("Piscina só no térreo.")
 		warned = true
 		return
@@ -543,6 +636,15 @@ func _wall_update(pf: Vector2) -> void:
 		for y in range(a.y, b.y):
 			edges.append(Vector3i(a.x, y, 1))
 			edges.append(Vector3i(b.x, y, 1))
+	elif not wall_room and minf(absf(d.x), absf(d.y)) > 0.55 * maxf(absf(d.x), absf(d.y)) and roundi((absf(d.x) + absf(d.y)) / 2.0) > 0:
+		# perto de 45°: parede diagonal, uma célula por passo
+		var n := roundi((absf(d.x) + absf(d.y)) / 2.0)
+		var sx := 1 if d.x > 0 else -1
+		var sy := 1 if d.y > 0 else -1
+		for i in n:
+			var cx := wall_start.x + i * sx + (0 if sx > 0 else -1)
+			var cy := wall_start.y + i * sy + (0 if sy > 0 else -1)
+			edges.append(Vector3i(cx, cy, 2 if sx == sy else 3))
 	elif absf(d.x) >= absf(d.y): # linha horizontal
 		for x in range(mini(wall_start.x, cur.x), maxi(wall_start.x, cur.x)):
 			edges.append(Vector3i(x, wall_start.y, 0))
@@ -557,6 +659,7 @@ func _wall_update(pf: Vector2) -> void:
 
 func _wall_commit() -> void:
 	wall_active = false
+	var n := _changes
 	var refused := ""
 	for e in wall_preview:
 		if not data.edge_in_bounds(e):
@@ -575,6 +678,10 @@ func _wall_commit() -> void:
 	if refused != "":
 		palette.set_status(refused)
 		warned = true
+	if _changes != n:
+		_play("erase" if wall_erase else "wall")
+	elif refused != "":
+		_play("bad")
 	_refresh_cursor()
 
 
@@ -681,6 +788,16 @@ func _stroke_to(p: Vector2) -> void:
 
 
 func _apply(pf: Vector2) -> void:
+	var n := _changes
+	_apply_tool(pf)
+	if _changes != n:
+		if erasing or tool_kind == "erase":
+			_play("erase")
+		else:
+			_play({"paint": "paint", "trim": "paint", "ground": "floor", "floor": "floor", "object": "place"}.get(tool_kind, ""))
+
+
+func _apply_tool(pf: Vector2) -> void:
 	if tool_kind == "move" or tool_kind == "pick":
 		return
 	if rect_active:
@@ -693,24 +810,36 @@ func _apply(pf: Vector2) -> void:
 	elif tool_kind == "paint":
 		var face := _paint_face(pf)
 		if not face.is_empty():
-			data.set_paints([face], "" if erasing else tool_id)
+			data.set_paints([face], "" if erasing else tool_id, paint_part)
+	elif tool_kind == "trim":
+		var face := _paint_face(pf)
+		if not face.is_empty():
+			data.set_trims([face], tool_id, "" if erasing else _trim_color())
 	elif tool_kind == "ground":
 		data.set_ground(c, tool_id)
 	elif tool_kind == "floor":
-		if data.level > 0 and Catalog.is_pool(tool_id):
+		if data.level != 0 and Catalog.is_pool(tool_id):
 			palette.set_status("Piscina só no térreo.")
 			warned = true
 			return
-		data.set_floor(c, tool_id)
+		var split := data.tfloors.has(BuildData._ck(c)) or data.get_wall_edge(Vector3i(c.x, c.y, 2)) != "" or data.get_wall_edge(Vector3i(c.x, c.y, 3)) != ""
+		if Input.is_key_pressed(KEY_ALT) or split:
+			# Alt: só o triângulo sob o cursor; célula com diagonal: só a metade daquele lado
+			data.set_floor_tris(data.tris_at_point(pf, Input.is_key_pressed(KEY_ALT)), tool_id)
+		else:
+			data.set_floor(c, tool_id)
 	elif tool_kind == "object":
+		_sync_free_place()
 		var pl := _placement(pf, tool_id, rot)
 		var opos: Vector2i = pl[0]
 		var orot: int = pl[1]
-		if not data.place_object(tool_id, opos, orot, tool_var):
+		if not data.place_object(tool_id, opos, orot, tool_var, lift):
 			var why := data.object_rule_error(tool_id, opos, orot)
 			if why != "":
 				palette.set_status(why)
 				warned = true
+			if not painting or last_pos.distance_to(pf) < 0.01: # só no clique, não a cada passo do arraste
+				_play("bad")
 
 
 func _end_stroke() -> void:
@@ -725,7 +854,25 @@ func _end_stroke() -> void:
 		history.record(before)
 
 
+## Passo da posição dos móveis (em 1/SUB de tile): Shift = tile inteiro, Alt = 1/16, normal = 1/4.
+func _place_step() -> int:
+	if Input.is_key_pressed(KEY_SHIFT):
+		return BuildData.SUB
+	return 1 if Input.is_key_pressed(KEY_ALT) else BuildData.QUARTER
+
+
+## Uma ferramenta que coloca móvel está ativa (catálogo ou Mover)?
+func _placing_object() -> bool:
+	return tool_kind == "object" or tool_kind == "move"
+
+
+## Alt segurado = colocação livre (móveis podem se sobrepor), como no The Sims.
+func _sync_free_place() -> void:
+	data.ignore_collisions = Input.is_key_pressed(KEY_ALT) and _placing_object()
+
+
 func _refresh_cursor() -> void:
+	_sync_free_place()
 	view.hover = _mouse_cell() if tool_kind != "none" else Vector2i(-1, -1)
 	var pt := ""
 	var pr := rot
@@ -736,6 +883,7 @@ func _refresh_cursor() -> void:
 		pr = held_rot
 	view.preview_type = pt
 	view.preview_var = int(held_orig.get("var", 0)) if held_type != "" else tool_var
+	view.preview_dy = held_dy if held_type != "" else lift
 	view.preview_rot = pr
 	if pt != "":
 		var pl := _placement(_mouse_cellf(), pt, pr)
@@ -743,10 +891,32 @@ func _refresh_cursor() -> void:
 		view.preview_rot = pl[1] # itens de parede viram sozinhos para fora da parede
 	var mouse := _mouse_cellf()
 	var wall_tool := tool_kind == "wall" or tool_kind == "room" or tool_kind == "paint"
-	room_preview = data.room_cells(_mouse_cell()) if _room_fill_tool() and not painting else []
+	var mouse_pre := _mouse_cellf()
+	var rtris := data.room_tris(mouse_pre) if _room_fill_tool() and not painting else {}
+	room_preview = []
+	var part: Array = [] # triângulos soltos (células cortadas por diagonal)
+	var count := {}
+	for t in rtris:
+		var cc := Vector2i(t.x, t.y)
+		count[cc] = int(count.get(cc, 0)) + 1
+	for cc in count:
+		if count[cc] == 4:
+			room_preview.append(cc)
+	for t in rtris:
+		if count[Vector2i(t.x, t.y)] < 4:
+			part.append(t)
 	view.preview_cells = room_preview
+	view.preview_tris = part
+	if tool_kind == "floor" and paint_mode == "single" and not _room_fill_tool() and not painting:
+		var hc := _mouse_cell()
+		if Input.is_key_pressed(KEY_ALT) or data.tfloors.has(BuildData._ck(hc)) or data.get_wall_edge(Vector3i(hc.x, hc.y, 2)) != "" or data.get_wall_edge(Vector3i(hc.x, hc.y, 3)) != "":
+			view.preview_tris = data.tris_at_point(mouse_pre, Input.is_key_pressed(KEY_ALT)).keys()
 	view.preview_bad = (wall_active and wall_erase) or (rect_active and (tool_kind == "erase" or erasing))
-	view.hover_edge = BuildData.nearest_edge(mouse)["edge"] if wall_tool and not wall_active else BuildData.NO_EDGE
+	_update_hover_target(mouse)
+	if tool_kind == "paint":
+		view.hover_edge = BuildData.NO_EDGE # a pintura destaca só o lado (hover_face)
+	else:
+		view.hover_edge = BuildData.nearest_edge(mouse)["edge"] if wall_tool and not wall_active else BuildData.NO_EDGE
 	view.preview_edges = wall_preview if wall_active else []
 	view.preview_rect = _rect_cells() if rect_active else Rect2i()
 	if wall_active:
@@ -763,20 +933,23 @@ func _refresh_cursor() -> void:
 # ---------- Ferramentas e ações ----------
 
 func _on_tool_selected(kind: String, id: String) -> void:
+	_play("ui")
+	lift = 0.0
 	tool_kind = kind
 	tool_id = id
 	tool_base = id
 	tool_var = 0 # a paleta manda a variação lembrada logo em seguida
-	view.show_grid = kind in ["floor", "ground", "wall", "room", "roof"]
+	view.show_grid = kind in ["floor", "ground", "wall", "room", "roof", "found", "plat"]
 	match kind:
 		"floor":
 			palette.set_paint_modes(["single", "area", "room"])
-		"paint":
+		"paint", "trim":
 			palette.set_paint_modes(["single", "room"])
 		"ground", "erase":
 			palette.set_paint_modes(["single", "area"])
 		_:
 			palette.set_paint_modes([])
+	palette.show_part_switch(kind == "paint")
 	_refresh_cursor()
 	_update_status()
 
@@ -786,14 +959,13 @@ func _on_variant_selected(i: int) -> void:
 	match tool_kind:
 		"floor", "ground", "paint", "wall":
 			tool_id = Catalog.surface_id(tool_base, i)
-		"roof":
-			tool_var = i
-		"object":
+		"roof", "object", "trim":
 			tool_var = i
 	_refresh_cursor()
 
 
 func _on_tool_deselected() -> void:
+	palette.show_part_switch(false)
 	tool_kind = "none"
 	tool_id = ""
 	view.show_grid = false
@@ -863,11 +1035,12 @@ func _on_action(action: String) -> void:
 		view3d.rebuild() # desfazer/carregar/limpar pelo menu com o 3D aberto
 
 
-func _rotate() -> void:
+func _rotate(step := 45) -> void:
+	_play("rotate")
 	if held_type != "":
-		held_rot = (held_rot + 45) % 360
+		held_rot = posmod(held_rot + step, 360)
 	else:
-		rot = (rot + 45) % 360
+		rot = posmod(rot + step, 360)
 	_refresh_cursor()
 	_update_status()
 
@@ -876,12 +1049,14 @@ func _undo() -> void:
 	var prev := history.undo(data.to_json())
 	if prev != "":
 		data.load_json(prev)
+		_play("undo")
 
 
 func _redo() -> void:
 	var nxt := history.redo(data.to_json())
 	if nxt != "":
 		data.load_json(nxt)
+		_play("redo")
 
 
 ## Abre a janela de salvar (na pasta padrão), já com o nome da casa atual.
@@ -936,12 +1111,12 @@ func _load_from(path: String) -> bool:
 
 ## Troca o andar em edição (o 3D mostra do térreo até ele; o 2D mostra o de baixo apagado).
 func _set_level(i: int) -> void:
-	i = clampi(i, 0, BuildData.LEVELS - 1)
+	i = clampi(i, BuildData.MIN_LEVEL, BuildData.MAX_LEVEL)
 	if held_type != "":
 		_escape()
 	if i != data.level:
 		data.set_level(i)
-		palette.set_status("Editando o %s." % ["térreo", "1º andar"][i])
+		palette.set_status("Editando: %s." % BuildData.level_name(i))
 		warned = true
 	palette.show_level(data.level, view3d.show_roofs)
 	_refresh_cursor()
@@ -953,6 +1128,121 @@ func _set_roofs(on: bool) -> void:
 	view.redraw_all()
 	view3d.mark_dirty()
 	palette.show_level(data.level, on)
+
+
+## Paredes do 3D: altas -> recortadas -> baixas -> altas (P ou End, como no The Sims).
+func _cycle_walls() -> void:
+	_play("ui")
+	var m := (view3d.wall_mode + 1) % View3D.WALL_MODE_NAMES.size()
+	view3d.set_wall_mode(m)
+	palette.show_walls(m)
+	palette.set_status("Paredes: %s." % View3D.WALL_MODE_NAMES[m].to_lower())
+	warned = true
+
+
+## Teclas 9 (desce) e 0 (sobe), como no The Sims. Shift = passo 5x maior.
+## Segurando um móvel (Mover) ou com um do catálogo: ajusta a altura dele antes de soltar.
+## Mover sem segurar nada: ajusta na hora o móvel (ou a janela) destacado sob o cursor.
+## Ferramenta de janela: a altura das janelas que você vai colocar (e traçar por cima muda).
+func _lift(dir: int, big: bool) -> void:
+	var step := BuildData.LIFT_STEP * (5.0 if big else 1.0) * dir
+	var shown := 0.0
+	if held_type != "":
+		held_dy = BuildData.clamp_lift(held_type, held_dy + step)
+		shown = held_dy
+	elif tool_kind == "object":
+		lift = BuildData.clamp_lift(tool_id, lift + step)
+		shown = lift
+	if (held_type != "" or tool_kind == "object") and Catalog.mount(held_type if held_type != "" else tool_id) == "wall":
+		# item de parede: não passa do topo da parede que está sob o cursor
+		var t := held_type if held_type != "" else tool_id
+		var pl := _placement(_mouse_cellf(), t, held_rot if held_type != "" else rot)
+		var lim := data.wall_lift_limit(t, pl[0], pl[1])
+		if held_type != "":
+			held_dy = minf(held_dy, lim)
+			shown = held_dy
+		else:
+			lift = minf(lift, lim)
+			shown = lift
+	elif tool_kind == "plat":
+		data.build_plat = clampf(snappedf(data.build_plat + (BuildData.PLAT_STEP if dir > 0 else -BuildData.PLAT_STEP) * (2.0 if big else 1.0), BuildData.PLAT_STEP), BuildData.PLAT_STEP, BuildData.PLAT_MAX)
+		palette.set_status("Plataformas novas: %s de altura (9 desce · 0 sobe)" % String.num(data.build_plat, 2).replace(".", ","))
+		warned = true
+		_play("rotate")
+		return
+	elif tool_kind == "wall" and BuildData.is_window(tool_id):
+		data.build_woff = BuildData.clamp_woff(data.build_woff + step)
+		palette.set_status("Janelas novas: %s · traçar por cima de uma janela pronta muda a altura dela" % _fmt_lift(data.build_woff))
+		warned = true
+		_refresh_cursor()
+		_play("rotate")
+		return
+	elif tool_kind == "move":
+		var snap := data.to_json()
+		var tg := _target(_mouse_cellf(), true)
+		var changed := false
+		if tg["obj"] >= 0:
+			var o: Dictionary = data.objects[tg["obj"]]
+			changed = data.set_object_lift(tg["obj"], float(o.get("dy", 0.0)) + step)
+			shown = float(data.objects[tg["obj"]].get("dy", 0.0)) if tg["obj"] < data.objects.size() else 0.0
+		elif tg["edge"] != BuildData.NO_EDGE and BuildData.is_window(data.get_wall_edge(tg["edge"])):
+			changed = data.set_window_offset(tg["edge"], data.window_offset(tg["edge"]) + step)
+			shown = data.window_offset(tg["edge"])
+		else:
+			palette.set_status("Passe o mouse num móvel ou janela e use 9 (desce) e 0 (sobe).")
+			warned = true
+			return
+		if changed:
+			history.record(snap)
+		else:
+			palette.set_status("Não dá para subir/descer mais (ou bateria em outro móvel).")
+			warned = true
+			_play("bad")
+			return
+	else:
+		palette.set_status("9 e 0 sobem e descem móveis, quadros e janelas (com o Mover, o catálogo ou a ferramenta de janela).")
+		warned = true
+		return
+	palette.set_status("Altura: %s  (9 desce · 0 sobe · Shift = passo maior)" % _fmt_lift(shown))
+	warned = true
+	_play("rotate")
+	_refresh_cursor()
+
+
+static func _fmt_lift(v: float) -> String:
+	if absf(v) < 0.001:
+		return "normal"
+	return ("+" if v > 0 else "") + String.num(v, 2).replace(".", ",")
+
+
+## Altura das paredes que você VAI construir: baixas -> médias -> altas. As que já existem
+## não mudam; para mudar uma, trace por cima dela com a altura nova.
+func _cycle_wall_height() -> void:
+	_set_build_height((data.build_h + 1) % BuildData.WALL_HEIGHTS.size())
+	palette.set_status("Paredes novas: %s. Para mudar uma parede pronta, trace por cima dela." % BuildData.WALL_HEIGHT_NAMES[data.build_h].to_lower())
+	warned = true
+	_play("ui")
+
+
+func _set_build_height(i: int) -> void:
+	data.build_h = i
+	palette.show_wall_height(i)
+	_refresh_cursor()
+
+
+# ---------- Sons ----------
+
+func _play(name: String) -> void:
+	if sfx != null and name != "":
+		sfx.play(name)
+
+
+func _set_muted(on: bool) -> void:
+	sfx.set_muted(on)
+	palette.show_sound(not on)
+	palette.set_status("Som desligado." if on else "Som ligado.")
+	warned = true
+	_play("ui")
 
 
 # ---------- Menu inicial ----------
@@ -1037,19 +1327,25 @@ func _update_status() -> void:
 		"ground":
 			tip = "Clique e arraste para pintar o chão" if paint_mode == "single" else "Arraste um retângulo de chão"
 		"object":
-			tip = "Clique para colocar · R gira (%d°) · Shift = encaixa no grid · botão direito apaga" % rot
+			tip = "Clique para colocar · R gira 45° (%d°) · Alt+R gira 15° · 9/0 altura · Alt = livre (passo fino, sobrepõe) · Shift = encaixa no grid · botão direito apaga" % rot
 		"move":
-			tip = "Arraste um móvel para mover · Ctrl+arrastar copia · R gira · Delete joga fora · Esc devolve"
+			tip = "Arraste um móvel para mover · Ctrl+arrastar copia · R/Alt+R gira · 9/0 altura · Alt = livre (passo fino, sobrepõe) · Delete joga fora · Esc devolve"
 		"pick":
 			tip = "Clique em qualquer coisa para pegar igual (com a mesma cor)"
 		"roof":
 			tip = "Arraste um retângulo em cima das paredes para cobrir com telhado · botão direito no telhado tira · T mostra/esconde"
+		"found":
+			tip = "Arraste um retângulo para elevar a casa (só no térreo) · portas na borda ganham degraus · botão direito arrastando tira"
+		"plat":
+			tip = "Arraste um retângulo para fazer uma plataforma de %s · 9/0 muda a altura · botão direito arrastando tira" % String.num(data.build_plat, 2).replace(".", ",")
 		"paint":
-			tip = "Clique no lado da parede para pintar · Shift+clique pinta o cômodo inteiro · botão direito tira a pintura"
+			tip = {"full": "Clique no lado da parede para pintar", "top": "Pintando só a metade de CIMA", "bottom": "Pintando só a metade de BAIXO"}[paint_part] + " · Shift+clique pinta o cômodo inteiro · botão direito tira"
+		"trim":
+			tip = "Clique no lado da parede para pôr %s · Shift+clique: o cômodo inteiro · botão direito tira" % Catalog.TRIMS.get(tool_id, "").to_lower()
 		"erase":
 			tip = "Clique ou arraste para demolir" if paint_mode == "single" else "Arraste um retângulo: tudo dentro dele sai"
 		_:
-			tip = "Escolha algo na barra de baixo · H mover · I conta-gotas · J demolir · PgUp/PgDn troca de andar"
+			tip = "Escolha algo na barra de baixo · H mover · I conta-gotas · J demolir · PgUp/PgDn troca de andar · U altura das paredes novas · M som"
 	palette.set_status(tip + " · Ctrl+Z desfaz · Roda = zoom · Q/E = girar")
 
 

@@ -8,7 +8,7 @@ extends Node3D
 const SUN_ENERGY := 0.35
 const AMBIENT_ENERGY := 0.25
 
-const WALL_H := 1.6
+var WALL_H := 1.6 # altura da parede sendo montada (cada parede tem a sua)
 const WALL_T := 0.18
 const DOOR_H := 1.3
 const SILL_H := 0.5
@@ -20,6 +20,8 @@ const WALL_COL := Color("c9c1b3")
 const DOOR_COL := Color("8a5a2b")
 const GLASS_COL := Color(0.62, 0.84, 1.0, 0.35)
 const SOIL_COL := Color("5b4636")
+const FOUND_COL := Color("9a9187") # pedra da fundação
+const PLAT_COL := Color("b9ad9c")  # lateral da plataforma sem piso
 const POOL_RIM := Color("e9dfc8") # pedra de borda (atérmica)
 
 const HALF_H := 0.8
@@ -53,6 +55,7 @@ var _dirty := false
 var _scen_geo: Node3D # cenário em volta: feito uma vez só (não muda quando a casa muda)
 var _cursor_geo: Node3D # prévias da ferramenta (cursor, parede, retângulo, móvel fantasma)
 var _surf := {}   # "floor/id" ou "ground/id" -> caixas com a textura daquele piso
+var _tris := {}   # "floor/id" ou "ceil" -> prismas triangulares [Transform3D da célula, triângulo]
 var _glow: Array = [] # partes que acendem à noite (cúpulas, lâmpadas, fogo)
 var _lamps: Array = []      # luzes da casa: [posição, cor, alcance, força]
 var _scen_lamps: Array = [] # postes da rua
@@ -64,6 +67,16 @@ var _smoke: Array = []       # topo das chaminés que soltam fumaça (cenário)
 var traffic: Traffic         # carros e pedestres da rua (o main passa; miniaturas não têm)
 var show_roofs := true       # telhados visíveis (botão "Telhado" / tecla T)
 var all_levels := false      # mostra todos os andares (menu inicial, miniaturas) em vez de só até o ativo
+
+## Paredes do andar ativo, como no The Sims: altas, recortadas (as que tampam a visão
+## abaixam) ou baixas (todas abaixam). Os andares de baixo ficam sempre inteiros.
+enum WallMode { UP, CUT, DOWN }
+const WALL_MODE_NAMES := ["Altas", "Recortadas", "Baixas"]
+const CUT_H := 0.22 # altura da parede abaixada
+var wall_mode := WallMode.CUT
+var _cut := {}                     # arestas abaixadas na última montagem (Vector3i -> true)
+var _building_top := false         # montando o andar de cima de tudo (o que abaixa as paredes)
+var _cut_key := Vector2i(99, 99)   # de que lado a câmera estava quando o recorte foi feito
 const CEILING_COL := Color("ece8e0")
 var _agents := {}            # id do carro/pedestre -> nó 3D
 var _clouds: Array = []      # [nó, velocidade]
@@ -144,6 +157,13 @@ func _update_cam() -> void:
 	var off := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * dist
 	cam.position = target + off
 	cam.look_at(target, Vector3.UP)
+	# no recorte, as paredes que abaixam dependem de onde a câmera está: só refaz
+	# quando ela passa para outro lado da casa (não a cada pixel girado)
+	if wall_mode == WallMode.CUT and data != null:
+		var k := _cam_side()
+		if k != _cut_key:
+			_cut_key = k
+			_dirty = true
 
 
 func _ground_axes() -> Array:
@@ -153,7 +173,8 @@ func _ground_axes() -> Array:
 ## Câmera do 3D. Retorna true se o evento era de câmera (aí as ferramentas não o recebem).
 ## Botão do meio arrastando = girar (com Shift = mover); Alt+esquerdo também gira (touchpad);
 ## sem ferramenta selecionada (free_left), o esquerdo sozinho gira. Roda = zoom.
-func handle_camera_input(event: InputEvent, free_left: bool) -> bool:
+## alt_cam = false: Alt fica para a colocação livre de móveis (o botão do meio continua girando).
+func handle_camera_input(event: InputEvent, free_left: bool, alt_cam := true) -> bool:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
@@ -162,12 +183,12 @@ func handle_camera_input(event: InputEvent, free_left: bool) -> bool:
 			return true
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
 			return true
-		if event.button_index == MOUSE_BUTTON_LEFT and (free_left or event.alt_pressed):
+		if event.button_index == MOUSE_BUTTON_LEFT and (free_left or (alt_cam and event.alt_pressed)):
 			return true
 		return false
 	if event is InputEventMouseMotion:
 		var m: int = event.button_mask
-		var cam_drag: bool = (m & MOUSE_BUTTON_MASK_MIDDLE) != 0 or ((m & MOUSE_BUTTON_MASK_LEFT) != 0 and (free_left or event.alt_pressed))
+		var cam_drag: bool = (m & MOUSE_BUTTON_MASK_MIDDLE) != 0 or ((m & MOUSE_BUTTON_MASK_LEFT) != 0 and (free_left or (alt_cam and event.alt_pressed)))
 		if not cam_drag:
 			return false
 		if event.shift_pressed:
@@ -191,12 +212,20 @@ func mouse_ground() -> Vector2:
 	if dir.y > -0.0001: # olhando para o céu
 		return Vector2(-10000, -10000)
 	var hit := o + dir * ((_level_y() - o.y) / dir.y)
+	# chão elevado (fundação/plataforma): mira de novo na altura dele
+	var c := Vector2i(floori(hit.x), floori(hit.z))
+	if data != null and data.in_bounds(c):
+		var lift := data.cell_lift(c)
+		if lift > 0.0:
+			var hit2 := o + dir * ((_level_y() + lift - o.y) / dir.y)
+			if absf(data.cell_lift(Vector2i(floori(hit2.x), floori(hit2.z))) - lift) < 0.001:
+				hit = hit2
 	return Vector2(hit.x, hit.z)
 
 
 ## Altura do chão do andar que está sendo editado.
 func _level_y() -> float:
-	return data.level * BuildData.LEVEL_H if data != null else 0.0
+	return data.level_base(data.level) if data != null else 0.0
 
 
 ## Ponto (em tiles) onde o raio do mouse cruza o plano horizontal na altura h.
@@ -228,7 +257,7 @@ func mouse_on_surfaces() -> Vector2:
 	for ob in data.objects:
 		if Catalog.mount(ob["type"]) != "floor" or not Catalog.OBJECTS[ob["type"]].has("top"):
 			continue
-		var t := (float(Catalog.OBJECTS[ob["type"]]["top"]) + _level_y() - o.y) / dir.y
+		var t := (float(Catalog.OBJECTS[ob["type"]]["top"]) + float(ob.get("dy", 0.0)) + _level_y() - o.y) / dir.y
 		if t <= 0.0 or t >= best_t:
 			continue
 		var hit := o + dir * t
@@ -239,26 +268,93 @@ func mouse_on_surfaces() -> Vector2:
 
 
 ## Móvel mais próximo atingido pelo raio do mouse (qualquer camada), ou -1.
+## Testa PEÇA por peça (tampo, pés, assento...), então acerta o computador em cima da
+## mesa ou a cadeira encostada nela, e não a caixa que envolve o móvel inteiro.
 func pick_object() -> int:
+	return int(_pick_object_t()[0])
+
+
+func _pick_object_t() -> Array:
 	var mp := get_viewport().get_mouse_position()
 	var o := cam.project_ray_origin(mp)
 	var dir := cam.project_ray_normal(mp)
 	var best := -1
 	var best_t := INF
+	var up := Vector3(0, _level_y(), 0)
 	for i in data.objects.size():
 		var ob: Dictionary = data.objects[i]
-		var r := BuildData.object_rect(ob["type"], ob["pos"], ob["rot"])
-		var y0 := data.elevation_for(ob["type"], ob["pos"], ob["rot"]) + _level_y()
-		var lo := Vector3(r.position.x, 0, r.position.y) / BuildData.SUB + Vector3(0, y0, 0)
-		var hi := Vector3(r.end.x, 0, r.end.y) / BuildData.SUB + Vector3(0, y0 + Models.height(ob["type"]), 0)
-		if Catalog.mount(ob["type"]) == "wall": # o desenho fica um pouco à frente da caixa
-			lo -= Vector3(0.12, 0, 0.12)
-			hi += Vector3(0.12, 0, 0.12)
-		var t := _ray_box(o, dir, lo, hi)
-		if t >= 0.0 and t < best_t:
-			best_t = t
-			best = i
-	return best
+		if _object_hidden(ob):
+			continue
+		var xf := object_xf(ob["type"], ob["pos"], ob["rot"], float(ob.get("dy", 0.0)))
+		xf.origin += up
+		for part in Models.parts_v(ob["type"], int(ob.get("var", 0))):
+			var t := _ray_obb(o, dir, xf * Transform3D(Basis.from_scale(part[1]), part[0]))
+			if t >= 0.0 and t < best_t:
+				best_t = t
+				best = i
+	return [best, best_t]
+
+
+## Parede (do andar ativo) atingida pelo raio do mouse: {"edge", "side", "t"}, ou edge =
+## NO_EDGE. O lado é o que está virado para a câmera: pinta-se a face que você está vendo.
+func pick_wall() -> Dictionary:
+	var out := {"edge": BuildData.NO_EDGE, "side": 0, "t": INF}
+	var mp := get_viewport().get_mouse_position()
+	var o := cam.project_ray_origin(mp)
+	var dir := cam.project_ray_normal(mp)
+	var ly := _level_y()
+	var edges: Array = []
+	for y in data.rows + 1:
+		for x in data.cols:
+			if data.hwalls[y][x] != "":
+				edges.append(Vector3i(x, y, 0))
+	for y in data.rows:
+		for x in data.cols + 1:
+			if data.vwalls[y][x] != "":
+				edges.append(Vector3i(x, y, 1))
+	for y in data.rows:
+		for x in data.cols:
+			for z in [2, 3]:
+				if data.get_wall_edge(Vector3i(x, y, z)) != "":
+					edges.append(Vector3i(x, y, z))
+	for e in edges:
+		var xf := _wall_xf(e)
+		xf.origin.y += ly
+		var t := _ray_obb(o, dir, xf)
+		if t >= 0.0 and t < out["t"]:
+			out = {"edge": e, "t": t, "side": BuildData.side_of(e, Vector2(o.x, o.z))}
+	return out
+
+
+## Caixa (centro, tamanho, giro) de uma parede como ela está desenhada agora.
+func _wall_xf(e: Vector3i) -> Transform3D:
+	var xf := _wall_xf_flat(e)
+	xf.origin.y += data.edge_found(e)
+	return xf
+
+
+func _wall_xf_flat(e: Vector3i) -> Transform3D:
+	var id := Catalog.wall_base(data.get_wall_edge(e))
+	var h := data.edge_height(e)
+	match id:
+		"half_wall": h = HALF_H
+		"high_wall": h = HIGH_H
+		"fence", "gate": h = FENCE_H
+		"hedge": h = 0.9
+	if _cut.has(e):
+		h = minf(h, CUT_H)
+	var th := maxf(WALL_T, 0.2)
+	if BuildData.is_diagonal(e):
+		return diag_xf(e) * Transform3D(Basis.from_scale(Vector3(sqrt(2.0), h, th)), Vector3(0, h / 2.0, 0))
+	var horiz := e.z == 0
+	var ax := Vector3.RIGHT if horiz else Vector3.BACK
+	return Transform3D(Basis.from_scale(_sz(horiz, 1.0, h, th)), Vector3(e.x, 0, e.y) + ax * 0.5 + Vector3.UP * h / 2.0)
+
+
+## Distância ao longo do raio até uma caixa qualquer (girada/escalada), ou -1.
+func _ray_obb(o: Vector3, d: Vector3, box: Transform3D) -> float:
+	var inv := box.affine_inverse()
+	return _ray_box(inv * o, inv.basis * d, Vector3(-0.5, -0.5, -0.5), Vector3(0.5, 0.5, 0.5))
 
 
 ## Distância ao longo do raio até a caixa alinhada aos eixos, ou -1 se não acerta.
@@ -305,6 +401,9 @@ func _process(dt: float) -> void:
 	if _lamp_timer <= 0.0 and target.distance_to(_lamp_target) > 0.5:
 		_lamp_timer = 0.25
 		_update_lamps()
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit: # digitando na busca: WASD/QE não mexem na câmera
+		return
 	var d := Vector2(
 		float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
 		float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)))
@@ -329,6 +428,7 @@ func rebuild() -> void:
 	_glass.clear()
 	_glow.clear()
 	_surf.clear()
+	_tris.clear()
 	_lamps.clear()
 	_water.clear()
 	_water_glass.clear()
@@ -350,11 +450,16 @@ func rebuild() -> void:
 		_water.clear()
 		_build_clouds()
 
-	# andares: do térreo até o que está sendo editado (os de cima ficam escondidos, como
-	# no The Sims). Cada andar é montado no lugar e depois sobe LEVEL_H * andar.
-	var top := BuildData.LEVELS - 1 if all_levels else data.level
-	for lv in top + 1:
+	# andares: do porão até o que está sendo editado (os de cima ficam escondidos, como
+	# no The Sims). Cada andar é montado no lugar e depois sobe (ou desce, o porão) até a
+	# altura dele (level_base). Editando o porão, o terreno e o bairro somem para ele aparecer.
+	var top := BuildData.MAX_LEVEL if all_levels else data.level
+	if _scen_geo != null:
+		_scen_geo.visible = top >= 0
+	for lv in range(BuildData.MIN_LEVEL, top + 1):
 		var prev := data.use_level(lv)
+		_compute_cut(lv == top)
+		_building_top = lv == top
 		var marks := _marks()
 		if lv == 0:
 			if terrain:
@@ -363,10 +468,11 @@ func rebuild() -> void:
 			_build_upper_floor(lv)
 		_build_walls()
 		_build_objects()
-		if lv > 0:
-			_shift_since(marks, lv * BuildData.LEVEL_H)
+		if lv != 0:
+			_shift_since(marks, data.level_base(lv))
 		data.use_level(prev)
-	if show_roofs:
+	WALL_H = BuildData.WALL_HEIGHTS[data.build_h] # prévias do cursor: a altura escolhida no botão
+	if show_roofs and (wall_mode == WallMode.UP or _cut_disabled()): # recortado/baixo: telhado sai, senão tampa
 		_build_roofs(top)
 
 	_geo.add_child(_make_multimesh(_opaque, "opaque"))
@@ -380,6 +486,8 @@ func rebuild() -> void:
 		_geo.add_child(_make_multimesh(_water_glass, "water_glass"))
 	for key in _surf:
 		_geo.add_child(_make_multimesh(_surf[key], key))
+	for key in _tris:
+		_geo.add_child(_tri_mesh(_tris[key], key))
 	_lamp_target = Vector3(INF, 0, 0) # escolhe de novo quais luzes acendem
 	_update_lamps()
 	if not _framed:
@@ -405,8 +513,11 @@ func _marks() -> Dictionary:
 	var s := {}
 	for k in _surf:
 		s[k] = _surf[k].size()
+	var tr := {}
+	for k in _tris:
+		tr[k] = _tris[k].size()
 	return {"opaque": _opaque.size(), "glass": _glass.size(), "glow": _glow.size(), "water": _water.size(),
-		"water_glass": _water_glass.size(), "lamps": _lamps.size(), "surf": s}
+		"water_glass": _water_glass.size(), "lamps": _lamps.size(), "surf": s, "tris": tr}
 
 
 ## Sobe dy tudo o que foi adicionado depois de `m` (um andar inteiro).
@@ -418,6 +529,10 @@ func _shift_since(m: Dictionary, dy: float) -> void:
 			list[i][0] = Transform3D(list[i][0].basis, list[i][0].origin + up)
 	for i in range(m["lamps"], _lamps.size()):
 		_lamps[i][0] += up
+	for k in _tris:
+		var list3: Array = _tris[k]
+		for i in range(m["tris"].get(k, 0), list3.size()):
+			list3[i][0] = Transform3D(list3[i][0].basis, list3[i][0].origin + up)
 	for k in _surf:
 		var list2: Array = _surf[k]
 		for i in range(m["surf"].get(k, 0), list2.size()):
@@ -434,8 +549,15 @@ func _build_upper_floor(lv: int) -> void:
 			var f := data.get_floor(c)
 			if f == "" or holes.has(c) or Catalog.is_pool(f):
 				continue
-			_surf_box("floor/" + f, Vector3(x + 0.5, FLOOR_T / 2.0, y + 0.5), Vector3(1, FLOOR_T, 1))
+			_cell_floor(c, f)
 			_box(Vector3(x + 0.5, -0.07, y + 0.5), Vector3(1, 0.14, 1), CEILING_COL)
+	for sc in data.split_cells():
+		if holes.has(sc[0]):
+			continue
+		for t in 4:
+			if sc[1][t] != "":
+				_tri("floor/" + sc[1][t], sc[0], t, data.cell_lift(sc[0]), FLOOR_T)
+				_tri("ceil", sc[0], t, -0.14, 0.14)
 
 
 ## Telhados: em cima das paredes do andar a que pertencem (só os dos andares visíveis).
@@ -446,7 +568,7 @@ func _build_roofs(top: int) -> void:
 		var rect: Rect2i = r["rect"]
 		var w := float(rect.size.x)
 		var d := float(rect.size.y)
-		var base: float = (int(r["level"]) + 1) * BuildData.LEVEL_H + 0.04
+		var base: float = data.level_top(int(r["level"])) + 0.04
 		var xf := Transform3D(Basis.IDENTITY, Vector3(rect.position.x + w / 2.0, 0, rect.position.y + d / 2.0))
 		var col := Color(r["color"])
 		match r["style"]:
@@ -556,9 +678,12 @@ func _box_in(parent: Transform3D, local_center: Vector3, size: Vector3, col: Col
 
 func _build_terrain() -> void:
 	_box(Vector3(data.cols / 2.0, -GROUND_T - 0.15, data.rows / 2.0), Vector3(data.cols, 0.3, data.rows), SOIL_COL)
+	var holes := data.stair_cells(-1) # escada do porão: o chão fica aberto em cima dela
 	for y in data.rows:
 		for x in data.cols:
 			var c := Vector2i(x, y)
+			if holes.has(c):
+				continue
 			# a cor já vem na textura; o branco da caixa só multiplica
 			var f := data.get_floor(c)
 			if Catalog.is_pool(f):
@@ -566,9 +691,88 @@ func _build_terrain() -> void:
 				_water.append([Transform3D(Basis.from_scale(Vector3(1, 0.08, 1)), Vector3(x + 0.5, -GROUND_T + 0.04, y + 0.5)), Color(Catalog.FLOORS[f]["color"])])
 				continue
 			_surf_box("ground/" + data.get_ground(c), Vector3(x + 0.5, -GROUND_T / 2.0, y + 0.5), Vector3(1, GROUND_T, 1))
-			if f != "":
-				_surf_box("floor/" + f, Vector3(x + 0.5, FLOOR_T / 2.0, y + 0.5), Vector3(1, FLOOR_T, 1))
+			_cell_floor(c, f)
+	for sc in data.split_cells(): # pisos em triângulo (célula cortada na diagonal)
+		var tl := data.cell_lift(sc[0])
+		for t in 4:
+			if sc[1][t] != "":
+				_tri("floor/" + sc[1][t], sc[0], t, tl, FLOOR_T)
 	_build_pool_rims()
+
+
+## Piso de uma célula, com o bloco da fundação/plataforma por baixo se ela estiver elevada.
+func _cell_floor(c: Vector2i, f: String) -> void:
+	var lift := data.cell_lift(c)
+	var ctr := Vector3(c.x + 0.5, 0, c.y + 0.5)
+	if lift > 0.0:
+		var fnd := BuildData.FOUND_H if data.level == 0 and data.found.has(BuildData._ck(c)) else 0.0
+		if fnd > 0.0: # bloco de pedra da fundação
+			_box(ctr + Vector3.UP * (fnd / 2.0), Vector3(1, fnd, 1), FOUND_COL)
+		var ph := lift - fnd
+		if ph > 0.0: # plataforma: com piso, o bloco todo leva a textura dele
+			if f != "":
+				_surf_box("floor/" + f, ctr + Vector3.UP * (fnd + (ph + FLOOR_T) / 2.0), Vector3(1, ph + FLOOR_T, 1))
+				return
+			_box(ctr + Vector3.UP * (fnd + ph / 2.0), Vector3(1, ph, 1), PLAT_COL)
+	if f != "":
+		_surf_box("floor/" + f, ctr + Vector3.UP * (lift + FLOOR_T / 2.0), Vector3(1, FLOOR_T, 1))
+
+
+## Prisma triangular (triângulo t da célula c), de y0 até y0 + h.
+func _tri(key: String, c: Vector2i, t: int, y0: float, h: float) -> void:
+	if not _tris.has(key):
+		_tris[key] = []
+	_tris[key].append([Transform3D(Basis.from_scale(Vector3(1, h, 1)), Vector3(c.x, y0, c.y)), t])
+
+
+## Junta os prismas triangulares de um piso numa malha só (a textura do piso é presa ao
+## mundo, então não precisa de UV). "ceil" = teto do andar de baixo.
+func _tri_mesh(items: Array, key: String) -> MeshInstance3D:
+	var corners := [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 1), Vector3(0, 0, 1)]
+	var ctr := Vector3(0.5, 0, 0.5)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for it in items:
+		var xf: Transform3D = it[0]
+		var t: int = it[1]
+		var a: Vector3 = corners[t]
+		var b: Vector3 = corners[(t + 1) % 4]
+		var up := Vector3.UP
+		var pts := [a, b, ctr]
+		var top: Array = []
+		var bot: Array = []
+		for p in pts:
+			top.append(xf * (p + up))
+			bot.append(xf * p)
+		_tri_face(st, top[0], top[2], top[1]) # de cima (sentido horário visto de cima = frente)
+		_tri_face(st, bot[0], bot[1], bot[2])
+		for k in 3: # laterais
+			var p0: Vector3 = bot[k]
+			var p1: Vector3 = bot[(k + 1) % 3]
+			var q0: Vector3 = top[k]
+			var q1: Vector3 = top[(k + 1) % 3]
+			_tri_face(st, p0, q0, p1)
+			_tri_face(st, p1, q0, q1)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	if key == "ceil":
+		var m := StandardMaterial3D.new()
+		m.albedo_color = CEILING_COL
+		m.roughness = 0.9
+		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		mi.material_override = m
+	else:
+		mi.material_override = _material(key)
+	return mi
+
+
+## Triângulo com a, b, c em sentido anti-horário visto de fora (normal pela regra da mão
+## direita). A Godot considera frente o sentido HORÁRIO, então os vértices saem a, c, b.
+func _tri_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
+	var n := (b - a).cross(c - a).normalized()
+	for v in [a, c, b]:
+		st.set_normal(n)
+		st.add_vertex(v)
 
 
 func _surf_box(key: String, center: Vector3, size: Vector3) -> void:
@@ -594,14 +798,204 @@ func _build_pool_rims() -> void:
 
 
 func _build_walls() -> void:
+	var edges: Array = []
 	for y in data.rows + 1:
 		for x in data.cols:
 			if data.hwalls[y][x] != "":
-				_edge(Vector3i(x, y, 0), data.hwalls[y][x])
+				edges.append(Vector3i(x, y, 0))
 	for y in data.rows:
 		for x in data.cols + 1:
 			if data.vwalls[y][x] != "":
-				_edge(Vector3i(x, y, 1), data.vwalls[y][x])
+				edges.append(Vector3i(x, y, 1))
+	for y in data.rows:
+		for x in data.cols:
+			for z in [2, 3]:
+				if data.get_wall_edge(Vector3i(x, y, z)) != "":
+					edges.append(Vector3i(x, y, z))
+	for e in edges:
+		var id := data.get_wall_edge(e)
+		var fh := data.edge_found(e)
+		var marks := _marks() if fh > 0.0 else {}
+		if BuildData.is_diagonal(e):
+			_diag_edge(e, id)
+		else:
+			_edge(e, id)
+		if fh > 0.0:
+			_shift_since(marks, fh) # parede em cima da fundação sobe junto
+			if Catalog.wall_base(id).begins_with("door"):
+				_found_steps(e)
+
+
+## Degraus automáticos: porta na borda da fundação ganha uma escadinha do lado de fora.
+func _found_steps(e: Vector3i) -> void:
+	var side := data.found_outside_side(e)
+	if side < 0:
+		return
+	var horiz := e.z == 0
+	var ax := Vector3.RIGHT if horiz else Vector3.BACK
+	var out := (Vector3(0, 0, 1) if horiz else Vector3(1, 0, 0)) * (1.0 if side == 1 else -1.0)
+	var n := 3
+	var rise := BuildData.FOUND_H / (n + 1)
+	for k in n:
+		var top := BuildData.FOUND_H - rise * (k + 1)
+		var c := Vector3(e.x, top / 2.0, e.y) + ax * 0.5 + out * (WALL_T / 2.0 + 0.13 + 0.24 * k)
+		_box(c, _sz(horiz, 0.95, top, 0.24), FOUND_COL.lightened(0.1 + 0.05 * k))
+
+
+## Onde fica uma parede diagonal: transformação com o eixo x ao longo dela (centro da célula).
+static func diag_xf(e: Vector3i) -> Transform3D:
+	var a := -PI / 4 if e.z == 2 else PI / 4
+	return Transform3D(Basis(Vector3.UP, a), Vector3(e.x + 0.5, 0, e.y + 0.5))
+
+
+## Parede diagonal: parede, meia parede, muro, cerca ou cerca viva, girada 45°.
+func _diag_edge(e: Vector3i, raw_id: String) -> void:
+	WALL_H = data.edge_height(e)
+	var id := Catalog.wall_base(raw_id)
+	var xf := diag_xf(e)
+	var len := sqrt(2.0)
+	var t := WALL_T
+	var low := _cut.has(e)
+	match id:
+		"wall", "half_wall", "high_wall":
+			var wh: float = {"wall": WALL_H, "half_wall": HALF_H, "high_wall": HIGH_H}[id]
+			if low:
+				wh = minf(wh, CUT_H)
+			var ext := len + t * 0.6 # um pouco além: fecha o canto com as paredes retas
+			_box_in(xf, Vector3(0, wh / 2.0, 0), Vector3(ext, wh, t), WALL_COL)
+			_box_in(xf, Vector3(0, wh + 0.02, 0), Vector3(ext + 0.02, 0.04, t + 0.05), CAP_COL)
+			_box_in(xf, Vector3(0, 0.06, 0), Vector3(ext + 0.02, 0.12, t + 0.04), SKIRT_COL)
+			for side in 2: # pintura de cada lado (lado 0 = local -z nas duas diagonais)
+				var sgn := -1.0 if side == 0 else 1.0
+				for seg in _paint_segments(e, side, 0.0, wh):
+					var sh: float = seg[2] - seg[1]
+					var px := xf * Transform3D(Basis.from_scale(Vector3(ext, sh, 0.008)), Vector3(0, (seg[1] + seg[2]) / 2.0, sgn * (t / 2.0 + 0.004)))
+					if not _surf.has("paint/" + seg[0]):
+						_surf["paint/" + seg[0]] = []
+					_surf["paint/" + seg[0]].append([px, Color.WHITE])
+				if id == "wall":
+					_trims_on(e, side, xf, ext, wh, t / 2.0, low)
+		"fence":
+			for a in [-len / 2.0, 0.0, len / 2.0]:
+				_box_in(xf, Vector3(a, FENCE_H / 2.0, 0), Vector3(0.08, FENCE_H, 0.08), WOOD_COL)
+			for yy in [0.35, 0.7]:
+				_box_in(xf, Vector3(0, yy, 0), Vector3(len, 0.07, 0.04), WOOD_COL)
+		"hedge":
+			_box_in(xf, Vector3(0, 0.42, 0), Vector3(len + 0.3, 0.84, 0.42), HEDGE_COL)
+			_box_in(xf, Vector3(0, 0.88, 0), Vector3(len + 0.18, 0.1, 0.3), HEDGE_COL.lightened(0.08))
+			_box_in(xf, Vector3(0, 0.04, 0), Vector3(len + 0.32, 0.08, 0.46), Color("5b4636"))
+
+
+# ---------- Paredes recortadas / baixas ----------
+
+## Troca o modo das paredes (altas, recortadas, baixas) e refaz a casa.
+func set_wall_mode(m: int) -> void:
+	wall_mode = m as WallMode
+	_cut_key = _cam_side()
+	mark_dirty()
+
+
+## Menu inicial e miniaturas mostram tudo inteiro.
+func _cut_disabled() -> bool:
+	return all_levels or transparent or data == null
+
+
+## De que lado da casa a câmera está: x e y em -1, 0 ou 1 (0 = quase de lado, olhando ao
+## longo das paredes daquela direção, que então não precisam abaixar).
+func _cam_side() -> Vector2i:
+	var sx := sin(yaw)
+	var sz := cos(yaw)
+	return Vector2i(0 if absf(sx) < 0.2 else int(signf(sx)), 0 if absf(sz) < 0.2 else int(signf(sz)))
+
+
+## Paredes que fecham um cômodo (cerca, cerca viva, meia parede e muro não fecham:
+## um quintal cercado continua sendo "lado de fora").
+static func _encloses(raw_id: String) -> bool:
+	var b := Catalog.wall_base(raw_id)
+	return b == "wall" or b.begins_with("door") or b.begins_with("window")
+
+
+## Paredes que podem abaixar (as altas; meia parede e cercas já são baixas).
+static func _lowerable(raw_id: String) -> bool:
+	var b := Catalog.wall_base(raw_id)
+	return _encloses(raw_id) or b == "high_wall"
+
+
+## Triângulos do andar ativo que dão para o lado de fora sem atravessar parede
+## (Vector3i(x, y, triângulo) -> true). Em triângulos para entender as diagonais.
+func _exterior_tris() -> Dictionary:
+	var ext := {}
+	var blocks := func(id: String) -> bool: return _encloses(id)
+	var seeds: Array = []
+	for x in data.cols:
+		if not _encloses(data.get_wall_edge(Vector3i(x, 0, 0))):
+			seeds.append(Vector3i(x, 0, 0))
+		if not _encloses(data.get_wall_edge(Vector3i(x, data.rows, 0))):
+			seeds.append(Vector3i(x, data.rows - 1, 2))
+	for y in data.rows:
+		if not _encloses(data.get_wall_edge(Vector3i(0, y, 1))):
+			seeds.append(Vector3i(0, y, 3))
+		if not _encloses(data.get_wall_edge(Vector3i(data.cols, y, 1))):
+			seeds.append(Vector3i(data.cols - 1, y, 1))
+	for sd in seeds:
+		if not ext.has(sd):
+			ext.merge(data.flood_tris(sd, blocks, false))
+	return ext
+
+
+## Decide quais paredes do andar abaixam. Recortado: abaixa a parede quando o lado de LÁ
+## (o oposto à câmera) é dentro de casa, ou seja, ela está entre a câmera e um cômodo.
+## As paredes do fundo (com o lado de fora atrás) continuam de pé.
+func _compute_cut(active: bool) -> void:
+	_cut.clear()
+	if not active or wall_mode == WallMode.UP or _cut_disabled():
+		return
+	var k := _cam_side()
+	var ext := {} if wall_mode == WallMode.DOWN else _exterior_tris()
+	var inside := func(t: Vector3i) -> bool: return data.in_bounds(Vector2i(t.x, t.y)) and not ext.has(t)
+	for y in data.rows + 1:
+		for x in data.cols:
+			var e := Vector3i(x, y, 0)
+			if not _lowerable(data.hwalls[y][x]):
+				continue
+			if wall_mode == WallMode.DOWN:
+				_cut[e] = true
+			elif k.y != 0 and inside.call(Vector3i(x, y - 1, 2) if k.y > 0 else Vector3i(x, y, 0)):
+				_cut[e] = true
+	for y in data.rows:
+		for x in data.cols + 1:
+			var e := Vector3i(x, y, 1)
+			if not _lowerable(data.vwalls[y][x]):
+				continue
+			if wall_mode == WallMode.DOWN:
+				_cut[e] = true
+			elif k.x != 0 and inside.call(Vector3i(x - 1, y, 1) if k.x > 0 else Vector3i(x, y, 3)):
+				_cut[e] = true
+	for y in data.rows: # diagonais: o lado de lá depende de para que lado a parede está virada
+		for x in data.cols:
+			for z in [2, 3]:
+				var e := Vector3i(x, y, z)
+				if not _lowerable(data.get_wall_edge(e)):
+					continue
+				if wall_mode == WallMode.DOWN:
+					_cut[e] = true
+					continue
+				# lado 0 ("de cima") aponta para nordeste na "\" e para noroeste na "/"
+				var dot := (k.x - k.y) if z == 2 else (-k.x - k.y)
+				if dot == 0:
+					continue
+				var far_t := (2 if dot > 0 else 0) # câmera do lado 0: o de lá é o de baixo
+				if inside.call(Vector3i(x, y, far_t)):
+					_cut[e] = true
+
+
+## Item de parede (quadro, TV...) pendurado numa parede abaixada: some junto com ela.
+func _object_hidden(o: Dictionary) -> bool:
+	if _cut.is_empty() or Catalog.mount(o["type"]) != "wall":
+		return false
+	var r := BuildData.object_rect(o["type"], o["pos"], o["rot"])
+	var c2 := (Vector2(r.position) + Vector2(r.size) / 2.0) / BuildData.SUB
+	return _cut.has(BuildData.nearest_edge(c2)["edge"])
 
 
 func _along(e: Vector3i, n: int) -> Vector3i:
@@ -614,17 +1008,28 @@ func _sz(horiz: bool, along: float, h: float, thick: float) -> Vector3:
 
 
 func _edge(e: Vector3i, raw_id: String) -> void:
+	WALL_H = data.edge_height(e)
 	var id := Catalog.wall_base(raw_id)
 	var col := Catalog.wall_color(raw_id)   # cor escolhida (folha da porta / moldura da janela)
 	var horiz := e.z == 0
 	var ax := Vector3.RIGHT if horiz else Vector3.BACK
 	var o := Vector3(e.x, 0, e.y)
 	var t := WALL_T
+	var low := _cut.has(e)
 	if id == "wall" or id == "half_wall" or id == "high_wall":
 		var wh: float = {"wall": WALL_H, "half_wall": HALF_H, "high_wall": HIGH_H}[id]
+		if low:
+			wh = minf(wh, CUT_H)
 		_wbox(e, o + ax * 0.5 + Vector3.UP * wh / 2.0, _sz(horiz, 1.0 + t, wh, t))
 		_box(o + ax * 0.5 + Vector3.UP * (wh + 0.02), _sz(horiz, 1.0 + t + 0.02, 0.04, t + 0.05), CAP_COL)   # capa
 		_box(o + ax * 0.5 + Vector3.UP * 0.06, _sz(horiz, 1.0 + t + 0.02, 0.12, t + 0.04), SKIRT_COL)       # rodapé
+		if id != "half_wall":
+			# eixo x ao longo da parede, z para o lado 1 (+z na horizontal, +x na vertical)
+			# (na vertical: x local = -z do mundo, z local = +x; é uma rotação de verdade, sem espelhar)
+			var tb := Basis.IDENTITY if horiz else Basis(Vector3(0, 0, -1), Vector3.UP, Vector3(1, 0, 0))
+			var txf := Transform3D(tb, o + ax * 0.5)
+			for sd in 2:
+				_trims_on(e, sd, txf, 1.0 + t, wh, t / 2.0, low)
 		return
 	if id == "fence" or id == "gate":
 		_fence_edge(o, ax, horiz, id == "gate")
@@ -635,13 +1040,27 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 
 	# aberturas: sequências "conexas" viram uma só (igual ao 2D)
 	var linked := Catalog.wall_links(id)
-	if linked and data.get_wall_edge(_along(e, -1)) == raw_id:
+	# (no 3D só junta se a altura também for igual)
+	var same := func(o: Vector3i) -> bool: # mesma altura de parede e mesmo ajuste da janela
+		return data.get_wall_edge(o) == raw_id and data.wall_h_index(o) == data.wall_h_index(e) \
+			and absf(data.window_offset(o) - data.window_offset(e)) < 0.001
+	if linked and same.call(_along(e, -1)):
 		return
 	var n := 1
-	while linked and data.get_wall_edge(_along(e, n)) == raw_id:
+	while linked and same.call(_along(e, n)):
 		n += 1
 	var length := float(n)
 	var perp := Vector3(0, 0, 1) if horiz else Vector3(1, 0, 0) # para fora da parede (lado 1)
+
+	if low: # abaixada: janela vira um murinho; porta fica só com os batentes, sem a folha
+		if id.begins_with("door"):
+			for a in [0.0, length]:
+				_wbox(e, o + ax * a + Vector3.UP * CUT_H / 2.0, Vector3(t, CUT_H, t))
+				_box(o + ax * a + Vector3.UP * (CUT_H + 0.02), Vector3(t + 0.05, 0.04, t + 0.05), CAP_COL)
+		else:
+			_wbox(e, o + ax * length / 2.0 + Vector3.UP * CUT_H / 2.0, _sz(horiz, length + t, CUT_H, t))
+			_box(o + ax * length / 2.0 + Vector3.UP * (CUT_H + 0.02), _sz(horiz, length + t + 0.02, 0.04, t + 0.05), CAP_COL)
+		return
 
 	for a in [0.0, length]: # postes nas pontas (também fecham os cantos)
 		_wbox(e, o + ax * a + Vector3.UP * WALL_H / 2.0, Vector3(t, WALL_H, t))
@@ -650,6 +1069,14 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 		var dh := DOOR_H
 		var lintel := WALL_H - dh
 		_wbox(e, o + ax * length / 2.0 + Vector3.UP * (dh + lintel / 2.0), _sz(horiz, length, lintel, t))
+		if id == "door_archway": # arco sem porta: curva maior, em 4 degraus de cada lado
+			for k in 4:
+				var stp := 0.06 + k * 0.07
+				for side in [0.0, 1.0]:
+					var x := t / 2.0 + stp / 2.0 if side == 0.0 else length - t / 2.0 - stp / 2.0
+					_wbox(e, o + ax * x + Vector3.UP * (dh - 0.04 - k * 0.07), _sz(horiz, stp, 0.09, t))
+		if id == "door_opening" or id == "door_archway":
+			return # sem folha: só o vão
 		if id == "door_arch": # cantos do arco em degraus
 			for k in 2:
 				var stp := 0.1 + k * 0.08
@@ -705,6 +1132,9 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 			"window_slim":
 				sill = 1.0
 				top = 1.35
+		var woff := data.window_offset(e) # 9/0: janela mais alta ou mais baixa
+		sill = maxf(0.04, sill + woff)
+		top = minf(WALL_H - 0.06, top + woff)
 		_wbox(e, o + ax * length / 2.0 + Vector3.UP * sill / 2.0, _sz(horiz, length, sill, t))
 		_wbox(e, o + ax * length / 2.0 + Vector3.UP * (top + (WALL_H - top) / 2.0), _sz(horiz, length, WALL_H - top, t))
 		var wh := top - sill
@@ -768,14 +1198,54 @@ func _wbox(e: Vector3i, center: Vector3, size: Vector3) -> void:
 		return
 	var horiz := e.z == 0
 	for side in 2:
-		var pid := data.get_paint(e, side)
-		if pid == "" or not Catalog.PAINTS.has(pid):
-			continue
 		var sgn := -1.0 if side == 0 else 1.0
 		var thick := size.z if horiz else size.x
 		var off := Vector3(0, 0, sgn * (thick / 2.0 + 0.004)) if horiz else Vector3(sgn * (thick / 2.0 + 0.004), 0, 0)
-		var s2 := Vector3(size.x, size.y, 0.008) if horiz else Vector3(0.008, size.y, size.z)
-		_surf_box("paint/" + pid, center + off, s2)
+		# meia parede: a parte de baixo pode ter outra pintura (cada trecho pinta o pedaço dele)
+		for seg in _paint_segments(e, side, center.y - size.y / 2.0, center.y + size.y / 2.0):
+			var h: float = seg[2] - seg[1]
+			var s2 := Vector3(size.x, h, 0.008) if horiz else Vector3(0.008, h, size.z)
+			_surf_box("paint/" + seg[0], Vector3(center.x, (seg[1] + seg[2]) / 2.0, center.z) + off, s2)
+
+
+## Trechos pintados de um lado entre as alturas y0 e y1: [[pintura, de, até], ...].
+## Com pintura de baixo diferente, divide na altura BuildData.PAINT_SPLIT.
+func _paint_segments(e: Vector3i, side: int, y0: float, y1: float) -> Array:
+	var top := data.get_paint(e, side)
+	var low := data.get_paint_low(e, side)
+	if not Catalog.PAINTS.has(top):
+		top = ""
+	if not Catalog.PAINTS.has(low):
+		low = ""
+	var out: Array = []
+	var sp := BuildData.PAINT_SPLIT
+	if low == "":
+		if top != "":
+			out.append([top, y0, y1])
+		return out
+	if y0 < sp:
+		out.append([low, y0, minf(y1, sp)])
+	if y1 > sp and top != "":
+		out.append([top, maxf(y0, sp), y1])
+	return out
+
+
+## Rodapé, friso e moldura de um lado da parede. `xf` põe o eixo x ao longo da parede
+## (comprimento `len`) e o z para o lado 1; sgn = -1 lado 0, +1 lado 1.
+func _trims_on(e: Vector3i, side: int, xf: Transform3D, len: float, wall_h: float, half_t: float, low: bool) -> void:
+	var tr := data.get_trims(e, side)
+	if tr.is_empty():
+		return
+	var sgn := -1.0 if side == 0 else 1.0
+	if tr.has("rodape"):
+		_box_in(xf, Vector3(0, 0.09, sgn * (half_t + 0.018)), Vector3(len, 0.18, 0.036), Color(tr["rodape"]))
+	if low:
+		return # parede abaixada: só o rodapé aparece
+	if tr.has("friso"):
+		_box_in(xf, Vector3(0, BuildData.PAINT_SPLIT, sgn * (half_t + 0.018)), Vector3(len, 0.055, 0.036), Color(tr["friso"]))
+	if tr.has("moldura"):
+		_box_in(xf, Vector3(0, wall_h - 0.06, sgn * (half_t + 0.025)), Vector3(len, 0.1, 0.05), Color(tr["moldura"]))
+		_box_in(xf, Vector3(0, wall_h - 0.13, sgn * (half_t + 0.012)), Vector3(len, 0.04, 0.024), Color(tr["moldura"]).darkened(0.08))
 
 
 ## Cerca viva: arbusto podado em bloco, com tufos de alturas diferentes por cima
@@ -820,7 +1290,15 @@ func _fence_edge(o: Vector3, ax: Vector3, horiz: bool, gate: bool) -> void:
 
 func _build_objects() -> void:
 	for o in data.objects:
-		var xf := object_xf(o["type"], o["pos"], o["rot"])
+		if _object_hidden(o):
+			continue
+		var xf := object_xf(o["type"], o["pos"], o["rot"], float(o.get("dy", 0.0)))
+		var def: Dictionary = Catalog.OBJECTS[o["type"]]
+		if def.get("stairs", false) or def.get("full_h", false): # escada e coluna esticam até a altura do andar
+			var hh := data.wall_height(data.level)
+			if def.get("full_h", false) and _building_top and wall_mode != WallMode.UP and not _cut_disabled():
+				hh = CUT_H # paredes abaixadas: a coluna do andar ativo abaixa junto (senão tampa a visão)
+			xf.basis = xf.basis * Basis.from_scale(Vector3(1, hh / BuildData.LEVEL_H, 1))
 		_add_parts(o["type"], xf, Models.parts_v(o["type"], int(o.get("var", 0))))
 
 
@@ -846,12 +1324,12 @@ func _add_parts(type: String, xf: Transform3D, parts: Array) -> void:
 
 ## Onde o móvel fica no 3D: centro da caixa, na altura certa (chão, tampo ou parede),
 ## girado; itens de parede encostam na face da parede.
-func object_xf(type: String, pos: Vector2i, rot: int) -> Transform3D:
+func object_xf(type: String, pos: Vector2i, rot: int, dy := 0.0) -> Transform3D:
 	var rect := BuildData.object_rect(type, pos, rot)
 	var c2 := (Vector2(rect.position) + Vector2(rect.size) / 2.0) / BuildData.SUB
 	# o 2D gira no sentido horário visto de cima; no 3D isso é -ângulo em torno de Y
 	var basis := Basis(Vector3.UP, -deg_to_rad(rot))
-	var origin := Vector3(c2.x, data.elevation_for(type, pos, rot), c2.y)
+	var origin := Vector3(c2.x, data.elevation_for(type, pos, rot, dy), c2.y)
 	if Catalog.mount(type) == "wall":
 		origin += basis * Vector3(0, 0, WALL_T / 2.0)
 	return Transform3D(basis, origin)
@@ -865,8 +1343,18 @@ func _build_surroundings() -> void:
 	var rows_f := float(data.rows)
 	var cx: float = sc["cx"]
 	var big := 600.0
-	# chão amplo, um pouco abaixo do terreno (não briga com ele e esconde a borda de "ilha")
-	_box(Vector3(cx, -0.55, rows_f / 2.0), Vector3(big, 1.0, big), Scenery.GRASS_OUT)
+	# chão amplo, um pouco abaixo do terreno (não briga com ele e esconde a borda de "ilha").
+	# É uma moldura em volta do lote, não uma placa por baixo dele: assim o porão aparece
+	# pelo vão da escada (e quando você edita o porão).
+	var cols_f := float(data.cols)
+	var gx0 := cx - big / 2.0
+	var gx1 := cx + big / 2.0
+	var gz0 := rows_f / 2.0 - big / 2.0
+	var gz1 := rows_f / 2.0 + big / 2.0
+	_box(Vector3((gx0 + 0.0) / 2.0, -0.55, rows_f / 2.0), Vector3(0.0 - gx0, 1.0, big), Scenery.GRASS_OUT)        # à esquerda
+	_box(Vector3((cols_f + gx1) / 2.0, -0.55, rows_f / 2.0), Vector3(gx1 - cols_f, 1.0, big), Scenery.GRASS_OUT)  # à direita
+	_box(Vector3(cols_f / 2.0, -0.55, (gz0 + 0.0) / 2.0), Vector3(cols_f, 1.0, 0.0 - gz0), Scenery.GRASS_OUT)     # atrás
+	_box(Vector3(cols_f / 2.0, -0.55, (rows_f + gz1) / 2.0), Vector3(cols_f, 1.0, gz1 - rows_f), Scenery.GRASS_OUT) # na frente
 	var rw := Scenery.ROAD_W
 	var sw := Scenery.SIDEWALK_W
 	var hz: Array = sc["hroads"]
@@ -1206,6 +1694,7 @@ func clear_cursor() -> void:
 
 
 func update_cursor(gv: GridView) -> void:
+	WALL_H = BuildData.WALL_HEIGHTS[data.build_h] # fantasma da parede na altura escolhida
 	if _cursor_geo != null:
 		remove_child(_cursor_geo)
 		_cursor_geo.queue_free()
@@ -1220,28 +1709,52 @@ func update_cursor(gv: GridView) -> void:
 			items.append([Transform3D(Basis.from_scale(Vector3(0.03, 0.01, data.rows)), Vector3(x, 0.07, data.rows / 2.0)), line])
 		for y in data.rows + 1:
 			items.append([Transform3D(Basis.from_scale(Vector3(data.cols, 0.01, 0.03)), Vector3(data.cols / 2.0, 0.07, y)), line])
+	# destaque do que a ferramenta vai pegar (móvel inteiro, parede, ou um lado da parede)
+	var hcol := Color(gv.hover_color, 0.5)
+	if gv.hover_object >= 0 and gv.hover_object < data.objects.size():
+		var ob: Dictionary = data.objects[gv.hover_object]
+		var oxf := object_xf(ob["type"], ob["pos"], ob["rot"], float(ob.get("dy", 0.0)))
+		for part in Models.parts_v(ob["type"], int(ob.get("var", 0))):
+			items.append([oxf * Transform3D(Basis.from_scale(part[1] * 1.06 + Vector3.ONE * 0.02), part[0]), hcol])
+	if gv.hover_face.size() == 2 and data.get_wall_edge(gv.hover_face[0]) != "":
+		var he: Vector3i = gv.hover_face[0]
+		var bxf := _wall_xf(he)
+		if gv.hover_face[1] < 0:
+			items.append([bxf * Transform3D(Basis.from_scale(Vector3(1.02, 1.03, 1.3)) if he.z != 1 else Basis.from_scale(Vector3(1.3, 1.03, 1.02)), Vector3.ZERO), hcol])
+		else:
+			var sg := 1.0 if gv.hover_face[1] == 1 else -1.0
+			var thin := Vector3(1.0, 1.0, 0.25) if he.z != 1 else Vector3(0.25, 1.0, 1.0)
+			var off := Vector3(0, 0, sg * 0.65) if he.z != 1 else Vector3(sg * 0.65, 0, 0)
+			items.append([bxf * Transform3D(Basis.from_scale(thin), off), Color(gv.hover_color, 0.7)])
 	var hv := gv.hover_vertex
 	if hv.x >= 0 and hv.x <= data.cols and hv.y >= 0 and hv.y <= data.rows:
 		items.append([Transform3D(Basis.from_scale(Vector3(0.14, 0.5, 0.14)), Vector3(hv.x, 0.25, hv.y)), Color(0.25, 0.55, 1.0, 0.9)])
-	if not gv.preview_cells.is_empty():
+	if not gv.preview_cells.is_empty() or not gv.preview_tris.is_empty():
 		for c in gv.preview_cells:
 			items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(c.x + 0.5, 0.09, c.y + 0.5)), col])
+		for t in gv.preview_tris: # triângulo: um quadradinho girado no meio dele (aproximado)
+			var ctr: Vector2 = Vector2(t.x, t.y) + [Vector2(0.5, 0.2), Vector2(0.8, 0.5), Vector2(0.5, 0.8), Vector2(0.2, 0.5)][t.z]
+			items.append([Transform3D(Basis(Vector3.UP, PI / 4) * Basis.from_scale(Vector3(0.36, 0.04, 0.36)), Vector3(ctr.x, 0.09, ctr.y)), col])
 	elif gv.preview_rect.size != Vector2i.ZERO:
 		var r := gv.preview_rect
 		items.append([Transform3D(Basis.from_scale(Vector3(r.size.x, 0.05, r.size.y)), Vector3(r.position.x + r.size.x / 2.0, 0.09, r.position.y + r.size.y / 2.0)), col])
 	elif not gv.preview_edges.is_empty() or data.edge_in_bounds(gv.hover_edge):
 		var edges: Array = gv.preview_edges if not gv.preview_edges.is_empty() else [gv.hover_edge]
 		for e in edges:
+			if BuildData.is_diagonal(e):
+				var dx := diag_xf(e)
+				items.append([dx * Transform3D(Basis.from_scale(Vector3(sqrt(2.0) + WALL_T, WALL_H, WALL_T + 0.04)), Vector3(0, WALL_H / 2.0, 0)), col])
+				continue
 			var horiz: bool = e.z == 0
 			var ax := Vector3.RIGHT if horiz else Vector3.BACK
 			items.append([Transform3D(Basis.from_scale(_sz(horiz, 1.0 + WALL_T, WALL_H, WALL_T + 0.04)), Vector3(e.x, 0, e.y) + ax * 0.5 + Vector3.UP * WALL_H / 2.0), col])
 	elif gv.preview_type != "":
-		var ok := data.can_place_object(gv.preview_type, gv.preview_pos, gv.preview_rot)
-		var xf := object_xf(gv.preview_type, gv.preview_pos, gv.preview_rot)
+		var ok := data.can_place_object(gv.preview_type, gv.preview_pos, gv.preview_rot, gv.preview_dy)
+		var xf := object_xf(gv.preview_type, gv.preview_pos, gv.preview_rot, BuildData.clamp_lift(gv.preview_type, gv.preview_dy))
 		xf.origin.y += 0.02
 		for part in Models.parts(gv.preview_type): # "fantasma" do móvel, azul ou vermelho
 			items.append([xf * Transform3D(Basis.from_scale(part[1] * 1.01), part[0]), acc if ok else bad])
-	elif data.in_bounds(gv.hover):
+	elif data.in_bounds(gv.hover) and gv.hover_object < 0 and gv.hover_face.is_empty():
 		items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(gv.hover.x + 0.5, 0.08, gv.hover.y + 0.5)), acc])
 	if items.is_empty():
 		return

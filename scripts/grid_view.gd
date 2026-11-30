@@ -29,7 +29,12 @@ var preview_type := ""
 var preview_pos := Vector2i.ZERO # em 1/SUB de tile
 var preview_rot := 0
 var preview_var := 0 # variação de cor do móvel em prévia
+var preview_dy := 0.0 # altura ajustada do móvel em prévia (9/0)
 var preview_cells: Array = []  # células destacadas (piso: preencher cômodo)
+var preview_tris: Array = []   # triângulos destacados (Vector3i(x, y, triângulo)), nas células cortadas
+var hover_object := -1         # móvel destacado (o que Demolir/Mover/Conta-gotas vai pegar)
+var hover_face: Array = []     # [parede, lado] destacado; lado -1 = a parede inteira
+var hover_color := Color(0.25, 0.55, 1.0)
 var preview_bad := false       # prévia em vermelho (vai apagar/demolir)
 var traffic: Traffic           # carros e pedestres da rua (desenhados por TrafficView)
 var show_roofs := true         # desenha os telhados (contorno translúcido)
@@ -118,9 +123,12 @@ func _draw() -> void:
 	ci.draw_rect(Rect2(Vector2.ZERO, Vector2(data.cols, data.rows) * cell_size), BG)
 	_draw_layer(true)
 	if data.level > 0:
-		_draw_lower_level()
+		_draw_lower_level(data.level - 1)
+	elif data.level < 0: # porão: fica escuro, com as paredes do térreo de guia
+		_draw_lower_level(data.level + 1)
 	_draw_layer(false)
-	if data.level > 0: # vão da escada no andar de cima
+	_draw_lifts()
+	if data.level > BuildData.MIN_LEVEL: # vão da escada que vem do andar de baixo (ou do porão)
 		for c in data.stair_cells(data.level - 1):
 			ci.draw_rect(Rect2(Vector2(c) * cell_size, Vector2(cell_size, cell_size)), Color(0, 0, 0, 0.25))
 	if show_grid:
@@ -141,11 +149,12 @@ func _draw() -> void:
 		_draw_roofs()
 
 
-## Andar de cima: o de baixo aparece apagado (paredes clarinhas e a escada) para servir de guia.
-func _draw_lower_level() -> void:
+## Outro andar aparece apagado (paredes clarinhas e a escada) para servir de guia:
+## o de baixo, nos andares de cima; o térreo, no porão.
+func _draw_lower_level(src: int) -> void:
 	var s := float(cell_size)
-	ci.draw_rect(Rect2(Vector2.ZERO, Vector2(data.cols, data.rows) * s), Color(0.05, 0.08, 0.12, 0.35))
-	var lower := data.level_data(data.level - 1)
+	ci.draw_rect(Rect2(Vector2.ZERO, Vector2(data.cols, data.rows) * s), Color(0.05, 0.08, 0.12, 0.35 if src < data.level else 0.6))
+	var lower := data.level_data(src)
 	var ghost := Color(1, 1, 1, 0.35)
 	for y in data.rows + 1:
 		for x in data.cols:
@@ -155,6 +164,12 @@ func _draw_lower_level() -> void:
 		for x in data.cols + 1:
 			if lower["vwalls"][y][x] != "":
 				ci.draw_line(Vector2(x, y) * s, Vector2(x, y + 1) * s, ghost, 3.0)
+	for y in data.rows:
+		for x in data.cols:
+			if lower.get("dwalls", []).size() > y and lower["dwalls"][y][x] != "":
+				ci.draw_line(Vector2(x, y) * s, Vector2(x + 1, y + 1) * s, ghost, 3.0)
+			if lower.get("awalls", []).size() > y and lower["awalls"][y][x] != "":
+				ci.draw_line(Vector2(x + 1, y) * s, Vector2(x, y + 1) * s, ghost, 3.0)
 	for o in lower["objects"]:
 		if Catalog.OBJECTS[o["type"]].get("stairs", false):
 			_draw_object(o["type"], o["pos"], o["rot"], 0.55, int(o.get("var", 0)))
@@ -195,6 +210,71 @@ func _draw_layer(ground: bool) -> void:
 			var line := Color.html(def["line"])
 			ci.draw_rect(r, Color.html(def["color"]))
 			_draw_pattern(def["pattern"], r, s, x, y, line)
+	if not ground: # células com piso em triângulos (meia célula de cada piso, na diagonal)
+		for sc in data.split_cells():
+			var c0: Vector2i = sc[0]
+			for t in 4:
+				var fid: String = sc[1][t]
+				if fid == "" or not Catalog.FLOORS.has(fid):
+					continue
+				var poly := tri_poly(Vector3i(c0.x, c0.y, t), s)
+				var fc := Color.html(Catalog.FLOORS[fid]["color"])
+				ci.draw_colored_polygon(poly, fc)
+				ci.draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[0]]), fc.darkened(0.12), 1.0)
+
+
+## Fundação (borda grossa de pedra) e plataformas (borda clara e a altura no meio):
+## as linhas só aparecem onde a altura do chão muda de uma célula para a outra.
+func _draw_lifts() -> void:
+	var s := float(cell_size)
+	var has_found := data.level == 0 and not data.found.is_empty()
+	if not has_found and data.plat.is_empty():
+		return
+	for y in data.rows:
+		for x in data.cols:
+			var c := Vector2i(x, y)
+			var h := data.cell_lift(c)
+			if h <= 0.0:
+				continue
+			var fnd := has_found and data.found.has(BuildData._ck(c))
+			var o := Vector2(x, y) * s
+			if fnd and data.get_floor(c) == "" and not data.tfloors.has(BuildData._ck(c)):
+				ci.draw_rect(Rect2(o, Vector2(s, s)), Color("9a9187")) # fundação sem piso: pedra
+			for k in 4: # bordas onde o vizinho é mais baixo
+				var n: Vector2i = c + [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)][k]
+				if data.in_bounds(n) and data.cell_lift(n) >= h - 0.001:
+					continue
+				var a: Vector2 = o + [Vector2(0, 0), Vector2(s, 0), Vector2(s, s), Vector2(0, s)][k]
+				var b: Vector2 = o + [Vector2(s, 0), Vector2(s, s), Vector2(0, s), Vector2(0, 0)][k]
+				var nf := has_found and data.found.has(BuildData._ck(n))
+				ci.draw_line(a, b, Color("6f665c") if fnd and not nf else Color(1, 1, 1, 0.85), 3.0 if fnd and not nf else 2.0)
+			var ph := float(data.plat.get(BuildData._ck(c), 0.0))
+			if ph > 0.0 and (x + y) % 3 == 0: # altura da plataforma escrita de vez em quando
+				ci.draw_string(ThemeDB.fallback_font, o + Vector2(3, s - 4), String.num(ph, 2).replace(".", ","), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0, 0, 0, 0.55))
+
+
+## Os 3 cantos (em pixels) do triângulo t de uma célula: 0 cima, 1 direita, 2 baixo, 3 esquerda.
+static func tri_poly(t: Vector3i, s: float) -> PackedVector2Array:
+	var o := Vector2(t.x, t.y) * s
+	var tl := o
+	var tr := o + Vector2(s, 0)
+	var br := o + Vector2(s, s)
+	var bl := o + Vector2(0, s)
+	var c := o + Vector2(s, s) / 2.0
+	match t.z:
+		0: return PackedVector2Array([tl, tr, c])
+		1: return PackedVector2Array([tr, br, c])
+		2: return PackedVector2Array([br, bl, c])
+	return PackedVector2Array([bl, tl, c])
+
+
+## Onde a aresta começa (pixels), o ângulo e o comprimento dela; diagonais medem s·√2.
+static func edge_frame(e: Vector3i, s: float) -> Array:
+	match e.z:
+		0: return [Vector2(e.x, e.y) * s, 0.0, s]
+		1: return [Vector2(e.x, e.y) * s, PI / 2, s]
+		2: return [Vector2(e.x, e.y) * s, PI / 4, s * sqrt(2.0)]
+	return [Vector2(e.x + 1, e.y) * s, PI * 0.75, s * sqrt(2.0)]
 
 
 ## Desenho de cada tipo de piso/chão dentro de uma célula r (s = tamanho da célula).
@@ -313,6 +393,33 @@ func _draw_walls() -> void:
 			var id: String = data.vwalls[y][x]
 			if id != "":
 				_draw_edge_wall(Vector3i(x, y, 1), id)
+	for y in data.rows:
+		for x in data.cols:
+			for z in [2, 3]:
+				var id: String = data.get_wall_edge(Vector3i(x, y, z))
+				if id != "":
+					_draw_diag_wall(Vector3i(x, y, z), id)
+
+
+## Parede diagonal: o mesmo desenho das retas, girado 45° e com comprimento s·√2.
+func _draw_diag_wall(e: Vector3i, raw_id: String) -> void:
+	var f := edge_frame(e, float(cell_size))
+	var len: float = f[2]
+	var th := WALL_TH
+	var id := Catalog.wall_base(raw_id)
+	ci.draw_set_transform(f[0], f[1], Vector2.ONE)
+	match id:
+		"wall":
+			ci.draw_rect(Rect2(-th / 2, -th / 2, len + th, th), WALL)
+			_draw_paint_sides(e, len, th)
+		"high_wall":
+			var th2 := th * 1.4
+			ci.draw_rect(Rect2(-th2 / 2, -th2 / 2, len + th2, th2), HIGH_COL)
+			ci.draw_line(Vector2(0, 0), Vector2(len, 0), HIGH_COL.lightened(0.25), 1.5)
+			_draw_paint_sides(e, len, th2)
+		_:
+			_draw_low_edge(id, len, e)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 const HALF_COL := Color(0.55, 0.57, 0.62)
@@ -351,14 +458,28 @@ func _draw_low_edge(id: String, s: float, e := Vector3i.ZERO) -> void:
 ## Faixa fininha na cor da pintura de cada lado da parede (se o lado estiver pintado).
 ## No espaço local da aresta: y negativo = lado 0 nas horizontais; nas verticais (giradas
 ## 90°) o y negativo aponta para +x, que é o lado 1.
+## Meia parede: a faixa vira duas (fora = parte de cima, dentro = parte de baixo).
+## Acabamento: uma linha fininha na cor dele, rente à faixa.
 func _draw_paint_sides(e: Vector3i, s: float, th: float) -> void:
 	for side in 2:
+		# lado "negativo" (y local < 0) de cada orientação, depois de girar o desenho
+		var neg := (side == 0) if e.z == 0 or e.z == 2 else (side == 1)
 		var pid := data.get_paint(e, side)
-		if pid == "" or not Catalog.PAINTS.has(pid):
-			continue
-		var neg := (side == 0) if e.z == 0 else (side == 1)
-		var y := -th / 2 if neg else th / 2 - 2.5
-		ci.draw_rect(Rect2(-th / 2, y, s + th, 2.5), Color.html(Catalog.PAINTS[pid]["color"]))
+		var low := data.get_paint_low(e, side)
+		if pid != "" and Catalog.PAINTS.has(pid):
+			var y := -th / 2 if neg else th / 2 - 2.5
+			if low != "" and Catalog.PAINTS.has(low):
+				ci.draw_rect(Rect2(-th / 2, y if neg else y + 1.25, s + th, 1.25), Color.html(Catalog.PAINTS[pid]["color"]))
+			else:
+				ci.draw_rect(Rect2(-th / 2, y, s + th, 2.5), Color.html(Catalog.PAINTS[pid]["color"]))
+		if low != "" and Catalog.PAINTS.has(low):
+			var yl := -th / 2 + 1.25 if neg else th / 2 - 2.5
+			ci.draw_rect(Rect2(-th / 2, yl, s + th, 1.25), Color.html(Catalog.PAINTS[low]["color"]))
+		var tr := data.get_trims(e, side)
+		if not tr.is_empty():
+			var tc: String = tr.get("moldura", tr.get("friso", tr.get("rodape", "")))
+			var yt := -th / 2 - 1.5 if neg else th / 2 + 0.5
+			ci.draw_rect(Rect2(0, yt, s, 1.0), Color(tc))
 
 
 
@@ -401,7 +522,13 @@ func _draw_edge_wall(e: Vector3i, raw_id: String) -> void:
 		ci.draw_rect(Rect2(-th / 2, -th / 2, th, th), WALL)
 		ci.draw_rect(Rect2(length - th / 2, -th / 2, th, th), WALL)
 		_draw_paint_sides(e, s, th)
-		if id == "door_barn": # porta de correr: a folha fica ao lado, por fora
+		if id == "door_opening" or id == "door_archway": # vão sem porta: só uma soleira tracejada
+			for k in int(length / 6.0):
+				ci.draw_line(Vector2(th / 2 + k * 6.0, 0), Vector2(th / 2 + k * 6.0 + 3.0, 0), WALL.lightened(0.3), 2.0)
+			if id == "door_archway":
+				for side in [th / 2, length - th / 2 - 4.0]:
+					ci.draw_rect(Rect2(side, -th / 2, 4.0, th), WALL.lightened(0.15))
+		elif id == "door_barn": # porta de correr: a folha fica ao lado, por fora
 			ci.draw_rect(Rect2(length, th / 2, s - th, 3), dcol)
 			ci.draw_line(Vector2(0, th / 2 + 1.5), Vector2(length * 2 - th, th / 2 + 1.5), Color(0.15, 0.15, 0.17), 1.0)
 		elif id.begins_with("door"):
@@ -428,6 +555,40 @@ func _draw_edge_wall(e: Vector3i, raw_id: String) -> void:
 			elif id == "window_round":
 				ci.draw_circle(Vector2(length / 2, 0), th * 0.45, dcol)
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Contorno no móvel ou no lado da parede que a ferramenta vai pegar.
+func _draw_hover_target(s: float) -> void:
+	if hover_object >= 0 and hover_object < data.objects.size():
+		var o: Dictionary = data.objects[hover_object]
+		var box := BuildData.object_rect(o["type"], o["pos"], o["rot"])
+		var center := (Vector2(box.position) + Vector2(box.size) / 2.0) * s / BuildData.SUB
+		if Catalog.mount(o["type"]) == "wall":
+			center += Vector2.DOWN.rotated(deg_to_rad(o["rot"])) * (WALL_TH / 2.0)
+		var f := Models.footprint(o["type"])
+		if Catalog.mount(o["type"]) == "wall":
+			f = Rect2(-Catalog.size_tiles(o["type"]) / 2.0, Catalog.size_tiles(o["type"]))
+		var pts := PackedVector2Array()
+		for k in [f.position, Vector2(f.end.x, f.position.y), f.end, Vector2(f.position.x, f.end.y)]:
+			pts.append(center + (k * s).rotated(deg_to_rad(o["rot"])))
+		ci.draw_colored_polygon(pts, Color(hover_color, 0.22))
+		pts.append(pts[0])
+		ci.draw_polyline(pts, Color(1, 1, 1, 0.9), 4.0)
+		ci.draw_polyline(pts, hover_color, 2.0)
+	if hover_face.size() == 2 and data.edge_in_bounds(hover_face[0]):
+		var e: Vector3i = hover_face[0]
+		var side: int = hover_face[1]
+		var fr := edge_frame(e, s)
+		var th := WALL_TH + 2.0
+		ci.draw_set_transform(fr[0], fr[1], Vector2.ONE)
+		if side < 0: # a parede toda
+			ci.draw_rect(Rect2(-th / 2, -th / 2, fr[2] + th, th), Color(hover_color, 0.6))
+		else: # uma faixa só do lado que vai ser pintado
+			var neg := (side == 0) if e.z == 0 or e.z == 2 else (side == 1)
+			var y := -th / 2 - 4.0 if neg else th / 2
+			ci.draw_rect(Rect2(0, y, fr[2], 4.0), hover_color)
+			ci.draw_rect(Rect2(-th / 2, -th / 2, fr[2] + th, th), Color(hover_color, 0.25))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 ## Desenha o móvel visto de cima, com as mesmas peças do modelo 3D, para a orientação
@@ -463,10 +624,13 @@ func _draw_object(type: String, pos: Vector2i, rot: int, alpha: float, v := 0) -
 
 func _draw_cursor() -> void:
 	var s := float(cell_size)
+	_draw_hover_target(s)
 	if hover_vertex.x >= 0 and hover_vertex.x <= data.cols and hover_vertex.y >= 0 and hover_vertex.y <= data.rows:
 		ci.draw_circle(Vector2(hover_vertex) * s, 4.0, ACCENT) # ponto de início do traçado
 	var col := BAD if preview_bad else ACCENT
-	if not preview_cells.is_empty():
+	for t in preview_tris:
+		ci.draw_colored_polygon(tri_poly(t, s), Color(col, 0.32))
+	if not preview_cells.is_empty() or not preview_tris.is_empty():
 		for c in preview_cells:
 			ci.draw_rect(Rect2(Vector2(c) * s, Vector2(s, s)), Color(col, 0.28))
 		return
@@ -477,22 +641,24 @@ func _draw_cursor() -> void:
 		return
 	if not preview_edges.is_empty():
 		for pe in preview_edges:
-			ci.draw_set_transform(Vector2(pe.x, pe.y) * s, 0.0 if pe.z == 0 else PI / 2, Vector2.ONE)
-			ci.draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, s + WALL_TH, WALL_TH), Color(col, 0.55))
+			var f := edge_frame(pe, s)
+			ci.draw_set_transform(f[0], f[1], Vector2.ONE)
+			ci.draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, f[2] + WALL_TH, WALL_TH), Color(col, 0.55))
 		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	if data.edge_in_bounds(hover_edge):
-		ci.draw_set_transform(Vector2(hover_edge.x, hover_edge.y) * s, 0.0 if hover_edge.z == 0 else PI / 2, Vector2.ONE)
-		ci.draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, s + WALL_TH, WALL_TH), Color(ACCENT, 0.45))
+		var hf := edge_frame(hover_edge, s)
+		ci.draw_set_transform(hf[0], hf[1], Vector2.ONE)
+		ci.draw_rect(Rect2(-WALL_TH / 2, -WALL_TH / 2, hf[2] + WALL_TH, WALL_TH), Color(ACCENT, 0.45))
 		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	if not data.in_bounds(hover):
 		return
 	var origin := Vector2(hover) * cell_size
 	if preview_type != "":
-		var ok := data.can_place_object(preview_type, preview_pos, preview_rot)
+		var ok := data.can_place_object(preview_type, preview_pos, preview_rot, preview_dy)
 		_draw_object(preview_type, preview_pos, preview_rot, 0.55, preview_var)
 		var fs := Vector2(BuildData.object_rect(preview_type, preview_pos, preview_rot).size) * cell_size / BuildData.SUB
 		ci.draw_rect(Rect2(Vector2(preview_pos) * cell_size / BuildData.SUB, fs), ACCENT if ok else BAD, false, 2.0)
-	else:
+	elif hover_object < 0 and hover_face.is_empty(): # com algo destacado, o quadradinho só atrapalha
 		ci.draw_rect(Rect2(origin, Vector2(cell_size, cell_size)).grow(-1), ACCENT, false, 2.0)

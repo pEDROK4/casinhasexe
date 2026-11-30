@@ -17,20 +17,70 @@ var floors: Array = []   # pisos por cima do chão ("" = sem piso)
 ## Valores: "" (vazio), "wall", "door", "window".
 var hwalls: Array = []
 var vwalls: Array = []
+## Paredes DIAGONAIS atravessam a célula de canto a canto:
+##   orientação 2 = "\" do canto superior esquerdo ao inferior direito -> dwalls[y][x]
+##   orientação 3 = "/" do canto superior direito ao inferior esquerdo -> awalls[y][x]
+## Lado 0 de uma diagonal é o de cima (o que tem o meio da borda de cima da célula).
+var dwalls: Array = []
+var awalls: Array = []
+## Tipos que podem ir na diagonal (porta, janela e portão só nas retas, por enquanto).
+const DIAGONAL_OK := ["wall", "half_wall", "high_wall", "fence", "hedge"]
+## Triângulos de uma célula (cortada pelas duas diagonais): 0 cima, 1 direita, 2 baixo, 3 esquerda.
+## Piso em triângulos: "x,y" -> [piso de cada triângulo] (só nas células divididas; nelas
+## floors[y][x] fica ""). Dá para ter meia célula de um piso e meia de outro na diagonal.
+var tfloors := {}
 const NO_EDGE := Vector3i(-1, -1, -1)
 ## Paredes que seguram itens de parede (quadro, TV...): a parede comum e o muro alto.
 const SOLID_WALLS := ["wall", "high_wall"]
 ## Móveis: lista de {type: String, pos: Vector2i, rot: int}.
-## `pos` é o canto superior esquerdo em 1/SUB de tile (SUB=4 -> passos de 1/4 de tile).
+## `pos` é o canto superior esquerdo em 1/SUB de tile (SUB=16 -> passos de 1/16 de tile).
+## O passo normal continua 1/4 de tile (QUARTER); 1/16 é a colocação livre (Alt).
 var objects: Array = []
-const SUB := 4
+const SUB := 16
+const QUARTER := SUB / 4 # 1/4 de tile, o passo normal dos móveis
+## Colocação livre (Alt, como no The Sims): móveis podem se sobrepor. As outras regras
+## (parede, piscina, piso no andar de cima) continuam valendo. Quem liga é o main.
+var ignore_collisions := false
+## Altura ajustável (teclas 9/0, como no The Sims): cada móvel pode ter "dy", o quanto ele
+## sobe (ou desce, nos itens de parede) em relação à altura normal. Passo de LIFT_STEP.
+const LIFT_STEP := 0.05
+const LIFT_MAX := 2.5
+## Fundação (só no térreo): células da casa elevada, "x,y" -> true. Chão, paredes e móveis
+## em cima dela sobem FOUND_H; portas na borda ganham degraus do lado de fora.
+const FOUND_H := 0.5
+var found := {}
+## Plataformas (por andar): "x,y" -> altura. O chão e os móveis sobem; as paredes não.
+const PLAT_STEP := 0.15
+const PLAT_MAX := 0.9
+var plat := {}
+var build_plat := 0.3 # altura das plataformas que vão ser feitas (9/0 com a ferramenta)
+## Janelas também sobem e descem: "x,y,z" -> deslocamento (em unidades do 3D).
+var woffsets := {}
+## Deslocamento das janelas que vão ser construídas (escolhido com 9/0 na ferramenta).
+var build_woff := 0.0
 
 ## ---------- Andares ----------
 ## Cada andar tem pisos, paredes, móveis e pinturas próprios. Os campos acima (floors,
 ## hwalls, vwalls, objects, paint) são sempre os do andar ATIVO; os outros ficam guardados
 ## em _stash e trocam de lugar em set_level(). O chão base (ground) é um só.
-const LEVELS := 2
-const LEVEL_H := 1.6 # altura de um andar (= altura da parede no 3D)
+## Andares: -1 = porão, 0 = térreo, 1..MAX_LEVEL = andares de cima.
+const MIN_LEVEL := -1
+const MAX_LEVEL := 3
+const LEVELS := MAX_LEVEL + 1 # do térreo para cima
+const LEVEL_NAMES := {-1: "Porão", 0: "Térreo", 1: "1º andar", 2: "2º andar", 3: "3º andar"}
+
+
+static func level_name(i: int) -> String:
+	return LEVEL_NAMES.get(i, "%dº andar" % i)
+const LEVEL_H := 1.6 # altura padrão de um andar (parede média)
+## Altura de CADA parede: baixa, média ou alta (índice em WALL_HEIGHTS). Só guarda as que
+## não são médias: "x,y,z" -> índice. A porta tem 1,3: cabe em todas.
+## O andar de cima começa na altura da parede mais alta do andar de baixo.
+const WALL_HEIGHTS := [1.45, 1.6, 2.0]
+const WALL_HEIGHT_NAMES := ["Baixas", "Médias", "Altas"]
+var wheights := {}
+## Altura das paredes que vão ser construídas (escolhida no botão "Altura"; não é salva).
+var build_h := 1
 var level := 0
 var _stash := {} # andar -> {floors, hwalls, vwalls, objects, paint}
 ## Telhados: [{rect: Rect2i (células), level: andar em cima do qual fica, style, color}]
@@ -50,8 +100,17 @@ func clear(notify := true) -> void:
 	floors = _empty_grid()
 	hwalls = _empty_grid(cols, rows + 1)
 	vwalls = _empty_grid(cols + 1, rows)
+	dwalls = _empty_grid()
+	awalls = _empty_grid()
+	tfloors = {}
 	objects = []
 	paint = {}
+	wheights = {}
+	woffsets = {}
+	paint_low = {}
+	trims = {}
+	found = {}
+	plat = {}
 	level = 0
 	_stash = {}
 	roofs = []
@@ -90,13 +149,65 @@ func edge_in_bounds(e: Vector3i) -> bool:
 		return e.x >= 0 and e.x < cols and e.y >= 0 and e.y <= rows
 	if e.z == 1:
 		return e.x >= 0 and e.x <= cols and e.y >= 0 and e.y < rows
+	if e.z == 2 or e.z == 3:
+		return in_bounds(Vector2i(e.x, e.y))
 	return false
 
 
 func get_wall_edge(e: Vector3i) -> String:
 	if not edge_in_bounds(e):
 		return ""
-	return hwalls[e.y][e.x] if e.z == 0 else vwalls[e.y][e.x]
+	match e.z:
+		0: return hwalls[e.y][e.x]
+		1: return vwalls[e.y][e.x]
+		2: return dwalls[e.y][e.x]
+	return awalls[e.y][e.x]
+
+
+static func is_diagonal(e: Vector3i) -> bool:
+	return e.z >= 2
+
+
+## Em qual triângulo da célula o ponto cai (0 cima, 1 direita, 2 baixo, 3 esquerda).
+static func tri_at(p: Vector2) -> int:
+	var u := p - Vector2(floorf(p.x), floorf(p.y))
+	var below_d := u.y > u.x        # abaixo da diagonal "\"
+	var below_a := u.y > 1.0 - u.x  # abaixo da diagonal "/"
+	if not below_d and not below_a:
+		return 0
+	if below_d and below_a:
+		return 2
+	return 3 if below_d else 1
+
+
+## Parede (já construída) mais perto do ponto, reta ou diagonal, até max_dist.
+## Retorna {"edge", "dist"}; edge = NO_EDGE se não houver.
+func nearest_built_edge(p: Vector2, max_dist := 0.45) -> Dictionary:
+	var best := {"edge": NO_EDGE, "dist": max_dist}
+	var ne := nearest_edge(p)
+	if get_wall_edge(ne["edge"]) != "" and ne["dist"] < best["dist"]:
+		best = ne
+	var c := Vector2i(floori(p.x), floori(p.y))
+	var u := p - Vector2(c)
+	for z in [2, 3]:
+		var e := Vector3i(c.x, c.y, z)
+		if get_wall_edge(e) == "":
+			continue
+		var d := absf(u.x - u.y) / sqrt(2.0) if z == 2 else absf(u.x + u.y - 1.0) / sqrt(2.0)
+		if d < best["dist"]:
+			best = {"edge": e, "dist": d}
+	return best
+
+
+## Lado (0/1) de uma parede em que o ponto está.
+static func side_of(e: Vector3i, p: Vector2) -> int:
+	match e.z:
+		0: return 1 if p.y >= e.y else 0
+		1: return 1 if p.x >= e.x else 0
+	var u := p - Vector2(e.x, e.y)
+	if e.z == 2:
+		return 1 if u.y > u.x else 0
+	return 1 if u.y > 1.0 - u.x else 0
 
 
 ## A aresta de parede mais próxima de uma posição (em unidades de célula, decimal).
@@ -121,10 +232,147 @@ func set_ground(c: Vector2i, id: String) -> void:
 
 
 func set_floor(c: Vector2i, id: String) -> void:
-	if not in_bounds(c) or get_floor(c) == id:
+	if not in_bounds(c) or (get_floor(c) == id and not tfloors.has(_ck(c))):
 		return
 	floors[c.y][c.x] = id
+	tfloors.erase(_ck(c))
 	changed.emit()
+
+
+static func _ck(c: Vector2i) -> String:
+	return "%d,%d" % [c.x, c.y]
+
+
+## Piso de um triângulo da célula (o da célula inteira, se ela não estiver dividida).
+func get_tri_floor(c: Vector2i, t: int) -> String:
+	var k := _ck(c)
+	if tfloors.has(k):
+		return tfloors[k][t]
+	return get_floor(c)
+
+
+## Células divididas em triângulos: lista de [célula, [pisos dos 4 triângulos]].
+func split_cells() -> Array:
+	var out: Array = []
+	for k in tfloors:
+		var p: PackedStringArray = k.split(",")
+		out.append([Vector2i(int(p[0]), int(p[1])), tfloors[k]])
+	return out
+
+
+## Põe (ou tira, com "") piso em triângulos: tris = {Vector3i(x, y, triângulo): true}.
+## Se os 4 triângulos de uma célula ficam iguais, ela volta a ser uma célula inteira.
+## Piscina não entra em triângulo (só célula inteira).
+func set_floor_tris(tris: Dictionary, id: String) -> void:
+	var by_cell := {}
+	for t in tris:
+		var c := Vector2i(t.x, t.y)
+		if in_bounds(c):
+			if not by_cell.has(c):
+				by_cell[c] = []
+			by_cell[c].append(t.z)
+	var any := false
+	for c in by_cell:
+		var list: Array = by_cell[c]
+		var cur: Array = [get_tri_floor(c, 0), get_tri_floor(c, 1), get_tri_floor(c, 2), get_tri_floor(c, 3)]
+		if Catalog.is_pool(id) and list.size() < 4:
+			continue
+		var nxt := cur.duplicate()
+		for t in list:
+			if Catalog.is_pool(cur[t]) and list.size() < 4:
+				continue # não corta um tile de piscina pela metade
+			nxt[t] = id
+		if nxt == cur:
+			continue
+		any = true
+		if nxt[0] == nxt[1] and nxt[1] == nxt[2] and nxt[2] == nxt[3]:
+			floors[c.y][c.x] = nxt[0]
+			tfloors.erase(_ck(c))
+		else:
+			floors[c.y][c.x] = ""
+			tfloors[_ck(c)] = nxt
+	if any:
+		changed.emit()
+
+
+## Triângulos do lado do ponto: com parede diagonal na célula, a metade daquele lado;
+## sem diagonal, a célula inteira; `quarter` = só o triângulo sob o ponto.
+func tris_at_point(p: Vector2, quarter := false) -> Dictionary:
+	var c := Vector2i(floori(p.x), floori(p.y))
+	var t := tri_at(p)
+	if quarter:
+		return {Vector3i(c.x, c.y, t): true}
+	var out := {}
+	for k in 4:
+		if _tri_link(c, t, k):
+			out[Vector3i(c.x, c.y, k)] = true
+	return out
+
+
+## Dá para ir do triângulo a ao b da MESMA célula sem atravessar parede diagonal?
+func _tri_link(c: Vector2i, a: int, b: int) -> bool:
+	return _tri_link_blocks(c, a, b, func(id: String) -> bool: return id != "")
+
+
+## Vizinhos de um triângulo: [triângulo vizinho (Vector3i), aresta reta entre eles (ou NO_EDGE)].
+func _tri_neighbors(t: Vector3i) -> Array:
+	var c := Vector2i(t.x, t.y)
+	var out: Array = []
+	for k in 4:
+		if k != t.z and (k + 2) % 4 != t.z: # só os triângulos encostados (não o oposto)
+			out.append([Vector3i(c.x, c.y, k), NO_EDGE])
+	match t.z:
+		0: out.append([Vector3i(c.x, c.y - 1, 2), Vector3i(c.x, c.y, 0)])
+		1: out.append([Vector3i(c.x + 1, c.y, 3), Vector3i(c.x + 1, c.y, 1)])
+		2: out.append([Vector3i(c.x, c.y + 1, 0), Vector3i(c.x, c.y + 1, 0)])
+		3: out.append([Vector3i(c.x - 1, c.y, 1), Vector3i(c.x, c.y, 1)])
+	return out
+
+
+## Triângulos do espaço que contém o triângulo `start`, sem atravessar parede (reta ou
+## diagonal) para a qual blocks(id) é true. Vazio se vazar para fora do terreno e
+## `closed` for true (não é um cômodo). Com closed = false devolve tudo o que alcançou.
+func flood_tris(start: Vector3i, blocks: Callable, closed := true) -> Dictionary:
+	if not in_bounds(Vector2i(start.x, start.y)):
+		return {}
+	var seen := {start: true}
+	var stack: Array = [start]
+	while not stack.is_empty():
+		var cur: Vector3i = stack.pop_back()
+		var c := Vector2i(cur.x, cur.y)
+		for nb in _tri_neighbors(cur):
+			var n: Vector3i = nb[0]
+			var e: Vector3i = nb[1]
+			if e == NO_EDGE:
+				if not _tri_link_blocks(c, cur.z, n.z, blocks):
+					continue
+			elif blocks.call(get_wall_edge(e)):
+				continue
+			if not in_bounds(Vector2i(n.x, n.y)):
+				if closed:
+					return {}
+				continue
+			if not seen.has(n):
+				seen[n] = true
+				stack.append(n)
+	return seen
+
+
+## "\" separa {cima, direita} de {baixo, esquerda}; "/" separa {cima, esquerda} de {baixo, direita}.
+func _tri_link_blocks(c: Vector2i, a: int, b: int, blocks: Callable) -> bool:
+	var side_d := func(t: int) -> int: return 0 if t == 0 or t == 1 else 1
+	var side_a := func(t: int) -> int: return 0 if t == 0 or t == 3 else 1
+	if side_d.call(a) != side_d.call(b) and blocks.call(get_wall_edge(Vector3i(c.x, c.y, 2))):
+		return false
+	if side_a.call(a) != side_a.call(b) and blocks.call(get_wall_edge(Vector3i(c.x, c.y, 3))):
+		return false
+	return true
+
+
+## Cômodo (fechado por qualquer parede, porta, janela ou cerca) que contém o ponto, em triângulos.
+func room_tris(p: Vector2) -> Dictionary:
+	var c := Vector2i(floori(p.x), floori(p.y))
+	return flood_tris(Vector3i(c.x, c.y, tri_at(p)), func(id: String) -> bool: return id != "")
 
 
 ## Motivo (texto) pelo qual `id` não pode ser colocado na aresta `e`, ou "" se pode.
@@ -132,6 +380,8 @@ func set_floor(c: Vector2i, id: String) -> void:
 func wall_rule_error(e: Vector3i, raw_id: String) -> String:
 	var cur := Catalog.wall_base(get_wall_edge(e))
 	var id := Catalog.wall_base(raw_id)
+	if is_diagonal(e) and not id in DIAGONAL_OK:
+		return "Na diagonal só vão parede, meia parede, muro, cerca e cerca viva (porta e janela só nas retas, por enquanto)."
 	if (id.begins_with("door") or id.begins_with("window")) and cur in ["half_wall", "fence", "gate", "high_wall", "hedge"]:
 		return "Meia parede, muro alto, cerca e cerca viva não aceitam porta nem janela."
 	if id == "gate" and not cur in ["fence", "gate", "hedge"]:
@@ -140,19 +390,29 @@ func wall_rule_error(e: Vector3i, raw_id: String) -> String:
 
 
 func _level_pack() -> Dictionary:
-	return {"floors": floors, "hwalls": hwalls, "vwalls": vwalls, "objects": objects, "paint": paint}
+	return {"floors": floors, "hwalls": hwalls, "vwalls": vwalls, "dwalls": dwalls, "awalls": awalls, "tfloors": tfloors,
+		"objects": objects, "paint": paint, "wheights": wheights, "woffsets": woffsets, "paint_low": paint_low, "trims": trims, "plat": plat}
 
 
 func _level_unpack(d: Dictionary) -> void:
 	floors = d["floors"]
 	hwalls = d["hwalls"]
 	vwalls = d["vwalls"]
+	dwalls = d.get("dwalls", _empty_grid())
+	awalls = d.get("awalls", _empty_grid())
+	tfloors = d.get("tfloors", {})
 	objects = d["objects"]
 	paint = d["paint"]
+	paint_low = d.get("paint_low", {})
+	trims = d.get("trims", {})
+	plat = d.get("plat", {})
+	wheights = d.get("wheights", {})
+	woffsets = d.get("woffsets", {})
 
 
 func _empty_level() -> Dictionary:
-	return {"floors": _empty_grid(), "hwalls": _empty_grid(cols, rows + 1), "vwalls": _empty_grid(cols + 1, rows), "objects": [], "paint": {}}
+	return {"floors": _empty_grid(), "hwalls": _empty_grid(cols, rows + 1), "vwalls": _empty_grid(cols + 1, rows),
+		"dwalls": _empty_grid(), "awalls": _empty_grid(), "tfloors": {}, "objects": [], "paint": {}, "wheights": {}, "woffsets": {}, "paint_low": {}, "trims": {}, "plat": {}}
 
 
 ## Troca o andar ativo sem avisar ninguém (o 3D usa para montar todos os andares).
@@ -169,7 +429,7 @@ func use_level(i: int) -> int:
 
 ## Troca o andar que está sendo editado.
 func set_level(i: int) -> void:
-	i = clampi(i, 0, LEVELS - 1)
+	i = clampi(i, MIN_LEVEL, MAX_LEVEL)
 	if i == level:
 		return
 	use_level(i)
@@ -179,6 +439,206 @@ func set_level(i: int) -> void:
 ## Dados de um andar qualquer (sem trocar o ativo).
 func level_data(i: int) -> Dictionary:
 	return _level_pack() if i == level else _stash.get(i, _empty_level())
+
+
+static func _ek(e: Vector3i) -> String:
+	return "%d,%d,%d" % [e.x, e.y, e.z]
+
+
+## Índice da altura (0 baixa, 1 média, 2 alta) da parede `e` do andar ativo.
+func wall_h_index(e: Vector3i) -> int:
+	return int(wheights.get(_ek(e), 1))
+
+
+## Altura (em unidades do 3D) da parede `e` do andar ativo.
+func edge_height(e: Vector3i) -> float:
+	return WALL_HEIGHTS[clampi(wall_h_index(e), 0, WALL_HEIGHTS.size() - 1)]
+
+
+## Paredes que têm altura (cerca, cerca viva, meia parede e muro têm altura própria).
+static func uses_height(raw_id: String) -> bool:
+	var b := Catalog.wall_base(raw_id)
+	return b == "wall" or b.begins_with("door") or b.begins_with("window")
+
+
+## Altura do andar `i`: a da parede mais alta dele (média se não houver parede).
+func wall_height(i: int) -> float:
+	var d := level_data(i)
+	var hs: Dictionary = d.get("wheights", {})
+	var best := -1
+	for k in hs:
+		best = maxi(best, int(hs[k]))
+	if best < 2 and _has_medium_wall(d):
+		best = 1
+	if best < 0:
+		best = 1
+	return WALL_HEIGHTS[best]
+
+
+## Tem alguma parede média (as médias não ficam guardadas em wheights)?
+func _has_medium_wall(d: Dictionary) -> bool:
+	var hs: Dictionary = d.get("wheights", {})
+	var grids := [[d["hwalls"], 0], [d["vwalls"], 1], [d.get("dwalls", []), 2], [d.get("awalls", []), 3]]
+	for g in grids:
+		var grid: Array = g[0]
+		for y in grid.size():
+			for x in grid[y].size():
+				if uses_height(grid[y][x]) and not hs.has("%d,%d,%d" % [x, y, g[1]]):
+					return true
+	return false
+
+
+## Altura do chão do andar `i` (soma das alturas dos andares de baixo).
+## O porão fica abaixo do chão: a base dele é negativa (a altura das paredes dele).
+func level_base(i: int) -> float:
+	var h := 0.0
+	if i < 0:
+		for k in range(i, 0):
+			h -= wall_height(k)
+		return h
+	if i > 0 and not found.is_empty():
+		h += FOUND_H # a casa elevada empurra os andares de cima
+	for k in i:
+		h += wall_height(k)
+	return h
+
+
+## Altura do topo das paredes do andar `i` (onde ficam os telhados dele).
+func level_top(i: int) -> float:
+	return level_base(i) + (FOUND_H if i == 0 and not found.is_empty() else 0.0) + wall_height(i)
+
+
+## Quanto o chão da célula está acima do chão do andar ativo (fundação + plataforma).
+func cell_lift(c: Vector2i) -> float:
+	var h := float(plat.get(_ck(c), 0.0))
+	if level == 0 and found.has(_ck(c)):
+		h += FOUND_H
+	return h
+
+
+## A parede sobe com a fundação se encosta numa célula com fundação (só no térreo).
+func edge_found(e: Vector3i) -> float:
+	if level != 0 or found.is_empty():
+		return 0.0
+	var cells: Array = []
+	match e.z:
+		0: cells = [Vector2i(e.x, e.y - 1), Vector2i(e.x, e.y)]
+		1: cells = [Vector2i(e.x - 1, e.y), Vector2i(e.x, e.y)]
+		_: cells = [Vector2i(e.x, e.y)]
+	for c in cells:
+		if found.has(_ck(c)):
+			return FOUND_H
+	return 0.0
+
+
+## Lado (0/1) da parede reta que fica FORA da fundação quando só um dos lados tem; -1 se não.
+func found_outside_side(e: Vector3i) -> int:
+	if level != 0 or e.z > 1:
+		return -1
+	var a := Vector2i(e.x, e.y - 1) if e.z == 0 else Vector2i(e.x - 1, e.y)
+	var b := Vector2i(e.x, e.y)
+	var fa := found.has(_ck(a))
+	var fb := found.has(_ck(b))
+	if fa == fb:
+		return -1
+	return 1 if fa else 0
+
+
+## Fundação (true) ou tira (false) num retângulo de células (só no térreo; não em piscina).
+func set_found(r: Rect2i, on: bool) -> void:
+	if level != 0:
+		return
+	var any := false
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var c := Vector2i(x, y)
+			if not in_bounds(c) or (on and Catalog.is_pool(get_floor(c))):
+				continue
+			if on and not found.has(_ck(c)):
+				found[_ck(c)] = true
+				any = true
+			elif not on and found.has(_ck(c)):
+				found.erase(_ck(c))
+				any = true
+	if any:
+		changed.emit()
+
+
+## Plataforma de altura h (0 tira) num retângulo de células do andar ativo.
+func set_plat(r: Rect2i, h: float) -> void:
+	h = clampf(snappedf(h, PLAT_STEP), 0.0, PLAT_MAX)
+	var any := false
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var c := Vector2i(x, y)
+			if not in_bounds(c) or Catalog.is_pool(get_floor(c)):
+				continue
+			var cur := float(plat.get(_ck(c), 0.0))
+			if absf(cur - h) < 0.001:
+				continue
+			if h <= 0.001:
+				plat.erase(_ck(c))
+			else:
+				plat[_ck(c)] = h
+			any = true
+	if any:
+		changed.emit()
+
+
+## Muda a altura de uma parede que já existe (0 baixa, 1 média, 2 alta).
+func set_edge_height(e: Vector3i, i: int) -> void:
+	if not uses_height(get_wall_edge(e)) or wall_h_index(e) == i:
+		return
+	if i == 1:
+		wheights.erase(_ek(e))
+	else:
+		wheights[_ek(e)] = i
+	changed.emit()
+
+
+## Tira a altura guardada (e o ajuste das janelas) das arestas que ficaram sem parede.
+func _prune_heights() -> void:
+	for dict in [wheights, woffsets, paint, paint_low, trims]: # (as de pintura têm o lado no fim)
+		for k in dict.keys():
+			var p: PackedStringArray = k.split(",")
+			if get_wall_edge(Vector3i(int(p[0]), int(p[1]), int(p[2]))) == "":
+				dict.erase(k)
+
+
+static func is_window(raw_id: String) -> bool:
+	return Catalog.wall_base(raw_id).begins_with("window")
+
+
+## Quanto a janela da aresta está acima (+) ou abaixo (-) da altura normal.
+func window_offset(e: Vector3i) -> float:
+	return float(woffsets.get(_ek(e), 0.0))
+
+
+## Sobe/desce uma janela que já existe. Retorna se mudou.
+func set_window_offset(e: Vector3i, off: float) -> bool:
+	if not is_window(get_wall_edge(e)):
+		return false
+	off = clamp_woff(off)
+	if absf(off - window_offset(e)) < 0.001:
+		return false
+	if absf(off) < 0.001:
+		woffsets.erase(_ek(e))
+	else:
+		woffsets[_ek(e)] = off
+	changed.emit()
+	return true
+
+
+## A janela sobe/desce no máximo 0,4 (sem encostar no chão nem passar do topo da parede).
+static func clamp_woff(off: float) -> float:
+	return clampf(snappedf(off, LIFT_STEP), -0.4, 0.4)
+
+
+func _apply_woff(e: Vector3i, id: String) -> void:
+	if is_window(id) and absf(build_woff) > 0.001:
+		woffsets[_ek(e)] = clamp_woff(build_woff)
+	else:
+		woffsets.erase(_ek(e))
 
 
 ## Células com escada no andar `i` (o andar de cima fica sem chão ali: é o vão da escada).
@@ -211,6 +671,11 @@ func remove_roof(i: int) -> void:
 
 ## Pintura de um LADO da parede: side 0 = lado de cima/esquerda (-z/-x), 1 = baixo/direita.
 var paint := {} # "x,y,z,lado" -> id da pintura (Catalog.PAINTS)
+## Meia parede pintada: a parte de baixo (até PAINT_SPLIT de altura) com outra pintura.
+var paint_low := {}
+const PAINT_SPLIT := 0.75
+## Acabamentos por lado: "x,y,z,lado" -> {"rodape" | "friso" | "moldura": cor}.
+var trims := {}
 
 
 static func paint_key(e: Vector3i, side: int) -> String:
@@ -222,68 +687,203 @@ func get_paint(e: Vector3i, side: int) -> String:
 
 
 ## Pinta (id "" = tira a pintura) vários lados de uma vez: lista de [aresta, lado].
-func set_paints(faces: Array, id: String) -> void:
+## part: "full" = o lado inteiro (tira a metade de baixo diferente, se houver),
+## "top" = só a parte de cima, "bottom" = só a parte de baixo (abaixo de PAINT_SPLIT).
+func set_paints(faces: Array, id: String, part := "full") -> void:
 	var any := false
 	for f in faces:
 		var k := paint_key(f[0], f[1])
-		if id == "" and paint.has(k):
-			paint.erase(k)
-			any = true
-		elif id != "" and paint.get(k, "") != id and get_wall_edge(f[0]) != "":
-			paint[k] = id
-			any = true
+		if id != "" and get_wall_edge(f[0]) == "":
+			continue
+		# [dicionário, o que pôr nele]; "full" põe a pintura em cima e tira a de baixo.
+		# (não compara os dicionários com ==: no GDScript isso compara o CONTEÚDO)
+		var jobs: Array = [[paint, id]] if part == "top" else ([[paint_low, id]] if part == "bottom" else [[paint, id], [paint_low, ""]])
+		for job in jobs:
+			var dict: Dictionary = job[0]
+			var want: String = job[1]
+			if want == "" and dict.has(k):
+				dict.erase(k)
+				any = true
+			elif want != "" and dict.get(k, "") != want:
+				dict[k] = want
+				any = true
+	if any:
+		changed.emit()
+
+
+## Pintura da parte de BAIXO de um lado ("" = igual à de cima).
+func get_paint_low(e: Vector3i, side: int) -> String:
+	return paint_low.get(paint_key(e, side), "")
+
+
+## Acabamentos de um lado da parede: {"rodape": cor, "friso": cor, "moldura": cor}.
+func get_trims(e: Vector3i, side: int) -> Dictionary:
+	return trims.get(paint_key(e, side), {})
+
+
+## Põe (cor) ou tira ("") um acabamento (rodapé, friso ou moldura) em vários lados.
+func set_trims(faces: Array, trim: String, color: String) -> void:
+	var any := false
+	for f in faces:
+		if not uses_height(get_wall_edge(f[0])):
+			continue # só em parede de verdade (e porta/janela)
+		var k := paint_key(f[0], f[1])
+		var t: Dictionary = trims.get(k, {}).duplicate()
+		if color == "":
+			if not t.has(trim):
+				continue
+			t.erase(trim)
+		else:
+			if t.get(trim, "") == color:
+				continue
+			t[trim] = color
+		any = true
+		if t.is_empty():
+			trims.erase(k)
+		else:
+			trims[k] = t
 	if any:
 		changed.emit()
 
 
 ## Lados de parede virados para dentro do cômodo que contém `c` (para pintar o cômodo todo).
-func room_faces(c: Vector2i) -> Array:
-	var out: Array = []
-	for cell in room_cells(c):
-		for f in [[Vector3i(cell.x, cell.y, 0), 1], [Vector3i(cell.x, cell.y + 1, 0), 0],
-				[Vector3i(cell.x, cell.y, 1), 1], [Vector3i(cell.x + 1, cell.y, 1), 0]]:
+func room_faces(c: Vector2i, p := Vector2(-1, -1)) -> Array:
+	if p.x < 0:
+		p = Vector2(c) + Vector2(0.5, 0.5)
+	var seen := {}
+	for t in room_tris(p):
+		var faces: Array = []
+		match t.z: # a borda reta de cada triângulo, pelo lado de dentro
+			0: faces.append([Vector3i(t.x, t.y, 0), 1])
+			1: faces.append([Vector3i(t.x + 1, t.y, 1), 0])
+			2: faces.append([Vector3i(t.x, t.y + 1, 0), 0])
+			3: faces.append([Vector3i(t.x, t.y, 1), 1])
+		faces.append([Vector3i(t.x, t.y, 2), 0 if t.z == 0 or t.z == 1 else 1]) # diagonais da célula
+		faces.append([Vector3i(t.x, t.y, 3), 0 if t.z == 0 or t.z == 3 else 1])
+		for f in faces:
 			if get_wall_edge(f[0]) != "":
-				out.append(f)
-	return out
+				seen[paint_key(f[0], f[1])] = f
+	return seen.values()
 
 
+## Constrói (ou derruba, com "") a parede na aresta, na altura escolhida (build_h).
+## Traçar por cima de uma parede igual só muda a altura dela.
 func set_wall_edge(e: Vector3i, id: String) -> void:
-	if not edge_in_bounds(e) or get_wall_edge(e) == id:
+	if not edge_in_bounds(e):
 		return
-	if id == "": # parede derrubada: a pintura dela some junto
-		paint.erase(paint_key(e, 0))
-		paint.erase(paint_key(e, 1))
-	if e.z == 0:
-		hwalls[e.y][e.x] = id
+	if get_wall_edge(e) == id:
+		if id != "":
+			set_edge_height(e, build_h)
+			set_window_offset(e, build_woff)
+		return
+	_apply_woff(e, id)
+	if id == "": # parede derrubada: a pintura, os acabamentos e a altura dela somem junto
+		for sd in 2:
+			paint.erase(paint_key(e, sd))
+			paint_low.erase(paint_key(e, sd))
+			trims.erase(paint_key(e, sd))
+		wheights.erase(_ek(e))
+	elif build_h == 1 or not uses_height(id):
+		wheights.erase(_ek(e))
 	else:
-		vwalls[e.y][e.x] = id
+		wheights[_ek(e)] = build_h
+	match e.z:
+		0: hwalls[e.y][e.x] = id
+		1: vwalls[e.y][e.x] = id
+		2: dwalls[e.y][e.x] = id
+		_: awalls[e.y][e.x] = id
 	changed.emit()
 	drop_unsupported() # itens presos numa parede que deixou de existir
 
 
 ## v = variação de cor (0 = original). Ela não muda tamanho nem regras, só a aparência.
-func place_object(type: String, pos: Vector2i, rot: int, v := 0) -> bool:
-	if not can_place_object(type, pos, rot):
+func place_object(type: String, pos: Vector2i, rot: int, v := 0, dy := 0.0) -> bool:
+	dy = minf(clamp_lift(type, dy), wall_lift_limit(type, pos, rot))
+	if not can_place_object(type, pos, rot, dy):
 		return false
-	objects.append({"type": type, "pos": pos, "rot": rot, "var": v})
+	var o := {"type": type, "pos": pos, "rot": rot, "var": v}
+	if absf(dy) > 0.001:
+		o["dy"] = dy
+	objects.append(o)
 	changed.emit()
 	return true
 
 
-func can_place_object(type: String, pos: Vector2i, rot: int) -> bool:
+func can_place_object(type: String, pos: Vector2i, rot: int, dy := 0.0) -> bool:
 	var r := object_rect(type, pos, rot)
 	if r.position.x < 0 or r.position.y < 0 or r.end.x > cols * SUB or r.end.y > rows * SUB:
 		return false
-	if _collides(type, pos, rot):
+	if _collides(type, pos, rot, clamp_lift(type, dy)):
 		return false
 	return object_rule_error(type, pos, rot) == ""
+
+
+## Limita a altura ajustada: móveis de chão e de cima só sobem; itens de parede sobem e
+## descem sem sair da parede (do chão até o topo de uma parede alta).
+static func clamp_lift(type: String, dy: float) -> float:
+	dy = snappedf(dy, LIFT_STEP)
+	if Catalog.mount(type) == "wall":
+		var y0 := float(Catalog.OBJECTS[type]["y"])
+		return clampf(dy, 0.02 - y0, WALL_HEIGHTS[2] - y0 - Models.height(type))
+	return clampf(dy, 0.0, LIFT_MAX)
+
+
+## Item de parede: o quanto ele pode subir sem passar do topo da parede (a mais baixa
+## das que ele cobre). Outros móveis: sem limite extra.
+func wall_lift_limit(type: String, pos: Vector2i, rot: int) -> float:
+	if Catalog.mount(type) != "wall":
+		return INF
+	var rr := posmod(rot, 360)
+	if rr % 90 != 0:
+		return INF
+	var r := object_rect(type, pos, rot)
+	var horiz := rr == 0 or rr == 180
+	var line: int = {0: r.position.y, 180: r.end.y, 270: r.position.x}.get(rr, r.end.x)
+	if posmod(line, SUB) != 0:
+		return INF
+	var top := INF
+	var a0 := floori((r.position.x if horiz else r.position.y) / float(SUB))
+	var a1 := ceili((r.end.x if horiz else r.end.y) / float(SUB)) - 1
+	for a in range(a0, a1 + 1):
+		var e := Vector3i(a, line / SUB, 0) if horiz else Vector3i(line / SUB, a, 1)
+		var id := get_wall_edge(e)
+		if id == "":
+			continue
+		var b := Catalog.wall_base(id)
+		var h := edge_height(e) if uses_height(id) else (2.6 if b == "high_wall" else 0.95)
+		top = minf(top, h)
+	if top == INF:
+		return INF
+	return top - float(Catalog.OBJECTS[type]["y"]) - Models.height(type)
+
+
+## Muda a altura de um móvel que já está colocado (se couber). Retorna se mudou.
+func set_object_lift(i: int, dy: float) -> bool:
+	var o: Dictionary = objects[i]
+	dy = minf(clamp_lift(o["type"], dy), wall_lift_limit(o["type"], o["pos"], o["rot"]))
+	if absf(dy - float(o.get("dy", 0.0))) < 0.001:
+		return false
+	objects.remove_at(i)
+	var ok := not _collides(o["type"], o["pos"], o["rot"], dy)
+	if ok:
+		if absf(dy) > 0.001:
+			o["dy"] = dy
+		else:
+			o.erase("dy")
+	objects.insert(i, o)
+	if ok:
+		changed.emit()
+		drop_unsupported()
+	return ok
 
 
 ## Colisão só entre móveis da mesma camada (chão, parede ou em cima de móveis), pelo
 ## formato real de cada um (hit_rect). Cadeiras e banquetas ("tuck") podem entrar debaixo
 ## de mesas e bancadas ("table"), como no The Sims.
 ## Na parede, dois itens só colidem se as alturas também se cruzam.
-func _collides(type: String, pos: Vector2i, rot: int) -> bool:
+func _collides(type: String, pos: Vector2i, rot: int, dy := 0.0) -> bool:
+	if ignore_collisions:
+		return false
 	var r := hit_rect(type, pos, rot)
 	var m := Catalog.mount(type)
 	for o in objects:
@@ -293,10 +893,11 @@ func _collides(type: String, pos: Vector2i, rot: int) -> bool:
 			continue
 		if _tucks(type, o["type"]) or _tucks(o["type"], type):
 			continue
-		if m == "wall":
-			var a0 := float(Catalog.OBJECTS[type]["y"])
-			var b0 := float(Catalog.OBJECTS[o["type"]]["y"])
-			if a0 + Models.height(type) <= b0 or b0 + Models.height(o["type"]) <= a0:
+		if m == "wall" or m == "floor":
+			# só colide se as alturas também se cruzam (prateleira suspensa em cima do sofá)
+			var a0 := (float(Catalog.OBJECTS[type]["y"]) if m == "wall" else 0.0) + dy
+			var b0 := (float(Catalog.OBJECTS[o["type"]]["y"]) if m == "wall" else 0.0) + float(o.get("dy", 0.0))
+			if a0 + Models.height(type) <= b0 + 0.001 or b0 + Models.height(o["type"]) <= a0 + 0.001:
 				continue
 		return true
 	return false
@@ -321,9 +922,9 @@ func object_rule_error(type: String, pos: Vector2i, rot: int) -> String:
 	var place: String = Catalog.OBJECTS[type].get("place", "land")
 	var r := object_rect(type, pos, rot)
 	var cells := _cells_in(r)
-	if Catalog.OBJECTS[type].get("stairs", false) and level >= LEVELS - 1:
-		return "A escada liga um andar ao de cima: coloque-a no térreo."
-	if level > 0: # andar de cima: precisa de piso embaixo e não pode ficar no vão da escada
+	if Catalog.OBJECTS[type].get("stairs", false) and level >= MAX_LEVEL:
+		return "A escada liga um andar ao de cima: aqui já é o último andar."
+	if level != 0: # outros andares (e o porão): precisa de piso embaixo e não pode ficar no vão da escada
 		var holes := stair_cells(level - 1)
 		for c in cells:
 			if get_floor(c) == "" or holes.has(c):
@@ -338,7 +939,7 @@ func object_rule_error(type: String, pos: Vector2i, rot: int) -> String:
 				return "Boias só podem ficar dentro da água da piscina."
 		"edge":
 			var dry_near := false
-			for c in _cells_in(r.grow(1)): # 1/4 de tile em volta
+			for c in _cells_in(r.grow(QUARTER)): # 1/4 de tile em volta
 				if not Catalog.is_pool(get_floor(c)):
 					dry_near = true
 					break
@@ -360,8 +961,11 @@ func _cells_in(r: Rect2i) -> Array[Vector2i]:
 
 
 ## Coloca sem checar regras (usado para devolver um móvel ao lugar original).
-func force_place(type: String, pos: Vector2i, rot: int, v := 0) -> void:
-	objects.append({"type": type, "pos": pos, "rot": rot, "var": v})
+func force_place(type: String, pos: Vector2i, rot: int, v := 0, dy := 0.0) -> void:
+	var o := {"type": type, "pos": pos, "rot": rot, "var": v}
+	if absf(dy) > 0.001:
+		o["dy"] = dy
+	objects.append(o)
 	changed.emit()
 
 
@@ -372,50 +976,33 @@ func erase_at_point(pf: Vector2) -> void:
 	var c := Vector2i(floori(pf.x), floori(pf.y))
 	if not in_bounds(c):
 		return
-	var oi := object_index_at_point(pf, ["surface"]) # o que está em cima sai primeiro
-	if oi < 0:
-		oi = object_index_at_point(pf, ["floor"])
-	if oi < 0:
-		oi = object_index_at_point(pf, ["rug"]) # o tapete por último
+	var oi := best_object_at(pf, ["surface", "floor", "rug"]) # o de cima primeiro, o tapete por último
 	if oi >= 0:
 		remove_object(oi)
 		return
-	if get_floor(c) != "":
-		floors[c.y][c.x] = ""
-		changed.emit()
+	if get_floor(c) != "" or tfloors.has(_ck(c)):
+		clear_floor_at(pf)
 
 
 ## Células do cômodo que contém `c`: tudo o que dá para alcançar sem atravessar parede
 ## (de qualquer tipo: porta, janela e cerca também fecham). Vazio se o espaço não for
 ## fechado (vaza para fora do terreno), como no The Sims.
-func room_cells(c: Vector2i) -> Array:
-	if not in_bounds(c):
-		return []
-	var seen := {c: true}
-	var stack: Array = [c]
-	var out: Array = []
-	while not stack.is_empty():
-		var cur: Vector2i = stack.pop_back()
-		out.append(cur)
-		for step in [[Vector2i(0, -1), Vector3i(cur.x, cur.y, 0)], [Vector2i(0, 1), Vector3i(cur.x, cur.y + 1, 0)],
-				[Vector2i(-1, 0), Vector3i(cur.x, cur.y, 1)], [Vector2i(1, 0), Vector3i(cur.x + 1, cur.y, 1)]]:
-			if get_wall_edge(step[1]) != "":
-				continue
-			var n: Vector2i = cur + step[0]
-			if not in_bounds(n):
-				return [] # vazou para fora do terreno: não é um cômodo
-			if not seen.has(n):
-				seen[n] = true
-				stack.append(n)
-	return out
+func room_cells(c: Vector2i, p := Vector2(-1, -1)) -> Array:
+	if p.x < 0:
+		p = Vector2(c) + Vector2(0.5, 0.25)
+	var cells := {}
+	for t in room_tris(p):
+		cells[Vector2i(t.x, t.y)] = true
+	return cells.keys()
 
 
 ## Põe (ou tira, com id "") o piso em várias células de uma vez (um aviso só).
 func set_floor_cells(cells: Array, id: String) -> void:
 	var any := false
 	for c in cells:
-		if in_bounds(c) and get_floor(c) != id:
+		if in_bounds(c) and (get_floor(c) != id or tfloors.has(_ck(c))):
 			floors[c.y][c.x] = id
+			tfloors.erase(_ck(c))
 			any = true
 	if any:
 		changed.emit()
@@ -443,14 +1030,30 @@ func clear_area(r: Rect2i) -> void:
 		for x in range(r.position.x, r.end.x):
 			if in_bounds(Vector2i(x, y)):
 				floors[y][x] = ""
+				dwalls[y][x] = ""
+				awalls[y][x] = ""
+				tfloors.erase(_ck(Vector2i(x, y)))
+	_prune_heights()
 	changed.emit()
 	drop_unsupported()
 
 
 ## Tira o piso da célula sob o ponto. Retorna true se havia piso.
+## Célula dividida (diagonal ou triângulos): tira só a metade/triângulo sob o ponto.
 func clear_floor_at(pf: Vector2) -> bool:
 	var c := Vector2i(floori(pf.x), floori(pf.y))
-	if not in_bounds(c) or get_floor(c) == "":
+	if not in_bounds(c):
+		return false
+	if tfloors.has(_ck(c)) or get_wall_edge(Vector3i(c.x, c.y, 2)) != "" or get_wall_edge(Vector3i(c.x, c.y, 3)) != "":
+		var tris := tris_at_point(pf)
+		var had := false
+		for t in tris:
+			if get_tri_floor(c, t.z) != "":
+				had = true
+		if had:
+			set_floor_tris(tris, "")
+		return had
+	if get_floor(c) == "":
 		return false
 	floors[c.y][c.x] = ""
 	changed.emit()
@@ -579,18 +1182,58 @@ func point_on_object(o: Dictionary, q: Vector2) -> bool:
 
 
 ## Altura (em tiles) da base do móvel: 0 no chão, "y" na parede, o tampo do móvel de baixo.
-func elevation_for(type: String, pos: Vector2i, rot: int) -> float:
+## dy = altura ajustada do próprio móvel (9/0); em cima de um móvel levantado, sobe junto.
+func elevation_for(type: String, pos: Vector2i, rot: int, dy := 0.0) -> float:
 	match Catalog.mount(type):
-		"wall":
-			return float(Catalog.OBJECTS[type]["y"])
+		"wall": # sobe junto com a parede (fundação), olhando as duas células da linha
+			var rr := object_rect(type, pos, rot)
+			var c := (Vector2(rr.position) + Vector2(rr.size) / 2.0) / SUB
+			var back := c - Vector2.DOWN.rotated(deg_to_rad(rot)) * 0.5
+			var f := 0.0
+			if level == 0 and (found.has(_ck(Vector2i(floori(c.x), floori(c.y)))) or found.has(_ck(Vector2i(floori(back.x), floori(back.y))))):
+				f = FOUND_H
+			return float(Catalog.OBJECTS[type]["y"]) + dy + f
 		"surface":
 			var i := support_index(type, pos, rot)
 			if i >= 0:
-				return float(Catalog.OBJECTS[objects[i]["type"]]["top"])
-	return 0.0
+				var o: Dictionary = objects[i]
+				return elevation_for(o["type"], o["pos"], o["rot"], float(o.get("dy", 0.0))) + float(Catalog.OBJECTS[o["type"]]["top"]) + dy
+	var r := object_rect(type, pos, rot) # chão: em cima da fundação/plataforma do centro
+	var cc := (Vector2(r.position) + Vector2(r.size) / 2.0) / SUB
+	return dy + cell_lift(Vector2i(floori(cc.x), floori(cc.y)))
 
 
 # ---------- Consultas ----------
+
+## O móvel que o jogador quer sob o ponto: olha as camadas na ordem dada e, dentro de uma
+## camada, usa o FORMATO de verdade de cada móvel (não a caixa que o envolve). Se mais de
+## um contém o ponto (cadeira enfiada debaixo da mesa), fica com o menor. -1 se nenhum.
+func best_object_at(pf: Vector2, layers: Array) -> int:
+	for layer in layers:
+		if layer == "wall": # itens de parede: a área já cresce para a frente da parede
+			var wi := object_index_at_point(pf, ["wall"])
+			if wi >= 0:
+				return wi
+			continue
+		var best := -1
+		var best_area := INF
+		for i in range(objects.size() - 1, -1, -1): # o mais recente ganha no empate
+			var o: Dictionary = objects[i]
+			if Catalog.mount(o["type"]) != layer:
+				continue
+			var f := Models.footprint(o["type"]).grow(0.04)
+			var rr := object_rect(o["type"], o["pos"], o["rot"])
+			var c := (Vector2(rr.position) + Vector2(rr.size) / 2.0) / SUB
+			if not f.has_point((pf - c).rotated(-deg_to_rad(o["rot"]))):
+				continue
+			var area := f.size.x * f.size.y
+			if area < best_area - 0.0001:
+				best_area = area
+				best = i
+		if best >= 0:
+			return best
+	return -1
+
 
 ## Índice do móvel sob o ponto; `mounts` limita às camadas pedidas (vazio = todas).
 func object_index_at_point(pf: Vector2, mounts: Array = []) -> int:
@@ -639,10 +1282,13 @@ static func hit_rect(type: String, pos: Vector2i, rot: int) -> Rect2i:
 		var w: Vector2 = center + corner.rotated(deg_to_rad(rr))
 		lo = lo.min(w)
 		hi = hi.max(w)
-	# arredonda com folga de ~1/13 de tile: peças que sobram só um pouquinho do quarto de
-	# tile não roubam o quarto inteiro (assim duas cadeiras ficam lado a lado de verdade)
-	var a := Vector2i(floori(lo.x * SUB + 0.3), floori(lo.y * SUB + 0.3))
-	var b := Vector2i(ceili(hi.x * SUB - 0.3), ceili(hi.y * SUB - 0.3))
+	# arredonda com folga de ~1/13 de tile: peças que sobram só um pouquinho da unidade
+	# não roubam a unidade inteira (assim duas cadeiras ficam lado a lado de verdade)
+	var slack := 0.3 * QUARTER
+	var a := Vector2i(floori(lo.x * SUB + slack), floori(lo.y * SUB + slack))
+	var b := Vector2i(ceili(hi.x * SUB - slack), ceili(hi.y * SUB - slack))
+	# peça mais fina que a folga (quadro, prateleira): fica com pelo menos 1 unidade
+	b = Vector2i(maxi(b.x, a.x + 1), maxi(b.y, a.y + 1))
 	var r := Rect2i(a, b - a).intersection(full)
 	return r if r.size.x > 0 and r.size.y > 0 else full
 
@@ -662,8 +1308,22 @@ static func _objs_json(list: Array) -> Array:
 		var od := {"type": o["type"], "x": o["pos"].x, "y": o["pos"].y, "rot": o["rot"]}
 		if int(o.get("var", 0)) > 0:
 			od["v"] = int(o["var"]) # variação de cor (só grava quando não é a original)
+		if absf(float(o.get("dy", 0.0))) > 0.001:
+			od["dy"] = snappedf(float(o["dy"]), 0.01) # altura ajustada (9/0)
 		objs.append(od)
 	return objs
+
+
+## Andar sem nada construído?
+func _level_empty(d: Dictionary) -> bool:
+	if not d["objects"].is_empty() or not d.get("tfloors", {}).is_empty() or not d.get("plat", {}).is_empty():
+		return false
+	for g in [d["floors"], d["hwalls"], d["vwalls"], d.get("dwalls", []), d.get("awalls", [])]:
+		for row in g:
+			for v in row:
+				if v != "":
+					return false
+	return true
 
 
 ## O térreo fica nos campos de sempre (saves antigos continuam abrindo); os andares de
@@ -671,17 +1331,30 @@ static func _objs_json(list: Array) -> Array:
 func to_json() -> String:
 	var l0 := level_data(0)
 	var upper := []
-	for i in range(1, LEVELS):
+	var basement := {}
+	for i in range(MIN_LEVEL, MAX_LEVEL + 1):
+		if i == 0:
+			continue
 		var d := level_data(i)
-		upper.append({"floors": d["floors"], "hwalls": d["hwalls"], "vwalls": d["vwalls"], "objects": _objs_json(d["objects"]), "paint": d["paint"]})
+		var pack := {"floors": d["floors"], "hwalls": d["hwalls"], "vwalls": d["vwalls"], "objects": _objs_json(d["objects"]), "paint": d["paint"], "wheights": d.get("wheights", {}), "woffsets": d.get("woffsets", {}),
+			"paint_low": d.get("paint_low", {}), "trims": d.get("trims", {}), "plat": d.get("plat", {}),
+			"dwalls": d.get("dwalls", []), "awalls": d.get("awalls", []), "tfloors": d.get("tfloors", {})}
+		if i < 0:
+			basement = {} if _level_empty(d) else pack
+		else:
+			upper.append(pack)
+	while not upper.is_empty() and _level_empty(level_data(upper.size())): # andares vazios no topo não vão para o arquivo
+		upper.pop_back()
 	var rf := []
 	for r in roofs:
 		rf.append({"x": r["rect"].position.x, "y": r["rect"].position.y, "w": r["rect"].size.x, "h": r["rect"].size.y,
 			"level": r["level"], "style": r["style"], "color": r["color"]})
 	return JSON.stringify({
-		"version": 5, "cols": cols, "rows": rows, "ground": ground,
+		"version": 6, "cols": cols, "rows": rows, "ground": ground,
 		"floors": l0["floors"], "hwalls": l0["hwalls"], "vwalls": l0["vwalls"], "objects": _objs_json(l0["objects"]), "paint": l0["paint"],
-		"upper": upper, "roofs": rf, "active": level,
+		"upper": upper, "basement": basement, "roofs": rf, "active": level, "found": found.keys(), "wheights": l0.get("wheights", {}), "woffsets": l0.get("woffsets", {}),
+		"paint_low": l0.get("paint_low", {}), "trims": l0.get("trims", {}), "plat": l0.get("plat", {}),
+		"dwalls": l0["dwalls"], "awalls": l0["awalls"], "tfloors": l0["tfloors"],
 	})
 
 
@@ -699,7 +1372,11 @@ func _parse_objects(list: Variant, mult: int) -> Array:
 				var v := int(o.get("v", 0))
 				if v < 0 or v >= Catalog.variants(o["type"]).size():
 					v = 0
-				out.append({"type": o["type"], "pos": pos, "rot": rot, "var": v})
+				var od := {"type": o["type"], "pos": pos, "rot": rot, "var": v}
+				var dy := clamp_lift(o["type"], float(o.get("dy", 0.0)))
+				if absf(dy) > 0.001:
+					od["dy"] = dy
+				out.append(od)
 	return out
 
 
@@ -745,25 +1422,52 @@ func load_json(text: String) -> bool:
 	_stash = {}
 	floors = fl
 	paint = _parse_paint(parsed.get("paint", {}))
+	paint_low = _parse_paint(parsed.get("paint_low", {}))
+	trims = _parse_trims(parsed.get("trims", {}))
+	plat = _parse_plat(parsed.get("plat", {}))
+	found = {}
+	if typeof(parsed.get("found", null)) == TYPE_ARRAY:
+		for k in parsed["found"]:
+			var p := String(k).split(",")
+			if p.size() == 2 and in_bounds(Vector2i(int(p[0]), int(p[1]))):
+				found[String(k)] = true
 	hwalls = hw
 	vwalls = vw
 	ground = gr
+	dwalls = _fit(parsed.get("dwalls", []), sc, sr, cols, rows, "")
+	awalls = _fit(parsed.get("awalls", []), sc, sr, cols, rows, "")
+	tfloors = _parse_tfloors(parsed.get("tfloors", {}))
+	wheights = _parse_heights(parsed.get("wheights", {}))
+	woffsets = _parse_woffsets(parsed.get("woffsets", {}))
 	# saves antigos (versão < 4) guardavam o móvel em tiles inteiros
-	var mult := 1 if int(parsed.get("version", 1)) >= 4 else SUB
+	# posições dos móveis: v6+ em 1/16 de tile, v4-5 em 1/4 de tile, antes disso em tiles
+	var ver := int(parsed.get("version", 1))
+	var mult := 1 if ver >= 6 else (QUARTER if ver >= 4 else SUB)
 	objects = _parse_objects(parsed["objects"], mult)
 	# andares de cima
 	var up = parsed.get("upper", [])
-	if typeof(up) == TYPE_ARRAY:
-		for i in mini(up.size(), LEVELS - 1):
-			var u: Dictionary = up[i]
-			var ufl := _fit(u.get("floors", []), sc, sr, cols, rows, "")
-			for y in rows:
-				for x in cols:
-					if ufl[y][x] != "" and not Catalog.FLOORS.has(ufl[y][x]):
-						ufl[y][x] = ""
-			_stash[i + 1] = {"floors": ufl, "hwalls": _fit(u.get("hwalls", []), sc, sr + 1, cols, rows + 1, ""),
-				"vwalls": _fit(u.get("vwalls", []), sc + 1, sr, cols + 1, rows, ""),
-				"objects": _parse_objects(u.get("objects", []), 1), "paint": _parse_paint(u.get("paint", {}))}
+	if typeof(up) != TYPE_ARRAY:
+		up = []
+	up = up.slice(0, MAX_LEVEL)
+	var packs: Array = [] # [andar, dados]
+	for i in up.size():
+		packs.append([i + 1, up[i]])
+	if typeof(parsed.get("basement", null)) == TYPE_DICTIONARY and not parsed["basement"].is_empty():
+		packs.append([-1, parsed["basement"]])
+	for pk in packs:
+		var u: Dictionary = pk[1]
+		var ufl := _fit(u.get("floors", []), sc, sr, cols, rows, "")
+		for y in rows:
+			for x in cols:
+				if ufl[y][x] != "" and not Catalog.FLOORS.has(ufl[y][x]):
+					ufl[y][x] = ""
+		_stash[pk[0]] = {"floors": ufl, "hwalls": _fit(u.get("hwalls", []), sc, sr + 1, cols, rows + 1, ""),
+			"vwalls": _fit(u.get("vwalls", []), sc + 1, sr, cols + 1, rows, ""),
+			"objects": _parse_objects(u.get("objects", []), mult), "paint": _parse_paint(u.get("paint", {})),
+			"paint_low": _parse_paint(u.get("paint_low", {})), "trims": _parse_trims(u.get("trims", {})), "plat": _parse_plat(u.get("plat", {})),
+			"wheights": _parse_heights(u.get("wheights", {})), "woffsets": _parse_woffsets(u.get("woffsets", {})),
+			"dwalls": _fit(u.get("dwalls", []), sc, sr, cols, rows, ""), "awalls": _fit(u.get("awalls", []), sc, sr, cols, rows, ""),
+			"tfloors": _parse_tfloors(u.get("tfloors", {}))}
 	roofs = []
 	var rf = parsed.get("roofs", [])
 	if typeof(rf) == TYPE_ARRAY:
@@ -771,9 +1475,80 @@ func load_json(text: String) -> bool:
 			if typeof(r) == TYPE_DICTIONARY and Catalog.ROOF_STYLES.has(String(r.get("style", ""))):
 				roofs.append({"rect": Rect2i(int(r["x"]), int(r["y"]), int(r["w"]), int(r["h"])), "level": int(r.get("level", 0)),
 					"style": String(r["style"]), "color": String(r.get("color", r["style"]))})
-	use_level(clampi(int(parsed.get("active", 0)), 0, LEVELS - 1))
+	use_level(clampi(int(parsed.get("active", 0)), MIN_LEVEL, MAX_LEVEL))
 	changed.emit()
 	return true
+
+
+## Alturas das paredes de um save ("x,y,z" -> 0 baixa / 2 alta; média não é guardada).
+static func _parse_heights(src: Variant) -> Dictionary:
+	var out := {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k in src:
+		var i := clampi(int(src[k]), 0, WALL_HEIGHTS.size() - 1)
+		if String(k).split(",").size() == 3 and i != 1:
+			out[String(k)] = i
+	return out
+
+
+func _parse_plat(src: Variant) -> Dictionary:
+	var out := {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k in src:
+		var p := String(k).split(",")
+		var h := clampf(snappedf(float(src[k]), PLAT_STEP), 0.0, PLAT_MAX)
+		if p.size() == 2 and h > 0.001 and in_bounds(Vector2i(int(p[0]), int(p[1]))):
+			out[String(k)] = h
+	return out
+
+
+static func _parse_trims(src: Variant) -> Dictionary:
+	var out := {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k in src:
+		if typeof(src[k]) != TYPE_DICTIONARY:
+			continue
+		var t := {}
+		for name in src[k]:
+			if String(name) in Catalog.TRIMS:
+				t[String(name)] = String(src[k][name])
+		if not t.is_empty():
+			out[String(k)] = t
+	return out
+
+
+static func _parse_woffsets(src: Variant) -> Dictionary:
+	var out := {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k in src:
+		var off := clamp_woff(float(src[k]))
+		if String(k).split(",").size() == 3 and absf(off) > 0.001:
+			out[String(k)] = off
+	return out
+
+
+## Pisos em triângulo de um save (descarta piso que não existe mais ou célula fora do terreno).
+func _parse_tfloors(src: Variant) -> Dictionary:
+	var out := {}
+	if typeof(src) != TYPE_DICTIONARY:
+		return out
+	for k in src:
+		var p := String(k).split(",")
+		var v = src[k]
+		if p.size() != 2 or typeof(v) != TYPE_ARRAY or v.size() != 4:
+			continue
+		var c := Vector2i(int(p[0]), int(p[1]))
+		if not in_bounds(c):
+			continue
+		var list: Array = []
+		for id in v:
+			list.append(String(id) if Catalog.FLOORS.has(String(id)) else "")
+		out[_ck(c)] = list
+	return out
 
 
 ## Copia a grade `src` (sw x sh) para uma nova (w x h), cortando ou completando com `fill`.
