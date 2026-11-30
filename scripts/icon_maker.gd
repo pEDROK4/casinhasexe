@@ -34,7 +34,7 @@ func generate(requests: Array) -> void:
 		var kind: String = r[0]
 		var id: String = r[1]
 		var tex: Texture2D = null
-		if kind == "move" or kind == "erase":
+		if kind == "move" or kind == "erase" or kind == "pick":
 			tex = _flat_icon(kind)
 		else:
 			var spec := _spec(kind, id)
@@ -75,6 +75,32 @@ func _spec(kind: String, id: String) -> Dictionary:
 				d.hwalls[1][2 + i] = row[i]
 			return {"data": d, "terrain": false, "center": Vector3(2 + row.size() / 2.0, 0.7, 1.0),
 				"radius": row.size() * 0.4 + 0.35}
+		"paint": # um pedaço de parede com essa pintura na frente
+			var d := BuildData.new(4, 3)
+			for x in range(1, 3):
+				d.hwalls[1][x] = "wall"
+				d.paint[BuildData.paint_key(Vector3i(x, 1, 0), 1)] = id
+			return {"data": d, "terrain": false, "center": Vector3(2.0, 0.75, 1.0), "radius": 1.05}
+		"roof": # casinha 2 x 2 com esse telhado
+			var d := BuildData.new(4, 4)
+			for k in range(1, 3):
+				d.hwalls[1][k] = "wall"
+				d.hwalls[3][k] = "wall"
+				d.vwalls[k][1] = "wall"
+				d.vwalls[k][3] = "wall"
+			d.roofs.append({"rect": Rect2i(1, 1, 2, 2), "level": 0, "style": id, "color": Catalog.ROOF_STYLES[id]["color"]})
+			return {"data": d, "terrain": false, "center": Vector3(2.0, 1.5, 2.0), "radius": 1.9}
+		"room": # quatro paredes fechando um cômodo 3 x 2, com piso
+			var d := BuildData.new(5, 4)
+			for x in range(1, 4):
+				d.hwalls[1][x] = "wall"
+				d.hwalls[3][x] = "wall"
+				for y in range(1, 3):
+					d.floors[y][x] = "madeira"
+			for y in range(1, 3):
+				d.vwalls[y][1] = "wall"
+				d.vwalls[y][4] = "wall"
+			return {"data": d, "terrain": true, "center": Vector3(2.5, 0.4, 2.0), "radius": 2.0}
 		"floor", "ground":
 			var d := BuildData.new(3, 3)
 			for y in 3:
@@ -89,8 +115,10 @@ func _spec(kind: String, id: String) -> Dictionary:
 
 ## Trecho de aresta que mostra o item em contexto (portas/janelas entre paredes, etc.).
 func _wall_row(id: String) -> Array:
+	if id.begins_with("door") or id.begins_with("window"):
+		return ["wall", id, id, "wall"] if id.ends_with("_linked") else ["wall", id, "wall"]
 	match id:
-		"wall", "half_wall", "high_wall", "fence":
+		"wall", "half_wall", "high_wall", "fence", "hedge":
 			return [id, id, id]
 		"gate":
 			return ["fence", "gate", "fence"]
@@ -101,29 +129,49 @@ func _wall_row(id: String) -> Array:
 	return [id]
 
 
-## Ícones simples (sem 3D) para as ferramentas Mover e Demolir.
+## Ícones desenhados (sem 3D) para as ferramentas: mover (setas), conta-gotas e marreta.
 func _flat_icon(kind: String) -> Texture2D:
 	var img := Image.create(OUT, OUT, false, Image.FORMAT_RGBA8)
 	var c := OUT / 2
-	if kind == "erase":
-		var col := Color("e0564f")
-		for i in range(12, OUT - 12):
-			for t in range(-2, 3):
-				_px(img, i + t, i, col)
-				_px(img, i + t, OUT - 1 - i, col)
-	else:
-		var col := Color("5b9bf0")
-		for i in range(10, OUT - 10):
-			for t in range(-2, 3):
-				_px(img, c + t, i, col)
-				_px(img, i, c + t, col)
-		for k in range(10): # pontas de seta nos quatro lados
-			for dx in range(-k, k + 1):
-				_px(img, c + dx, 4 + k, col)
-				_px(img, c + dx, OUT - 5 - k, col)
-				_px(img, 4 + k, c + dx, col)
-				_px(img, OUT - 5 - k, c + dx, col)
+	match kind:
+		"erase": # marreta: cabo de madeira na diagonal e cabeça de ferro
+			_rot_rect(img, Vector2(27, 37), 4.0, 22.0, PI / 4.0, Color("b07a45"))
+			_rot_rect(img, Vector2(42, 22), 14.0, 8.0, PI / 4.0, Color("8a929c"))
+			_rot_rect(img, Vector2(42, 22), 12.0, 5.0, PI / 4.0, Color("c3cad2"))
+			_rot_rect(img, Vector2(14, 50), 5.0, 6.0, PI / 4.0, Color("e0564f"))
+		"pick": # conta-gotas: bulbo de borracha, corpo de vidro e a ponta com uma gota
+			_rot_rect(img, Vector2(30, 34), 5.5, 15.0, PI / 4.0, Color("9fd8f0"))
+			_rot_rect(img, Vector2(30, 34), 3.0, 13.0, PI / 4.0, Color("e0a030"))
+			_rot_rect(img, Vector2(17, 47), 2.0, 6.0, PI / 4.0, Color("dfe6ec"))
+			_rot_rect(img, Vector2(43, 21), 7.5, 4.0, PI / 4.0, Color("c0392b"))
+			for y in OUT:
+				for x in OUT:
+					if Vector2(x, y).distance_to(Vector2(49, 15)) < 7.5:
+						_px(img, x, y, Color("e0564f"))
+					if Vector2(x, y).distance_to(Vector2(11, 55)) < 3.5:
+						_px(img, x, y, Color("e0a030"))
+		_:
+			var col := Color("5b9bf0")
+			for i in range(10, OUT - 10):
+				for t in range(-2, 3):
+					_px(img, c + t, i, col)
+					_px(img, i, c + t, col)
+			for k in range(10): # pontas de seta nos quatro lados
+				for dx in range(-k, k + 1):
+					_px(img, c + dx, 4 + k, col)
+					_px(img, c + dx, OUT - 5 - k, col)
+					_px(img, 4 + k, c + dx, col)
+					_px(img, OUT - 5 - k, c + dx, col)
 	return ImageTexture.create_from_image(img)
+
+
+## Retângulo girado (meia-largura hw, meia-altura hh) pintado pixel a pixel.
+func _rot_rect(img: Image, center: Vector2, hw: float, hh: float, ang: float, col: Color) -> void:
+	for y in OUT:
+		for x in OUT:
+			var d := (Vector2(x, y) - center).rotated(-ang)
+			if absf(d.x) <= hw and absf(d.y) <= hh:
+				_px(img, x, y, col)
 
 
 func _px(img: Image, x: int, y: int, col: Color) -> void:

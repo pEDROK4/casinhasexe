@@ -1,0 +1,9 @@
+# Cache da Godot (é recriado sozinho ao abrir o projeto)
+.godot/
+
+# Executáveis exportados
+build/
+*.exe
+*.x86_64
+*.sh
+*.pck

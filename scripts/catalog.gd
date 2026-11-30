@@ -28,6 +28,7 @@ const OBJECT_CATEGORIES := [
 	["sala", "Sala"], ["cozinha", "Cozinha"], ["quarto", "Quarto"],
 	["banheiro", "Banheiro"], ["externa", "Área externa"], ["piscina", "Piscina"],
 	["lazer", "Lazer"], ["jardim", "Jardim"], ["pets", "Pets"],
+	["bar", "Bar"], ["restaurante", "Restaurante"], ["escola", "Escola"], ["escritorio", "Escritório"], ["garagem", "Garagem"],
 ]
 
 ## Pisos: ficam por cima do chão base e podem ser apagados (mesmo esquema de famílias).
@@ -66,12 +67,41 @@ const FLOOR_FAMILIES := [
 		["Bege", "d3c9b6", "b9ad96"], ["Cinza", "a9adb2", "8e9297"], ["Branco", "ebe8e1", "cfcac0"]]},
 	## Piscina: vários tiles juntos formam uma só; a borda aparece sozinha no contorno.
 	{"id": "piscina", "name": "Piscina", "cat": "externa", "pattern": "water", "variants": [
-		["Azul", "4fb3e8", "9bd6f4"]]},
+		["Azul", "4fb3e8", "9bd6f4"], ["Pedra hijau", "5cc2b0", "a8e6da"], ["Azul-escuro", "2b7bbf", "6fb2e6"],
+		["Prainha", "8fd6d0", "c6ece6"], ["Pastilha verde", "3fa58f", "86d1bf"]]},
+	{"id": "atermica", "name": "Pedra de piscina", "cat": "externa", "pattern": "bigtile", "variants": [
+		["Areia", "e6d7b8", "d1c09e"], ["Branca", "f0ebe0", "dad3c4"], ["Cinza", "c9c6bf", "b1aea6"], ["Arenito", "d8b48a", "c19c72"]]},
+]
+
+## Pinturas e revestimentos de parede (aba Pintura). Mesmo esquema de famílias e variações;
+## pattern = desenho da textura (gerado em SurfaceTex). Cada LADO da parede tem a sua.
+const PAINT_FAMILIES := [
+	{"id": "tinta", "name": "Tinta lisa", "pattern": "w_plain", "variants": [
+		["Branco gelo", "f2efe8", "dedad2"], ["Areia", "e8dcc4", "d2c6ae"], ["Cinza claro", "d6d6d2", "c0c0bc"], ["Azul bebê", "cfe0e8", "b8cad2"],
+		["Verde-sálvia", "c9dfc4", "b3c9ae"], ["Rosa chá", "f0cfd0", "dab9ba"], ["Amarelo", "f1e4a8", "dbce92"], ["Terracota", "c98b6a", "b37554"],
+		["Azul-marinho", "2e3f63", "26354f"], ["Verde-musgo", "6f8f5a", "5f7f4a"], ["Grafite", "4f5560", "41464f"], ["Vinho", "7a2e3a", "68262f"]]},
+	{"id": "cimento_q", "name": "Cimento queimado", "pattern": "w_cimento", "variants": [
+		["Médio", "a9adb2", "8e9297"], ["Claro", "c9ccd0", "b0b3b8"], ["Escuro", "6f7378", "5c6065"]]},
+	{"id": "tijolo", "name": "Tijolo aparente", "pattern": "w_tijolo", "variants": [
+		["Vermelho", "a85a45", "d8cfc0"], ["Claro", "c98b6a", "e6dccb"], ["Pintado de branco", "eeeae2", "c9c3b8"], ["Cinza", "8e9399", "c9c6bf"]]},
+	{"id": "metro", "name": "Azulejo metrô", "pattern": "w_metro", "variants": [
+		["Branco", "f2f2f0", "bdbdb8"], ["Verde", "7cb69a", "dfe8e2"], ["Azul-marinho", "2e3f63", "d0d4dc"], ["Preto", "2b2b2e", "8a8a8d"]]},
+	{"id": "azulejo_p", "name": "Azulejo", "pattern": "w_azulejo", "variants": [
+		["Branco", "f2f2f0", "d6d6d2"], ["Azul claro", "bfe0e8", "9fc6d1"], ["Verde-água", "b8e2d2", "97c9b6"], ["Rosa", "f2d0d6", "dcb3bb"], ["Amarelo", "f3e3a8", "dccb88"]]},
+	{"id": "pedra_p", "name": "Pedra canjiquinha", "pattern": "w_pedra", "variants": [
+		["Cinza", "9a9a96", "6f6f6b"], ["Bege", "c9b99b", "a39478"], ["Ardósia", "4f5560", "3a3f48"]]},
+	{"id": "ripado", "name": "Madeira ripada", "pattern": "w_ripado", "variants": [
+		["Natural", "c89a63", "5c3b26"], ["Mel", "d4a373", "6b4a2b"], ["Escura", "5c3b26", "2b1d14"], ["Branca", "eeeae2", "b8b2a6"]]},
+	{"id": "listras", "name": "Papel listrado", "pattern": "w_listras", "variants": [
+		["Creme e rosa", "f4ead8", "e8b4b8"], ["Azul e branco", "f4f1ea", "8fb2d6"], ["Verde e creme", "f2ead6", "9fbf8a"], ["Cinza", "e6e6e2", "b5b8bd"]]},
+	{"id": "poa", "name": "Papel poá", "pattern": "w_poa", "variants": [
+		["Rosa", "f6d6dc", "ffffff"], ["Amarelo", "f8e8a8", "ffffff"], ["Menta", "cdeee0", "ffffff"], ["Azul", "2e3f63", "f4f1ea"]]},
 ]
 
 ## Tabelas id -> definição (geradas a partir das famílias).
 static var GROUNDS := _expand(GROUND_FAMILIES)
 static var FLOORS := _expand(FLOOR_FAMILIES)
+static var PAINTS := _expand(PAINT_FAMILIES)
 
 
 static func _expand(families: Array) -> Dictionary:
@@ -92,21 +122,40 @@ static func surface_id(family: String, variant: int) -> String:
 
 ## Variações de uma família de piso ("floor") ou chão ("ground"): [[nome, cor, ""], ...].
 static func surface_variants(kind: String, family: String) -> Array:
-	for f in (FLOOR_FAMILIES if kind == "floor" else GROUND_FAMILIES):
+	var fams: Array = {"floor": FLOOR_FAMILIES, "ground": GROUND_FAMILIES, "paint": PAINT_FAMILIES}.get(kind, [])
+	for f in fams:
 		if f["id"] == family:
 			return f["variants"].map(func(v): return [v[0], v[1], ""])
 	return []
 
+## Cores das portas (folha) e das janelas (moldura). A variação 0 é a cor padrão do estilo.
+const V_PORTA := [["Branca", "f2efe8", ""], ["Preta", "2b2b2e", ""], ["Azul", "2e4a6b", ""], ["Verde", "3d6b4a", ""],
+	["Vermelha", "7a2b2b", ""], ["Amarela", "e0b23a", ""], ["Madeira clara", "c9a574", ""], ["Madeira escura", "4a2e1c", ""]]
+const V_JANELA := [["Preta", "2b2b2e", ""], ["Madeira", "8a5a2b", ""], ["Verde", "3d6b4a", ""], ["Azul", "2e4a6b", ""],
+	["Vermelha", "a8473a", ""], ["Amarela", "e0b23a", ""]]
+
+## Tudo que vai nas arestas da grade. Portas e janelas têm estilos (ids) e cores (":N").
 const WALLS := {
 	"wall": {"name": "Parede"},
-	"door": {"name": "Porta"},
-	"window": {"name": "Janela"},
-	"door_linked": {"name": "Porta conexa"},
-	"window_linked": {"name": "Janela conexa"},
+	"door": {"name": "Porta", "color": "8a5a2b", "variants": V_PORTA},
+	"door_panel": {"name": "Porta almofadada", "color": "6b4a2b", "variants": V_PORTA},
+	"door_glass": {"name": "Porta de vidro", "color": "2b2b2e", "variants": V_PORTA},
+	"door_modern": {"name": "Porta moderna", "color": "3a3d44", "variants": V_PORTA},
+	"door_barn": {"name": "Porta de celeiro", "color": "a8473a", "variants": V_PORTA},
+	"door_arch": {"name": "Porta em arco", "color": "8a5a2b", "variants": V_PORTA},
+	"window": {"name": "Janela", "color": "f2efe9", "variants": V_JANELA},
+	"window_colonial": {"name": "Janela colonial", "color": "f2efe9", "variants": V_JANELA},
+	"window_shutters": {"name": "Janela com venezianas", "color": "3d6b4a", "variants": V_PORTA},
+	"window_round": {"name": "Janela redonda", "color": "f2efe9", "variants": V_JANELA},
+	"window_tall": {"name": "Porta-janela", "color": "f2efe9", "variants": V_JANELA},
+	"window_slim": {"name": "Janela basculante", "color": "2b2b2e", "variants": V_JANELA},
+	"door_linked": {"name": "Porta conexa", "color": "8a5a2b", "variants": V_PORTA},
+	"window_linked": {"name": "Janela conexa", "color": "f2efe9", "variants": V_JANELA},
 	"half_wall": {"name": "Meia parede"},
 	"high_wall": {"name": "Muro alto"},
 	"fence": {"name": "Cerca"},
 	"gate": {"name": "Portão"},
+	"hedge": {"name": "Cerca viva"},
 }
 
 ## Paletas de variação dos móveis: [nome, cor principal, cor de detalhe ("" = a do modelo)].
@@ -132,6 +181,33 @@ const V_ELETRO := [
 	["Creme", "f1e4c4", ""], ["Inox", "cfd6dd", ""]]
 const V_CUPULA := [
 	["Branca", "f4f6f8", ""], ["Preta", "2b2b2e", ""], ["Laranja", "e67e22", ""], ["Verde", "7cb342", ""], ["Azul", "5f7fa6", ""]]
+const V_FELTRO := [
+	["Azul", "2f5d9a", ""], ["Vermelho", "8e2a2a", ""], ["Roxo", "5e35b1", ""], ["Preto", "2b2b2e", ""], ["Cinza", "7d8590", ""]]
+const V_METAL := [
+	["Preto fosco", "2b2b2e", ""], ["Dourado", "d4b24a", ""], ["Cobre", "c07a4f", ""], ["Branco", "eef1f4", ""], ["Grafite", "5a6068", ""]]
+const V_CANTO := [
+	["Branco e azul", "f2efe8", "4f7ea8"], ["Escura e verde", "5c3b26", "6f8f5a"], ["Clara e bege", "d8b48a", "d8c8ad"],
+	["Preto e mostarda", "2b2b2e", "c9a03b"], ["Cinza e rosa", "8d939b", "d99aa8"]]
+const V_FOLHA := [["Verde-escura", "2f6b2f", ""], ["Verde-limão", "7cb342", ""], ["Outono", "b5553a", ""], ["Variegada", "9fbf6a", ""]]
+const V_FLOR := [["Branca", "f4f1ea", ""], ["Laranja", "f39c12", ""], ["Roxa", "8e44ad", ""], ["Vermelha", "c0392b", ""], ["Amarela", "f1c40f", ""]]
+const V_GUARDASOL := [["Azul", "2e86c1", ""], ["Verde", "27ae60", ""], ["Amarelo", "f1c40f", ""], ["Bege", "d8c8ad", ""], ["Laranja", "e67e22", ""], ["Preto", "2b2b2e", ""]]
+const V_GOURMET := [["Tijolo claro", "c98b6a", ""], ["Pedra cinza", "8e9399", "2b2b2e"], ["Branca", "f2efe8", "2b2b2e"],
+	["Tijolo e granito bege", "a85a45", "d8c8ad"], ["Pedra e granito claro", "7d8187", "c9c6bf"]]
+const V_CAO := [["Preto", "2b2b2e", ""], ["Branco", "f4f1ea", ""], ["Cinza", "8d939b", ""], ["Chocolate", "5c3b26", ""],
+	["Dourado", "e8b04a", ""], ["Dálmata", "f4f1ea", "2b2b2e"], ["Malhado", "f4f1ea", "8a5a2b"], ["Preto e branco", "2b2b2e", "f4f1ea"],
+	["Caramelo com branco", "c98b3b", "f4f1ea"], ["Tricolor", "8a5a2b", "f4f1ea"]]
+const V_GATO := [["Preto", "2b2b2e", ""], ["Branco", "f4f1ea", ""], ["Cinza", "8d939b", ""], ["Tigrado cinza", "9aa0a8", "4f5560"],
+	["Tigrado laranja", "e08a3c", "a8551e"], ["Frajola", "2b2b2e", "f4f1ea"], ["Siamês", "efe2c8", "5c3b26"], ["Cinza e branco", "6f747b", "f4f1ea"]]
+const V_CALOPSITA := [["Lutino", "f4ecc4", "f4e27a"], ["Cara branca", "8d939b", "f4f1ea"], ["Canela", "a89078", "f4e27a"], ["Pérola", "c4baa6", "f4e27a"]]
+const V_TOALHA := [["Vermelha", "c0392b", "f4f1ea"], ["Bege", "e8dcc4", "7a2e3a"], ["Verde", "5f7f5a", "f4f1ea"],
+	["Preta", "2b2b2e", "d4b24a"], ["Azul", "2e3f63", "f4f1ea"]]
+const V_BALCAO_BAR := [["Madeira clara", "c9a574", "2b2b2e"], ["Preto", "2b2b2e", "8a5a2b"], ["Branco", "f2efe8", "3b2a1e"], ["Verde", "3d6b4a", "3b2a1e"]]
+const V_NEON := [["Azul", "4fc3f7", ""], ["Verde", "69f0ae", ""], ["Amarelo", "ffd740", ""], ["Roxo", "b388ff", ""], ["Vermelho", "ff5252", ""]]
+const V_LOCKER := [["Vermelho", "c0392b", ""], ["Verde", "27ae60", ""], ["Amarelo", "f1c40f", ""], ["Cinza", "8d939b", ""], ["Laranja", "e67e22", ""]]
+const V_CARRO := [["Azul", "2e86c1", ""], ["Preto", "2b2b2e", ""], ["Branco", "ecf0f1", ""], ["Prata", "9aa3ad", ""], ["Verde", "27ae60", ""],
+	["Amarelo", "f1c40f", ""], ["Laranja", "e67e22", ""], ["Roxo", "8e44ad", ""], ["Vinho", "7a2e3a", ""], ["Vermelho", "c0392b", ""]]
+## Modelos de veículo que passam na rua e ficam nas garagens dos vizinhos.
+const CAR_MODELS := ["carro", "hatch", "suv", "picape", "van", "esportivo", "carro_antigo"]
 const V_TAPETE := [
 	["Azul", "4f7ea8", ""], ["Verde", "7f9a7a", ""], ["Bege", "d8c8ad", ""], ["Marinho", "2e3f63", ""],
 	["Mostarda", "c98b3b", ""], ["Roxo", "8e44ad", ""], ["Cinza", "8d939b", ""]]
@@ -148,42 +224,42 @@ const V_TAPETE := [
 ## ou "edge" (na beira: encostando na água e na borda).
 ## cats = em quais sub-abas o móvel aparece. h = altura (em tiles) na visão 3D.
 const OBJECTS := {
-	"sofa": {"name": "Sofá", "tag": "SOFA", "size": Vector2i(2, 1), "color": "7a8fc4", "h": 0.8, "variants": V_TECIDO, "cats": ["sala"]},
+	"sofa": {"name": "Sofá", "tag": "SOFA", "size": Vector2i(2, 1), "color": "7a8fc4", "h": 0.8, "variants": V_TECIDO, "cats": ["sala", "escritorio"]},
 	"cama": {"name": "Cama", "tag": "CAMA", "size": Vector2i(1, 2), "color": "d98ca3", "h": 0.5, "variants": V_CAMA, "cats": ["quarto"]},
-	"mesa": {"name": "Mesa", "tag": "MESA", "size": Vector2i(2, 2), "color": "a8794a", "h": 0.75, "top": 0.76, "variants": V_MADEIRA, "cats": ["sala", "cozinha"]},
-	"planta": {"name": "Planta", "tag": "PLT", "size": Vector2i(1, 1), "color": "4f9a58", "h": 1.0, "cats": ["sala", "externa", "jardim"]},
+	"mesa": {"name": "Mesa", "tag": "MESA", "size": Vector2i(2, 2), "color": "a8794a", "h": 0.75, "top": 0.76, "variants": V_MADEIRA, "cats": ["sala", "cozinha"], "table": true},
+	"planta": {"name": "Planta", "tag": "PLT", "size": Vector2i(1, 1), "color": "4f9a58", "h": 1.0, "cats": ["sala", "externa", "jardim", "restaurante", "escritorio", "escola"]},
 	"vaso": {"name": "Vaso", "tag": "WC", "size": Vector2i(1, 1), "color": "8fa6b3", "h": 0.45, "cats": ["banheiro"]},
 	"banheira": {"name": "Banheira", "tag": "BAN", "size": Vector2i(2, 1), "color": "6fb7d6", "h": 0.55, "cats": ["banheiro"]},
 	"tv": {"name": "TV", "tag": "TV", "size": Vector2i(1, 1), "color": "3d4452", "h": 0.7, "cats": ["sala", "quarto"]},
 	"fogao": {"name": "Fogão", "tag": "FOG", "size": Vector2i(1, 1), "color": "b0b4bb", "h": 0.9, "variants": V_ELETRO, "cats": ["cozinha"]},
-	"geladeira": {"name": "Geladeira", "tag": "GEL", "size": Vector2i(1, 1), "color": "cfd6dd", "h": 1.8, "variants": V_ELETRO, "cats": ["cozinha"]},
-	"estante": {"name": "Estante", "tag": "EST", "size": Vector2i(2, 1), "color": "8a6a46", "h": 1.7, "variants": V_ESTANTE, "cats": ["sala", "quarto"]},
-	"carro": {"name": "Carro", "tag": "CARRO", "size": Vector2i(2, 3), "color": "d65c4f", "h": 1.3, "cats": ["externa"]},
+	"geladeira": {"name": "Geladeira", "tag": "GEL", "size": Vector2i(1, 1), "color": "cfd6dd", "h": 1.5, "variants": V_ELETRO, "cats": ["cozinha"]},
+	"estante": {"name": "Estante", "tag": "EST", "size": Vector2i(2, 1), "color": "8a6a46", "h": 1.5, "variants": V_ESTANTE, "cats": ["sala", "quarto"]},
+	"carro": {"name": "Carro", "tag": "CARRO", "size": Vector2i(2, 3), "color": "d65c4f", "h": 1.3, "variants": V_CARRO, "cats": ["externa", "garagem"]},
 	"poltrona": {"name": "Poltrona", "tag": "POLT", "size": Vector2i(1, 1), "color": "c4806a", "h": 0.9, "variants": V_TECIDO, "cats": ["sala", "quarto"]},
 	"sofa3": {"name": "Sofá 3 lugares", "tag": "SOF3", "size": Vector2i(3, 1), "color": "6f9a8a", "h": 0.9, "variants": V_TECIDO, "cats": ["sala"]},
-	"mesa_centro": {"name": "Mesa de centro", "tag": "MC", "size": Vector2i(2, 1), "color": "a8794a", "h": 0.4, "top": 0.41, "variants": V_MADEIRA, "cats": ["sala"]},
+	"mesa_centro": {"name": "Mesa de centro", "tag": "MC", "size": Vector2i(2, 1), "color": "a8794a", "h": 0.4, "top": 0.41, "variants": V_MADEIRA, "cats": ["sala"], "table": true},
 	"rack": {"name": "Rack de TV", "tag": "RACK", "size": Vector2i(2, 1), "color": "7a5a3a", "h": 0.6, "top": 0.64, "variants": V_MADEIRA, "cats": ["sala", "quarto"]},
-	"luminaria": {"name": "Luminária", "tag": "LUM", "size": Vector2i(1, 1), "color": "f4e3b1", "h": 1.7, "variants": V_CUPULA, "cats": ["sala", "quarto"], "light": {"part": 2, "range": 5.0, "energy": 1.1}},
+	"luminaria": {"name": "Luminária", "tag": "LUM", "size": Vector2i(1, 1), "color": "f4e3b1", "h": 1.47, "variants": V_CUPULA, "cats": ["sala", "quarto"], "light": {"part": 2, "range": 5.0, "energy": 1.1}},
 	"piano": {"name": "Piano", "tag": "PIANO", "size": Vector2i(2, 1), "color": "2a2a30", "h": 1.1, "cats": ["sala"]},
 	"lareira": {"name": "Lareira", "tag": "LAR", "size": Vector2i(2, 1), "color": "9a9a9a", "h": 1.2, "cats": ["sala"], "light": {"part": 2, "range": 4.5, "energy": 1.0, "color": "ff9a4a"}},
-	"cadeira": {"name": "Cadeira", "tag": "CAD", "size": Vector2i(1, 1), "color": "b8864b", "h": 0.9, "variants": V_MADEIRA, "cats": ["sala", "cozinha", "quarto"]},
+	"cadeira": {"name": "Cadeira", "tag": "CAD", "size": Vector2i(1, 1), "color": "b8864b", "h": 0.9, "variants": V_MADEIRA, "cats": ["sala", "cozinha", "quarto", "restaurante", "escola"], "tuck": true},
 	"pia": {"name": "Pia de cozinha", "tag": "PIA", "size": Vector2i(2, 1), "color": "d9d4c7", "h": 1.0, "top": 0.845, "variants": V_BANCADA, "cats": ["cozinha"]},
-	"balcao": {"name": "Balcão", "tag": "BAL", "size": Vector2i(1, 1), "color": "d9d4c7", "h": 0.85, "top": 0.845, "variants": V_BANCADA, "cats": ["cozinha"]},
-	"armario": {"name": "Armário alto", "tag": "ARM", "size": Vector2i(1, 1), "color": "c9b48a", "h": 1.8, "variants": V_MADEIRA, "cats": ["cozinha"]},
-	"ilha": {"name": "Ilha de cozinha", "tag": "ILHA", "size": Vector2i(3, 1), "color": "d9d4c7", "h": 0.9, "top": 0.88, "variants": V_BANCADA, "cats": ["cozinha"]},
+	"balcao": {"name": "Balcão", "tag": "BAL", "size": Vector2i(1, 1), "color": "d9d4c7", "h": 0.85, "top": 0.845, "variants": V_BANCADA, "cats": ["cozinha"], "table": true},
+	"armario": {"name": "Armário alto", "tag": "ARM", "size": Vector2i(1, 1), "color": "c9b48a", "h": 1.52, "variants": V_MADEIRA, "cats": ["cozinha"]},
+	"ilha": {"name": "Ilha de cozinha", "tag": "ILHA", "size": Vector2i(3, 1), "color": "d9d4c7", "h": 0.9, "top": 0.88, "variants": V_BANCADA, "cats": ["cozinha"], "table": true},
 	"cama_casal": {"name": "Cama de casal", "tag": "CASAL", "size": Vector2i(2, 2), "color": "8fa8d9", "h": 0.9, "variants": V_CAMA, "cats": ["quarto"]},
-	"guarda_roupa": {"name": "Guarda-roupa", "tag": "GR", "size": Vector2i(2, 1), "color": "a77b4d", "h": 1.9, "variants": V_MADEIRA, "cats": ["quarto"]},
+	"guarda_roupa": {"name": "Guarda-roupa", "tag": "GR", "size": Vector2i(2, 1), "color": "a77b4d", "h": 1.53, "variants": V_MADEIRA, "cats": ["quarto"]},
 	"criado": {"name": "Criado-mudo", "tag": "CRI", "size": Vector2i(1, 1), "color": "a77b4d", "h": 0.5, "top": 0.5, "variants": V_MADEIRA, "cats": ["quarto"]},
 	"comoda": {"name": "Cômoda", "tag": "COM", "size": Vector2i(2, 1), "color": "b58a5a", "h": 0.8, "top": 0.845, "variants": V_MADEIRA, "cats": ["quarto"]},
-	"escrivaninha": {"name": "Escrivaninha", "tag": "ESC", "size": Vector2i(2, 1), "color": "c9a574", "h": 0.95, "top": 0.75, "variants": V_MADEIRA, "cats": ["quarto"]},
+	"escrivaninha": {"name": "Escrivaninha", "tag": "ESC", "size": Vector2i(2, 1), "color": "c9a574", "h": 0.95, "top": 0.75, "variants": V_MADEIRA, "cats": ["quarto"], "table": true},
 	"pia_banheiro": {"name": "Pia de banheiro", "tag": "PIAB", "size": Vector2i(1, 1), "color": "f2f4f6", "h": 1.0, "cats": ["banheiro"]},
-	"box": {"name": "Box de chuveiro", "tag": "BOX", "size": Vector2i(1, 1), "color": "cfe6ee", "h": 1.8, "cats": ["banheiro"]},
+	"box": {"name": "Box de chuveiro", "tag": "BOX", "size": Vector2i(1, 1), "color": "cfe6ee", "h": 1.52, "cats": ["banheiro"]},
 	"lavadora": {"name": "Máquina de lavar", "tag": "LAV", "size": Vector2i(1, 1), "color": "f2f4f6", "h": 0.9, "top": 0.9, "variants": V_ELETRO, "cats": ["banheiro", "cozinha"]},
 	"arvore": {"name": "Árvore", "tag": "ARV", "size": Vector2i(2, 2), "color": "4f9a58", "h": 2.9, "cats": ["externa", "jardim"]},
 	"arbusto": {"name": "Arbusto", "tag": "ARB", "size": Vector2i(1, 1), "color": "5aa860", "h": 0.9, "cats": ["externa", "jardim"]},
 	"churrasqueira": {"name": "Churrasqueira", "tag": "CHUR", "size": Vector2i(1, 1), "color": "a85a45", "h": 1.7, "cats": ["externa"]},
 	"espreguicadeira": {"name": "Espreguiçadeira", "tag": "ESPR", "size": Vector2i(1, 2), "color": "f3e0b0", "h": 0.5, "cats": ["externa"]},
-	"mesa_piquenique": {"name": "Mesa de piquenique", "tag": "PIQ", "size": Vector2i(2, 2), "color": "b88a56", "h": 0.8, "top": 0.78, "cats": ["externa"]},
+	"mesa_piquenique": {"name": "Mesa de piquenique", "tag": "PIQ", "size": Vector2i(2, 2), "color": "b88a56", "h": 0.8, "top": 0.78, "cats": ["externa"], "table": true},
 	"caixa_correio": {"name": "Caixa de correio", "tag": "CORR", "size": Vector2i(1, 1), "color": "c0392b", "h": 1.3, "cats": ["externa"]},
 	"poste": {"name": "Poste de luz", "tag": "POSTE", "size": Vector2i(1, 1), "color": "fff0a0", "h": 2.7, "cats": ["externa"], "light": {"part": 2, "range": 7.0, "energy": 1.4, "color": "ffe2a8"}},
 	"casinha_cachorro": {"name": "Casinha de cachorro", "tag": "DOG", "size": Vector2i(1, 1), "color": "c0834f", "h": 0.8, "cats": ["externa", "pets"]},
@@ -193,21 +269,21 @@ const OBJECTS := {
 	"boia_flamingo": {"name": "Boia de flamingo", "tag": "FLAM", "size": Vector2i(1, 1), "color": "f48fb1", "h": 0.9, "cats": ["piscina"], "place": "water"},
 	# --- em cima de móveis (mount "surface") ---
 	"vaso_pequeno": {"name": "Vasinho de planta", "tag": "VASI", "size_q": Vector2i(2, 2), "color": "4f9a58", "mount": "surface", "cats": ["sala", "quarto", "cozinha"]},
-	"livros": {"name": "Livros", "tag": "LIV", "size_q": Vector2i(2, 1), "color": "b94a48", "mount": "surface", "cats": ["sala", "quarto"]},
+	"livros": {"name": "Livros", "tag": "LIV", "size_q": Vector2i(2, 1), "color": "b94a48", "mount": "surface", "cats": ["sala", "quarto", "escola", "escritorio"]},
 	"tv_mesa": {"name": "TV de mesa", "tag": "TVM", "size_q": Vector2i(4, 2), "color": "20242c", "mount": "surface", "cats": ["sala", "quarto"]},
 	"abajur": {"name": "Abajur", "tag": "ABA", "size_q": Vector2i(2, 2), "color": "f4e3b1", "mount": "surface", "variants": V_CUPULA, "cats": ["quarto", "sala"], "light": {"part": 2, "range": 3.5, "energy": 0.8}},
 	"fruteira": {"name": "Fruteira", "tag": "FRU", "size_q": Vector2i(2, 2), "color": "a8794a", "mount": "surface", "cats": ["cozinha"]},
-	"notebook": {"name": "Notebook", "tag": "NOTE", "size_q": Vector2i(2, 2), "color": "9aa3ad", "mount": "surface", "cats": ["quarto"]},
-	"cooktop": {"name": "Cooktop", "tag": "COOK", "size_q": Vector2i(3, 2), "color": "1c1c1e", "mount": "surface", "on": ["balcao", "pia", "ilha"], "cats": ["cozinha"]},
+	"notebook": {"name": "Notebook", "tag": "NOTE", "size_q": Vector2i(2, 2), "color": "9aa3ad", "mount": "surface", "cats": ["quarto", "escritorio", "escola"]},
+	"cooktop": {"name": "Cooktop", "tag": "COOK", "size_q": Vector2i(3, 2), "color": "1c1c1e", "mount": "surface", "on": ["balcao", "pia", "ilha", "bancada_gourmet", "bancada_gourmet_dupla", "churrasqueira_grande"], "cats": ["cozinha", "externa"]},
 	"micro_ondas": {"name": "Micro-ondas", "tag": "MICR", "size_q": Vector2i(3, 2), "color": "eef1f4", "mount": "surface", "variants": V_ELETRO, "cats": ["cozinha"]},
 	# --- presos na parede (mount "wall"; y = altura da base, em tiles) ---
 	"arandela": {"name": "Arandela", "tag": "ARAN", "size_q": Vector2i(2, 1), "color": "f4e3b1", "mount": "wall", "y": 1.05, "cats": ["sala", "quarto", "banheiro"], "light": {"part": 2, "range": 4.0, "energy": 0.8}},
 	"armario_parede": {"name": "Armário de parede", "tag": "ARMP", "size_q": Vector2i(4, 2), "color": "d9d4c7", "mount": "wall", "y": 1.0, "cats": ["cozinha"]},
-	"tv_parede": {"name": "TV de parede", "tag": "TVP", "size_q": Vector2i(6, 1), "color": "20242c", "mount": "wall", "y": 0.75, "cats": ["sala", "quarto"]},
-	"quadro": {"name": "Quadro", "tag": "QUAD", "size_q": Vector2i(4, 1), "color": "6fa8dc", "mount": "wall", "y": 0.85, "cats": ["sala", "quarto"]},
+	"tv_parede": {"name": "TV de parede", "tag": "TVP", "size_q": Vector2i(6, 1), "color": "20242c", "mount": "wall", "y": 0.75, "cats": ["sala", "quarto", "bar", "restaurante"]},
+	"quadro": {"name": "Quadro", "tag": "QUAD", "size_q": Vector2i(4, 1), "color": "6fa8dc", "mount": "wall", "y": 0.85, "cats": ["sala", "quarto", "escritorio", "restaurante"]},
 	"prateleira": {"name": "Prateleira", "tag": "PRAT", "size_q": Vector2i(4, 1), "color": "a77b4d", "mount": "wall", "y": 0.9, "cats": ["sala", "quarto", "cozinha"]},
 	"espelho": {"name": "Espelho", "tag": "ESP", "size_q": Vector2i(2, 1), "color": "c7ccd2", "mount": "wall", "y": 0.55, "cats": ["banheiro", "quarto"]},
-	"relogio": {"name": "Relógio de parede", "tag": "REL", "size_q": Vector2i(2, 1), "color": "8a5a2b", "mount": "wall", "y": 1.15, "cats": ["sala", "cozinha"]},
+	"relogio": {"name": "Relógio de parede", "tag": "REL", "size_q": Vector2i(2, 1), "color": "8a5a2b", "mount": "wall", "y": 1.15, "cats": ["sala", "cozinha", "escola", "escritorio"]},
 	# --- itens novos ---
 	"laranjeira": {"name": "Laranjeira", "tag": "LARA", "size": Vector2i(2, 2), "color": "3f8f3a", "cats": ["jardim"]},
 	"macieira": {"name": "Macieira", "tag": "MACI", "size": Vector2i(2, 2), "color": "4f9a58", "cats": ["jardim"]},
@@ -233,24 +309,24 @@ const OBJECTS := {
 	"varal": {"name": "Varal com roupas", "tag": "VARAL", "size": Vector2i(3, 1), "color": "9aa3ad", "cats": ["externa"]},
 	"cachoeira_piscina": {"name": "Cachoeira de piscina", "tag": "CACH", "size": Vector2i(1, 1), "color": "8e9399", "place": "edge", "cats": ["piscina"]},
 	"churrasqueira_grande": {"name": "Churrasqueira grande", "tag": "CHUR2", "size": Vector2i(2, 1), "color": "a85a45", "top": 0.84, "cats": ["externa", "lazer"]},
-	"som_torre": {"name": "Caixa de som torre", "tag": "SOM", "size_q": Vector2i(2, 2), "color": "1c1c1e", "cats": ["sala", "lazer"]},
-	"whisky": {"name": "Garrafa de whisky", "tag": "WHIS", "size_q": Vector2i(1, 1), "color": "b5651d", "mount": "surface", "cats": ["sala", "cozinha", "lazer"]},
+	"som_torre": {"name": "Caixa de som torre", "tag": "SOM", "size_q": Vector2i(2, 2), "color": "1c1c1e", "cats": ["sala", "lazer", "bar"]},
+	"whisky": {"name": "Garrafa de whisky", "tag": "WHIS", "size_q": Vector2i(1, 1), "color": "b5651d", "mount": "surface", "cats": ["sala", "cozinha", "lazer", "bar"]},
 	"baseado": {"name": "Baseado", "tag": "BASE", "size_q": Vector2i(1, 1), "color": "f4f1ea", "mount": "surface", "cats": ["sala", "quarto", "lazer"]},
 	"bong": {"name": "Bong", "tag": "BONG", "size_q": Vector2i(1, 1), "color": "9fd8e8", "mount": "surface", "cats": ["sala", "quarto", "lazer"]},
-	"cachorro": {"name": "Cachorro", "tag": "DOG", "size_q": Vector2i(2, 4), "color": "a0703f", "cats": ["pets", "externa"]},
-	"gato": {"name": "Gato", "tag": "GATO", "size_q": Vector2i(2, 3), "color": "e08a3c", "cats": ["pets", "sala"]},
+	"cachorro": {"name": "Cachorro", "tag": "DOG", "size_q": Vector2i(2, 4), "color": "a0703f", "variants": V_CAO, "cats": ["pets", "externa"]},
+	"gato": {"name": "Gato", "tag": "GATO", "size_q": Vector2i(2, 3), "color": "e08a3c", "variants": V_GATO, "cats": ["pets", "sala"]},
 	"pote_racao": {"name": "Pote de ração e água", "tag": "POTE", "size_q": Vector2i(2, 1), "color": "d32f2f", "cats": ["pets", "cozinha"]},
 	"brinquedo_cachorro": {"name": "Ossinho de brinquedo", "tag": "OSSO", "size_q": Vector2i(2, 1), "color": "f3e0b0", "cats": ["pets"]},
 	"tapete": {"name": "Tapete", "tag": "TAP", "size": Vector2i(3, 2), "color": "b0574a", "mount": "rug", "variants": V_TAPETE, "cats": ["sala", "quarto"]},
 	"tapete_redondo": {"name": "Tapete pequeno", "tag": "TAP2", "size": Vector2i(2, 2), "color": "4f7ea8", "mount": "rug", "variants": V_TAPETE, "cats": ["sala", "quarto"]},
 	"tapete_banheiro": {"name": "Tapete de banheiro", "tag": "TAPB", "size_q": Vector2i(4, 2), "color": "7fb8c8", "mount": "rug", "variants": V_TAPETE, "cats": ["banheiro"]},
-	"puff": {"name": "Puff", "tag": "PUFF", "size_q": Vector2i(3, 3), "color": "c46a8a", "variants": V_TECIDO, "cats": ["sala", "quarto"]},
+	"puff": {"name": "Puff", "tag": "PUFF", "size_q": Vector2i(3, 3), "color": "c46a8a", "variants": V_TECIDO, "cats": ["sala", "quarto", "escola"], "tuck": true},
 	"ventilador": {"name": "Ventilador de chão", "tag": "VENT", "size_q": Vector2i(2, 2), "color": "dfe3e8", "cats": ["sala", "quarto"]},
 	"cama_redonda": {"name": "Cama redonda", "tag": "REDON", "size": Vector2i(2, 2), "color": "c0392b", "variants": V_CAMA, "cats": ["quarto"]},
-	"mesa_jantar": {"name": "Mesa de jantar comprida", "tag": "JANT", "size_q": Vector2i(16, 6), "color": "8a5a3a", "top": 0.76, "variants": V_MADEIRA, "cats": ["sala", "cozinha"]},
+	"mesa_jantar": {"name": "Mesa de jantar comprida", "tag": "JANT", "size_q": Vector2i(16, 6), "color": "8a5a3a", "top": 0.76, "variants": V_MADEIRA, "cats": ["sala", "cozinha", "restaurante"], "table": true},
 	"sofa_l": {"name": "Sofá em L", "tag": "SOFAL", "size": Vector2i(3, 2), "color": "8d939b", "variants": V_TECIDO, "cats": ["sala"]},
 	"poltrona_moderna": {"name": "Poltrona moderna", "tag": "POLM", "size": Vector2i(1, 1), "color": "c98b3b", "variants": V_TECIDO, "cats": ["sala", "quarto"]},
-	"mesa_lateral": {"name": "Mesa lateral", "tag": "MLAT", "size_q": Vector2i(2, 2), "color": "f2efe8", "top": 0.52, "variants": V_MADEIRA, "cats": ["sala", "quarto"]},
+	"mesa_lateral": {"name": "Mesa lateral", "tag": "MLAT", "size_q": Vector2i(2, 2), "color": "f2efe8", "top": 0.52, "variants": V_MADEIRA, "cats": ["sala", "quarto"], "table": true},
 	"aparador": {"name": "Aparador", "tag": "APAR", "size": Vector2i(2, 1), "color": "6b4a2b", "top": 0.775, "variants": V_MADEIRA, "cats": ["sala"]},
 	"tv_parede_grande": {"name": "TV de parede grande", "tag": "TVG", "size_q": Vector2i(10, 1), "color": "20242c", "mount": "wall", "y": 0.6, "cats": ["sala", "quarto"]},
 	"espelho_grande": {"name": "Espelho grande", "tag": "ESPG", "size_q": Vector2i(4, 1), "color": "c7ccd2", "mount": "wall", "y": 0.25, "cats": ["banheiro", "quarto"]},
@@ -258,7 +334,123 @@ const OBJECTS := {
 	"toalheiro": {"name": "Toalheiro", "tag": "TOAL", "size_q": Vector2i(3, 1), "color": "7fb8c8", "mount": "wall", "y": 0.9, "cats": ["banheiro"]},
 	"armario_espelho": {"name": "Armário com espelho", "tag": "ARME", "size_q": Vector2i(3, 1), "color": "f4f6f8", "mount": "wall", "y": 0.75, "cats": ["banheiro"]},
 	"cesto_roupa": {"name": "Cesto de roupa", "tag": "CEST", "size_q": Vector2i(2, 2), "color": "c2a46b", "cats": ["banheiro", "quarto"]},
-	"lixeira": {"name": "Lixeira", "tag": "LIXO", "size_q": Vector2i(1, 1), "color": "aab2ba", "cats": ["banheiro", "cozinha"]},
+	"chuveiro": {"name": "Chuveiro", "tag": "CHUV", "size_q": Vector2i(2, 1), "color": "c7ccd2", "mount": "wall", "y": 0.45, "variants": V_METAL, "cats": ["banheiro"]},
+	"canto_alemao": {"name": "Mesa canto alemão", "tag": "CANT", "size": Vector2i(2, 2), "color": "a8794a", "top": 0.765, "variants": V_CANTO, "cats": ["cozinha", "sala"], "table": true},
+	"hera": {"name": "Trepadeira hera", "tag": "HERA", "size_q": Vector2i(4, 1), "color": "3f8f3a", "mount": "wall", "y": 0.0, "walls": ["wall", "high_wall", "half_wall", "fence"], "variants": V_FOLHA, "cats": ["jardim", "externa", "sala", "quarto"]},
+	"buganvilia": {"name": "Trepadeira com flores", "tag": "BUGA", "size_q": Vector2i(4, 1), "color": "d81b60", "mount": "wall", "y": 0.0, "walls": ["wall", "high_wall", "half_wall", "fence"], "variants": V_FLOR, "cats": ["jardim", "externa"]},
+	"trepadeira_vaso": {"name": "Trepadeira de vaso", "tag": "TREP", "size_q": Vector2i(2, 2), "color": "4f9a58", "variants": V_FOLHA, "cats": ["sala", "quarto", "banheiro", "jardim"]},
+	"airfryer": {"name": "Airfryer", "tag": "AIRF", "size_q": Vector2i(2, 2), "color": "2b2b2e", "mount": "surface", "variants": V_ELETRO, "cats": ["cozinha"]},
+	"guarda_sol": {"name": "Guarda-sol", "tag": "GSOL", "size_q": Vector2i(2, 2), "color": "c0392b", "tuck": true, "variants": V_GUARDASOL, "cats": ["piscina", "externa", "lazer"]},
+	"pedras": {"name": "Pedras decorativas", "tag": "PEDR", "size": Vector2i(1, 1), "color": "9a9a96", "cats": ["piscina", "jardim", "externa"]},
+	"bancada_gourmet": {"name": "Bancada gourmet", "tag": "BGOU", "size": Vector2i(1, 1), "color": "a85a45", "top": 0.84, "table": true, "variants": V_GOURMET, "cats": ["externa", "lazer"]},
+	"bancada_gourmet_dupla": {"name": "Bancada gourmet dupla", "tag": "BGO2", "size": Vector2i(2, 1), "color": "a85a45", "top": 0.84, "table": true, "variants": V_GOURMET, "cats": ["externa", "lazer"]},
+	"pia_gourmet": {"name": "Pia gourmet", "tag": "PGOU", "size": Vector2i(2, 1), "color": "a85a45", "top": 0.84, "variants": V_GOURMET, "cats": ["externa", "lazer"]},
+	"frigobar_gourmet": {"name": "Frigobar gourmet", "tag": "FGOU", "size": Vector2i(1, 1), "color": "a85a45", "top": 0.84, "variants": V_GOURMET, "cats": ["externa", "lazer"]},
+	"forno_pizza": {"name": "Forno de pizza", "tag": "FORN", "size": Vector2i(1, 1), "color": "a85a45", "variants": V_GOURMET, "cats": ["externa", "lazer"], "light": {"part": 0, "range": 3.5, "energy": 0.9, "color": "ff9a4a"}},
+	"calopsita": {"name": "Calopsita", "tag": "CALO", "size_q": Vector2i(1, 1), "color": "9aa0a8", "mount": "surface", "variants": V_CALOPSITA, "cats": ["pets"]},
+	"gaiola_calopsita": {"name": "Gaiola com pedestal", "tag": "GAIO", "size_q": Vector2i(3, 3), "color": "f4f1ea", "variants": V_METAL, "cats": ["pets", "sala"]},
+	"poleiro_calopsita": {"name": "Poleiro de calopsita", "tag": "POLE2", "size_q": Vector2i(2, 2), "color": "9aa0a8", "variants": V_CALOPSITA, "cats": ["pets", "sala"]},
+	"gaiola_mesa": {"name": "Gaiolinha de mesa", "tag": "GAIM", "size_q": Vector2i(2, 2), "color": "f4f1ea", "mount": "surface", "variants": V_METAL, "cats": ["pets"]},
+	"ninho_calopsita": {"name": "Ninho de calopsita", "tag": "NINH", "size_q": Vector2i(2, 1), "color": "a8794a", "mount": "wall", "y": 0.9, "cats": ["pets"]},
+	"alpiste": {"name": "Alpiste", "tag": "ALPI", "size_q": Vector2i(1, 1), "color": "f1c40f", "mount": "surface", "cats": ["pets"]},
+	# --- BAR ---
+	"balcao_bar": {"name": "Balcão de bar", "tag": "BBAR", "size": Vector2i(3, 1), "color": "6b3e26", "top": 0.98, "table": true, "variants": V_BALCAO_BAR, "cats": ["bar"]},
+	"banqueta_bar": {"name": "Banqueta de bar", "tag": "BQBR", "size_q": Vector2i(2, 2), "color": "7a2e3a", "tuck": true, "variants": V_TECIDO, "cats": ["bar", "cozinha"]},
+	"prateleira_bar": {"name": "Prateleira de bebidas", "tag": "PBAR", "size": Vector2i(2, 1), "color": "4a2e1c", "variants": V_MADEIRA, "cats": ["bar"]},
+	"chopeira": {"name": "Chopeira", "tag": "CHOP", "size_q": Vector2i(2, 1), "color": "c0392b", "mount": "surface", "cats": ["bar"]},
+	"barril_chope": {"name": "Barril de chope", "tag": "BARR", "size_q": Vector2i(2, 2), "color": "c0392b", "cats": ["bar"]},
+	"mesa_bistro": {"name": "Mesa alta bistrô", "tag": "MBIS", "size_q": Vector2i(3, 3), "color": "2b2b2e", "top": 0.86, "table": true, "variants": V_MADEIRA, "cats": ["bar", "restaurante"]},
+	"letreiro_neon": {"name": "Letreiro neon", "tag": "NEON", "size_q": Vector2i(6, 1), "color": "ff4fa3", "mount": "wall", "y": 0.85, "variants": V_NEON, "cats": ["bar", "lazer"], "light": {"part": 0, "range": 4.0, "energy": 0.9, "color": "ff7ac0"}},
+	"alvo_dardos": {"name": "Alvo de dardos", "tag": "DARD", "size_q": Vector2i(2, 1), "color": "6b3e26", "mount": "wall", "y": 0.85, "cats": ["bar", "lazer"]},
+	"jukebox": {"name": "Jukebox", "tag": "JUKE", "size": Vector2i(1, 1), "color": "a8473a", "cats": ["bar", "lazer"], "light": {"part": 0, "range": 3.0, "energy": 0.8, "color": "ffb347"}},
+	"caixa_registradora": {"name": "Caixa registradora", "tag": "CAIX", "size_q": Vector2i(2, 2), "color": "8d939b", "mount": "surface", "cats": ["bar", "restaurante"]},
+	"drinks": {"name": "Drinks", "tag": "DRIN", "size_q": Vector2i(2, 1), "color": "f8bbd0", "mount": "surface", "cats": ["bar", "restaurante"]},
+	"balde_cerveja": {"name": "Balde de cerveja", "tag": "BALD", "size_q": Vector2i(1, 1), "color": "b8c0c8", "mount": "surface", "cats": ["bar"]},
+	"adega_vinho": {"name": "Adega de vinhos", "tag": "ADEG", "size": Vector2i(1, 1), "color": "6b4a2b", "variants": V_MADEIRA, "cats": ["bar", "restaurante", "cozinha"]},
+	# --- RESTAURANTE ---
+	"mesa_restaurante": {"name": "Mesa para dois", "tag": "MRES", "size": Vector2i(1, 1), "color": "f4f1ea", "top": 0.76, "table": true, "variants": V_TOALHA, "cats": ["restaurante"]},
+	"mesa_redonda": {"name": "Mesa redonda com toalha", "tag": "MRED", "size": Vector2i(2, 2), "color": "f4f1ea", "top": 0.76, "table": true, "variants": V_TOALHA, "cats": ["restaurante", "sala"]},
+	"cadeira_bistro": {"name": "Cadeira bistrô", "tag": "CBIS", "size": Vector2i(1, 1), "color": "7a2e3a", "tuck": true, "variants": V_TECIDO, "cats": ["restaurante", "bar", "cozinha"]},
+	"arranjo_mesa": {"name": "Arranjo de mesa", "tag": "ARRJ", "size_q": Vector2i(1, 1), "color": "e57373", "mount": "surface", "cats": ["restaurante"]},
+	"prato_comida": {"name": "Prato servido", "tag": "PRAT2", "size_q": Vector2i(2, 1), "color": "f4f6f8", "mount": "surface", "cats": ["restaurante", "cozinha"]},
+	"pizza_servida": {"name": "Pizza", "tag": "PIZZ", "size_q": Vector2i(2, 2), "color": "e8b45a", "mount": "surface", "cats": ["restaurante", "cozinha"]},
+	"quadro_cardapio": {"name": "Cavalete de cardápio", "tag": "CARD", "size_q": Vector2i(2, 2), "color": "8a5a2b", "variants": V_MADEIRA, "cats": ["restaurante", "bar"]},
+	"recepcao_restaurante": {"name": "Recepção", "tag": "RECP", "size": Vector2i(1, 1), "color": "4a2e1c", "variants": V_MADEIRA, "cats": ["restaurante", "escritorio"]},
+	"fogao_industrial": {"name": "Fogão industrial", "tag": "FIND", "size": Vector2i(2, 1), "color": "cfd6dd", "top": 0.88, "cats": ["restaurante", "cozinha"]},
+	"bancada_inox": {"name": "Bancada de inox", "tag": "BINX", "size": Vector2i(2, 1), "color": "d6dbe0", "top": 0.86, "table": true, "cats": ["restaurante", "cozinha"]},
+	"coifa_inox": {"name": "Coifa de inox", "tag": "COIF", "size_q": Vector2i(8, 2), "color": "cfd6dd", "mount": "wall", "y": 1.15, "cats": ["restaurante", "cozinha"]},
+	"vitrine_doces": {"name": "Vitrine de doces", "tag": "VITR", "size": Vector2i(2, 1), "color": "f2efe8", "cats": ["restaurante", "bar"]},
+	# --- ESCOLA ---
+	"carteira_escolar": {"name": "Carteira escolar", "tag": "CART", "size": Vector2i(1, 1), "color": "c9a574", "cats": ["escola"]},
+	"mesa_infantil": {"name": "Mesa infantil", "tag": "MINF", "size": Vector2i(2, 2), "color": "f2efe8", "top": 0.44, "cats": ["escola", "quarto"]},
+	"mesa_professor": {"name": "Mesa do professor", "tag": "MPRO", "size": Vector2i(2, 1), "color": "a8794a", "top": 0.75, "table": true, "variants": V_MADEIRA, "cats": ["escola"]},
+	"lousa": {"name": "Lousa", "tag": "LOUS", "size_q": Vector2i(12, 1), "color": "2d4a3b", "mount": "wall", "y": 0.45, "cats": ["escola"]},
+	"quadro_branco": {"name": "Quadro branco", "tag": "QBRA", "size_q": Vector2i(8, 1), "color": "fbfbfb", "mount": "wall", "y": 0.5, "cats": ["escola", "escritorio"]},
+	"mapa_mundi": {"name": "Mapa-múndi", "tag": "MAPA", "size_q": Vector2i(6, 1), "color": "6fb2e6", "mount": "wall", "y": 0.7, "cats": ["escola", "escritorio"]},
+	"mural_cortica": {"name": "Mural de cortiça", "tag": "MURA", "size_q": Vector2i(4, 1), "color": "c9a06a", "mount": "wall", "y": 0.7, "cats": ["escola", "escritorio", "quarto"]},
+	"cartaz_alfabeto": {"name": "Cartaz do alfabeto", "tag": "ALFA", "size_q": Vector2i(8, 1), "color": "e53935", "mount": "wall", "y": 1.0, "cats": ["escola", "quarto"]},
+	"armario_escolar": {"name": "Armários escolares", "tag": "LOCK", "size": Vector2i(2, 1), "color": "2e86c1", "variants": V_LOCKER, "cats": ["escola"]},
+	"globo": {"name": "Globo terrestre", "tag": "GLOB", "size_q": Vector2i(1, 1), "color": "4f8fd0", "mount": "surface", "cats": ["escola", "escritorio", "quarto"]},
+	"microscopio": {"name": "Microscópio", "tag": "MICR2", "size_q": Vector2i(1, 1), "color": "f4f6f8", "mount": "surface", "cats": ["escola"]},
+	"mochila": {"name": "Mochila", "tag": "MOCH", "size_q": Vector2i(2, 1), "color": "e53935", "variants": V_TECIDO, "cats": ["escola", "quarto"]},
+	"bebedouro": {"name": "Bebedouro", "tag": "BEBE", "size_q": Vector2i(2, 2), "color": "c7ccd2", "cats": ["escola"]},
+	"estante_infantil": {"name": "Estante infantil", "tag": "EINF", "size": Vector2i(2, 1), "color": "f2efe8", "top": 0.62, "cats": ["escola", "quarto"]},
+	# --- ESCRITÓRIO ---
+	"mesa_escritorio": {"name": "Mesa de escritório", "tag": "MESC", "size": Vector2i(2, 1), "color": "f2efe8", "top": 0.75, "table": true, "variants": V_MADEIRA, "cats": ["escritorio", "quarto"]},
+	"mesa_escritorio_l": {"name": "Mesa em L", "tag": "MESL", "size": Vector2i(2, 2), "color": "c9a574", "top": 0.75, "table": true, "variants": V_MADEIRA, "cats": ["escritorio"]},
+	"cadeira_escritorio": {"name": "Cadeira de escritório", "tag": "CESC", "size": Vector2i(1, 1), "color": "2b2b2e", "tuck": true, "variants": V_TECIDO, "cats": ["escritorio", "quarto", "escola"]},
+	"mesa_reuniao": {"name": "Mesa de reunião", "tag": "MREU", "size": Vector2i(4, 2), "color": "6b4a2b", "top": 0.75, "table": true, "variants": V_MADEIRA, "cats": ["escritorio"]},
+	"arquivo": {"name": "Arquivo de aço", "tag": "ARQV", "size": Vector2i(1, 1), "color": "8d939b", "top": 1.0, "variants": V_ELETRO, "cats": ["escritorio", "escola"]},
+	"impressora": {"name": "Impressora multifuncional", "tag": "IMPR", "size": Vector2i(1, 1), "color": "e8e8e6", "cats": ["escritorio", "escola"]},
+	"bebedouro_galao": {"name": "Bebedouro de galão", "tag": "GALA", "size_q": Vector2i(2, 2), "color": "f4f6f8", "cats": ["escritorio", "cozinha"]},
+	"estacao_trabalho": {"name": "Baia de trabalho", "tag": "BAIA", "size": Vector2i(2, 2), "color": "d8c8ad", "table": true, "cats": ["escritorio"]},
+	"armario_pastas": {"name": "Estante de pastas", "tag": "PAST", "size": Vector2i(2, 1), "color": "f2efe8", "variants": V_MADEIRA, "cats": ["escritorio", "escola"]},
+	"telefone": {"name": "Telefone", "tag": "TELF", "size_q": Vector2i(1, 1), "color": "2b2b2e", "mount": "surface", "cats": ["escritorio"]},
+	"luminaria_mesa": {"name": "Luminária de mesa", "tag": "LMES", "size_q": Vector2i(1, 1), "color": "2b2b2e", "mount": "surface", "variants": V_CUPULA, "cats": ["escritorio", "quarto", "escola"], "light": {"part": 2, "range": 2.5, "energy": 0.7}},
+	"porta_documentos": {"name": "Porta-documentos", "tag": "PDOC", "size_q": Vector2i(2, 1), "color": "2b2b2e", "mount": "surface", "cats": ["escritorio"]},
+	"fragmentadora": {"name": "Fragmentadora", "tag": "FRAG", "size_q": Vector2i(2, 1), "color": "8d939b", "cats": ["escritorio"]},
+	"hatch": {"name": "Carro hatch", "tag": "HATC", "size": Vector2i(2, 3), "color": "2e86c1", "variants": V_CARRO, "cats": ["garagem", "externa"]},
+	"suv": {"name": "SUV", "tag": "SUV", "size": Vector2i(2, 3), "color": "2b2b2e", "variants": V_CARRO, "cats": ["garagem", "externa"]},
+	"picape": {"name": "Picape", "tag": "PICA", "size": Vector2i(2, 3), "color": "9aa3ad", "variants": V_CARRO, "cats": ["garagem", "externa"]},
+	"van": {"name": "Van", "tag": "VAN", "size": Vector2i(2, 3), "color": "27ae60", "variants": V_CARRO, "cats": ["garagem", "externa"]},
+	"esportivo": {"name": "Esportivo", "tag": "ESPO", "size": Vector2i(2, 3), "color": "f1c40f", "variants": V_CARRO, "cats": ["garagem", "externa"]},
+	"carro_antigo": {"name": "Carro antigo", "tag": "ANTI", "size": Vector2i(2, 3), "color": "7fb8c8", "variants": V_CARRO, "cats": ["garagem", "externa"]},
+	"moto": {"name": "Moto", "tag": "MOTO", "size_q": Vector2i(2, 4), "color": "c0392b", "variants": V_CARRO, "cats": ["garagem", "externa"]},
+	"bicicleta": {"name": "Bicicleta", "tag": "BIKE", "size_q": Vector2i(1, 3), "color": "2e86c1", "variants": V_CARRO, "cats": ["garagem", "externa", "lazer"]},
+	"escada": {"name": "Escada", "tag": "ESCA", "size": Vector2i(1, 3), "color": "a8794a", "stairs": true, "variants": V_MADEIRA, "cats": ["sala"]},
+	"lixeira": {"name": "Lixeira", "tag": "LIXO", "size_q": Vector2i(1, 1), "color": "aab2ba", "cats": ["banheiro", "cozinha", "restaurante", "escola", "escritorio"]},
+	# --- móveis novos (inspirados no The Sims) ---
+	"aquario": {"name": "Aquário", "tag": "AQUA", "size": Vector2i(2, 1), "color": "3a3d44", "top": 1.265, "variants": V_MADEIRA, "cats": ["sala"]},
+	"mesa_xadrez": {"name": "Mesa de xadrez", "tag": "XADR", "size": Vector2i(1, 1), "color": "a8794a", "variants": V_MADEIRA, "cats": ["sala", "lazer"], "table": true},
+	"relogio_pendulo": {"name": "Relógio de pêndulo", "tag": "PEND", "size_q": Vector2i(2, 2), "color": "6b3e26", "variants": V_MADEIRA, "cats": ["sala"]},
+	"som": {"name": "Aparelho de som", "tag": "SOM2", "size_q": Vector2i(4, 2), "color": "2b2b2e", "cats": ["sala", "quarto", "lazer"]},
+	"poltrona_reclinavel": {"name": "Poltrona reclinável", "tag": "RECL", "size": Vector2i(1, 1), "color": "7a5a3a", "variants": V_TECIDO, "cats": ["sala"]},
+	"cabideiro": {"name": "Cabideiro", "tag": "CABI", "size_q": Vector2i(2, 2), "color": "6b4a2b", "variants": V_MADEIRA, "cats": ["sala", "quarto"]},
+	"cavalete": {"name": "Cavalete de pintura", "tag": "CAVA", "size": Vector2i(1, 1), "color": "f4f1ea", "cats": ["lazer", "sala", "quarto"]},
+	"telescopio": {"name": "Telescópio", "tag": "TELE", "size": Vector2i(1, 1), "color": "eef1f4", "cats": ["lazer", "externa"]},
+	"lava_loucas": {"name": "Lava-louças", "tag": "LAVL", "size": Vector2i(1, 1), "color": "cfd6dd", "top": 0.845, "variants": V_ELETRO, "cats": ["cozinha"]},
+	"cafeteira": {"name": "Cafeteira espresso", "tag": "CAFE", "size_q": Vector2i(2, 2), "color": "c0392b", "mount": "surface", "variants": V_ELETRO, "cats": ["cozinha", "restaurante", "escritorio"]},
+	"torradeira": {"name": "Torradeira", "tag": "TORR", "size_q": Vector2i(2, 1), "color": "cfd6dd", "mount": "surface", "variants": V_ELETRO, "cats": ["cozinha"]},
+	"liquidificador": {"name": "Liquidificador", "tag": "LIQU", "size_q": Vector2i(1, 1), "color": "f4f6f8", "mount": "surface", "variants": V_ELETRO, "cats": ["cozinha"]},
+	"banqueta": {"name": "Banqueta alta", "tag": "BANQ", "size_q": Vector2i(2, 2), "color": "c98b3b", "variants": V_TECIDO, "cats": ["cozinha", "lazer", "bar"], "tuck": true},
+	"beliche": {"name": "Beliche", "tag": "BELI", "size": Vector2i(1, 2), "color": "4f7ea8", "variants": V_CAMA, "cats": ["quarto"]},
+	"berco": {"name": "Berço", "tag": "BERC", "size": Vector2i(1, 1), "color": "f4c2d0", "variants": V_CAMA, "cats": ["quarto"]},
+	"penteadeira": {"name": "Penteadeira", "tag": "PENT", "size": Vector2i(2, 1), "color": "f2efe8", "top": 0.76, "variants": V_MADEIRA, "cats": ["quarto", "banheiro"], "table": true},
+	"cama_dossel": {"name": "Cama com dossel", "tag": "DOSS", "size": Vector2i(2, 2), "color": "b39ad9", "variants": V_CAMA, "cats": ["quarto"]},
+	"caixa_brinquedos": {"name": "Baú de brinquedos", "tag": "BRIN", "size_q": Vector2i(3, 2), "color": "4fa3d9", "cats": ["quarto", "lazer"]},
+	"casa_bonecas": {"name": "Casa de bonecas", "tag": "BONE", "size": Vector2i(1, 1), "color": "e57373", "cats": ["quarto", "lazer"]},
+	"banheira_vitoriana": {"name": "Banheira vitoriana", "tag": "VITO", "size": Vector2i(2, 1), "color": "2e3f63", "variants": V_ELETRO, "cats": ["banheiro"]},
+	"sinuca": {"name": "Mesa de sinuca", "tag": "SINU", "size": Vector2i(3, 2), "color": "2e7d4f", "variants": V_FELTRO, "cats": ["lazer", "sala", "bar"]},
+	"fliperama": {"name": "Fliperama", "tag": "FLIP", "size": Vector2i(1, 1), "color": "5e35b1", "cats": ["lazer", "sala", "bar"]},
+	"esteira": {"name": "Esteira", "tag": "ESTE", "size": Vector2i(1, 2), "color": "9aa3ad", "cats": ["lazer", "quarto"]},
+	"musculacao": {"name": "Banco de musculação", "tag": "MUSC", "size": Vector2i(1, 2), "color": "c0392b", "cats": ["lazer"]},
+	"computador": {"name": "Computador", "tag": "PC", "size_q": Vector2i(4, 2), "color": "2b2b2e", "mount": "surface", "cats": ["quarto", "sala", "lazer", "escritorio", "escola"]},
+	"flamingo_jardim": {"name": "Flamingo de jardim", "tag": "FLAJ", "size_q": Vector2i(2, 2), "color": "f06292", "cats": ["jardim", "externa"]},
+	"gnomo": {"name": "Gnomo de jardim", "tag": "GNOM", "size_q": Vector2i(2, 2), "color": "3f6fb5", "cats": ["jardim", "externa"]},
+	"fonte": {"name": "Chafariz", "tag": "FONT", "size": Vector2i(2, 2), "color": "c9c1b3", "cats": ["jardim", "externa"]},
+	"banco_jardim": {"name": "Banco de praça", "tag": "BANC", "size": Vector2i(2, 1), "color": "b88a56", "variants": V_MADEIRA, "cats": ["jardim", "externa"]},
+	"balanco": {"name": "Balanço", "tag": "BALA", "size": Vector2i(3, 1), "color": "4a90d9", "cats": ["lazer", "externa"]},
+	"escorregador": {"name": "Escorregador", "tag": "ESCO", "size": Vector2i(1, 3), "color": "f39c12", "cats": ["lazer", "externa"]},
 }
 
 
@@ -273,6 +465,62 @@ static func size_tiles(type: String) -> Vector2:
 ## Camada do móvel: "floor", "wall" ou "surface".
 static func mount(type: String) -> String:
 	return OBJECTS[type].get("mount", "floor")
+
+
+## Telhados (ferramenta de arrastar um retângulo). Cor escolhida nas amostras.
+const V_TELHA := [["Cinza", "4f5560", ""], ["Marrom", "6b5545", ""], ["Verde", "3d6b4a", ""], ["Azul", "3d5a6b", ""],
+	["Preto", "2b2b2e", ""], ["Terracota", "c06a45", ""]]
+const ROOF_STYLES := {
+	"roof_gable": {"name": "Telhado duas águas", "color": "a8473a", "variants": V_TELHA},
+	"roof_gable_side": {"name": "Duas águas (de lado)", "color": "a8473a", "variants": V_TELHA},
+	"roof_hip": {"name": "Telhado quatro águas", "color": "6b5545", "variants": V_TELHA},
+	"roof_flat": {"name": "Laje", "color": "d6d6d2", "variants": [["Grafite", "4f5560", ""], ["Areia", "e8dcc4", ""], ["Branca", "f2efe8", ""]]},
+}
+
+
+static func roof_variants(style: String) -> Array:
+	var d: Dictionary = ROOF_STYLES.get(style, {})
+	if d.is_empty():
+		return []
+	var out: Array = [["Padrão", d["color"], ""]]
+	out.append_array(d["variants"])
+	return out
+
+
+## Tipo da aresta sem a cor: "door_glass:2" -> "door_glass".
+static func wall_base(id: String) -> String:
+	return id.get_slice(":", 0)
+
+
+## Portas/janelas que se juntam com a vizinha igual (mesmo estilo e cor) numa abertura só:
+## janelas viram uma janela comprida e duas portas viram porta dupla. A redonda e a de
+## celeiro ficam sempre separadas.
+static func wall_links(base: String) -> bool:
+	return (base.begins_with("door") or base.begins_with("window")) and not base in ["window_round", "door_barn"]
+
+
+## Cores de um estilo de porta/janela: [[nome, cor, ""], ...]; a 0 é a padrão.
+static func wall_variants(base: String) -> Array:
+	var d: Dictionary = WALLS.get(base, {})
+	if not d.has("variants"):
+		return []
+	var out: Array = [["Padrão", d["color"], ""]]
+	out.append_array(d["variants"])
+	return out
+
+
+## Cor de uma aresta (com a variação escolhida).
+static func wall_color(id: String) -> Color:
+	var vs := wall_variants(wall_base(id))
+	if vs.is_empty():
+		return Color.WHITE
+	var v := int(id.get_slice(":", 1)) if ":" in id else 0
+	return Color(vs[clampi(v, 0, vs.size() - 1)][1])
+
+
+## O piso é água de piscina? (qualquer variação da família "piscina")
+static func is_pool(id: String) -> bool:
+	return id == "piscina" or id.begins_with("piscina:")
 
 
 ## Variações de cor de um móvel: [[nome, cor principal, cor de detalhe], ...]; a 0 é a original.

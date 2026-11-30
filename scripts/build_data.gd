@@ -25,6 +25,17 @@ const SOLID_WALLS := ["wall", "high_wall"]
 var objects: Array = []
 const SUB := 4
 
+## ---------- Andares ----------
+## Cada andar tem pisos, paredes, móveis e pinturas próprios. Os campos acima (floors,
+## hwalls, vwalls, objects, paint) são sempre os do andar ATIVO; os outros ficam guardados
+## em _stash e trocam de lugar em set_level(). O chão base (ground) é um só.
+const LEVELS := 2
+const LEVEL_H := 1.6 # altura de um andar (= altura da parede no 3D)
+var level := 0
+var _stash := {} # andar -> {floors, hwalls, vwalls, objects, paint}
+## Telhados: [{rect: Rect2i (células), level: andar em cima do qual fica, style, color}]
+var roofs: Array = []
+
 
 func _init(c := 24, r := 16) -> void:
 	cols = c
@@ -40,6 +51,10 @@ func clear(notify := true) -> void:
 	hwalls = _empty_grid(cols, rows + 1)
 	vwalls = _empty_grid(cols + 1, rows)
 	objects = []
+	paint = {}
+	level = 0
+	_stash = {}
+	roofs = []
 	if notify:
 		changed.emit()
 
@@ -114,18 +129,130 @@ func set_floor(c: Vector2i, id: String) -> void:
 
 ## Motivo (texto) pelo qual `id` não pode ser colocado na aresta `e`, ou "" se pode.
 ## Regras: porta/janela não entram em meia parede nem cerca; portão só em cerca.
-func wall_rule_error(e: Vector3i, id: String) -> String:
-	var cur := get_wall_edge(e)
-	if id in ["door", "window", "door_linked", "window_linked"] and cur in ["half_wall", "fence", "gate", "high_wall"]:
-		return "Meia parede, muro alto e cerca não aceitam porta nem janela."
-	if id == "gate" and cur != "fence" and cur != "gate":
-		return "O portão só pode ser colocado em uma cerca."
+func wall_rule_error(e: Vector3i, raw_id: String) -> String:
+	var cur := Catalog.wall_base(get_wall_edge(e))
+	var id := Catalog.wall_base(raw_id)
+	if (id.begins_with("door") or id.begins_with("window")) and cur in ["half_wall", "fence", "gate", "high_wall", "hedge"]:
+		return "Meia parede, muro alto, cerca e cerca viva não aceitam porta nem janela."
+	if id == "gate" and not cur in ["fence", "gate", "hedge"]:
+		return "O portão só pode ser colocado em uma cerca ou cerca viva."
 	return ""
+
+
+func _level_pack() -> Dictionary:
+	return {"floors": floors, "hwalls": hwalls, "vwalls": vwalls, "objects": objects, "paint": paint}
+
+
+func _level_unpack(d: Dictionary) -> void:
+	floors = d["floors"]
+	hwalls = d["hwalls"]
+	vwalls = d["vwalls"]
+	objects = d["objects"]
+	paint = d["paint"]
+
+
+func _empty_level() -> Dictionary:
+	return {"floors": _empty_grid(), "hwalls": _empty_grid(cols, rows + 1), "vwalls": _empty_grid(cols + 1, rows), "objects": [], "paint": {}}
+
+
+## Troca o andar ativo sem avisar ninguém (o 3D usa para montar todos os andares).
+func use_level(i: int) -> int:
+	var prev := level
+	if i == level:
+		return prev
+	_stash[level] = _level_pack()
+	_level_unpack(_stash.get(i, _empty_level()))
+	_stash.erase(i)
+	level = i
+	return prev
+
+
+## Troca o andar que está sendo editado.
+func set_level(i: int) -> void:
+	i = clampi(i, 0, LEVELS - 1)
+	if i == level:
+		return
+	use_level(i)
+	changed.emit()
+
+
+## Dados de um andar qualquer (sem trocar o ativo).
+func level_data(i: int) -> Dictionary:
+	return _level_pack() if i == level else _stash.get(i, _empty_level())
+
+
+## Células com escada no andar `i` (o andar de cima fica sem chão ali: é o vão da escada).
+func stair_cells(i: int) -> Dictionary:
+	var out := {}
+	for o in level_data(i)["objects"]:
+		if Catalog.OBJECTS.has(o["type"]) and Catalog.OBJECTS[o["type"]].get("stairs", false):
+			for c in _cells_in(object_rect(o["type"], o["pos"], o["rot"])):
+				out[c] = true
+	return out
+
+
+## Telhado que cobre a célula `c` (do andar `lv`), ou -1.
+func roof_at(c: Vector2i, lv: int) -> int:
+	for i in range(roofs.size() - 1, -1, -1):
+		if roofs[i]["level"] == lv and roofs[i]["rect"].has_point(c):
+			return i
+	return -1
+
+
+func add_roof(r: Rect2i, style: String, color_id: String) -> void:
+	roofs.append({"rect": r, "level": level, "style": style, "color": color_id})
+	changed.emit()
+
+
+func remove_roof(i: int) -> void:
+	roofs.remove_at(i)
+	changed.emit()
+
+
+## Pintura de um LADO da parede: side 0 = lado de cima/esquerda (-z/-x), 1 = baixo/direita.
+var paint := {} # "x,y,z,lado" -> id da pintura (Catalog.PAINTS)
+
+
+static func paint_key(e: Vector3i, side: int) -> String:
+	return "%d,%d,%d,%d" % [e.x, e.y, e.z, side]
+
+
+func get_paint(e: Vector3i, side: int) -> String:
+	return paint.get(paint_key(e, side), "")
+
+
+## Pinta (id "" = tira a pintura) vários lados de uma vez: lista de [aresta, lado].
+func set_paints(faces: Array, id: String) -> void:
+	var any := false
+	for f in faces:
+		var k := paint_key(f[0], f[1])
+		if id == "" and paint.has(k):
+			paint.erase(k)
+			any = true
+		elif id != "" and paint.get(k, "") != id and get_wall_edge(f[0]) != "":
+			paint[k] = id
+			any = true
+	if any:
+		changed.emit()
+
+
+## Lados de parede virados para dentro do cômodo que contém `c` (para pintar o cômodo todo).
+func room_faces(c: Vector2i) -> Array:
+	var out: Array = []
+	for cell in room_cells(c):
+		for f in [[Vector3i(cell.x, cell.y, 0), 1], [Vector3i(cell.x, cell.y + 1, 0), 0],
+				[Vector3i(cell.x, cell.y, 1), 1], [Vector3i(cell.x + 1, cell.y, 1), 0]]:
+			if get_wall_edge(f[0]) != "":
+				out.append(f)
+	return out
 
 
 func set_wall_edge(e: Vector3i, id: String) -> void:
 	if not edge_in_bounds(e) or get_wall_edge(e) == id:
 		return
+	if id == "": # parede derrubada: a pintura dela some junto
+		paint.erase(paint_key(e, 0))
+		paint.erase(paint_key(e, 1))
 	if e.z == 0:
 		hwalls[e.y][e.x] = id
 	else:
@@ -152,15 +279,19 @@ func can_place_object(type: String, pos: Vector2i, rot: int) -> bool:
 	return object_rule_error(type, pos, rot) == ""
 
 
-## Colisão só entre móveis da mesma camada (chão, parede ou em cima de móveis).
+## Colisão só entre móveis da mesma camada (chão, parede ou em cima de móveis), pelo
+## formato real de cada um (hit_rect). Cadeiras e banquetas ("tuck") podem entrar debaixo
+## de mesas e bancadas ("table"), como no The Sims.
 ## Na parede, dois itens só colidem se as alturas também se cruzam.
 func _collides(type: String, pos: Vector2i, rot: int) -> bool:
-	var r := object_rect(type, pos, rot)
+	var r := hit_rect(type, pos, rot)
 	var m := Catalog.mount(type)
 	for o in objects:
 		if Catalog.mount(o["type"]) != m:
 			continue
-		if not r.intersects(object_rect(o["type"], o["pos"], o["rot"])):
+		if not r.intersects(hit_rect(o["type"], o["pos"], o["rot"])):
+			continue
+		if _tucks(type, o["type"]) or _tucks(o["type"], type):
 			continue
 		if m == "wall":
 			var a0 := float(Catalog.OBJECTS[type]["y"])
@@ -190,9 +321,16 @@ func object_rule_error(type: String, pos: Vector2i, rot: int) -> String:
 	var place: String = Catalog.OBJECTS[type].get("place", "land")
 	var r := object_rect(type, pos, rot)
 	var cells := _cells_in(r)
+	if Catalog.OBJECTS[type].get("stairs", false) and level >= LEVELS - 1:
+		return "A escada liga um andar ao de cima: coloque-a no térreo."
+	if level > 0: # andar de cima: precisa de piso embaixo e não pode ficar no vão da escada
+		var holes := stair_cells(level - 1)
+		for c in cells:
+			if get_floor(c) == "" or holes.has(c):
+				return "No andar de cima, o móvel precisa ficar inteiro em cima de piso."
 	var wet := 0
 	for c in cells:
-		if get_floor(c) == "piscina":
+		if Catalog.is_pool(get_floor(c)):
 			wet += 1
 	match place:
 		"water":
@@ -201,7 +339,7 @@ func object_rule_error(type: String, pos: Vector2i, rot: int) -> String:
 		"edge":
 			var dry_near := false
 			for c in _cells_in(r.grow(1)): # 1/4 de tile em volta
-				if get_floor(c) != "piscina":
+				if not Catalog.is_pool(get_floor(c)):
 					dry_near = true
 					break
 			if wet == 0 or not dry_near:
@@ -247,6 +385,68 @@ func erase_at_point(pf: Vector2) -> void:
 		changed.emit()
 
 
+## Células do cômodo que contém `c`: tudo o que dá para alcançar sem atravessar parede
+## (de qualquer tipo: porta, janela e cerca também fecham). Vazio se o espaço não for
+## fechado (vaza para fora do terreno), como no The Sims.
+func room_cells(c: Vector2i) -> Array:
+	if not in_bounds(c):
+		return []
+	var seen := {c: true}
+	var stack: Array = [c]
+	var out: Array = []
+	while not stack.is_empty():
+		var cur: Vector2i = stack.pop_back()
+		out.append(cur)
+		for step in [[Vector2i(0, -1), Vector3i(cur.x, cur.y, 0)], [Vector2i(0, 1), Vector3i(cur.x, cur.y + 1, 0)],
+				[Vector2i(-1, 0), Vector3i(cur.x, cur.y, 1)], [Vector2i(1, 0), Vector3i(cur.x + 1, cur.y, 1)]]:
+			if get_wall_edge(step[1]) != "":
+				continue
+			var n: Vector2i = cur + step[0]
+			if not in_bounds(n):
+				return [] # vazou para fora do terreno: não é um cômodo
+			if not seen.has(n):
+				seen[n] = true
+				stack.append(n)
+	return out
+
+
+## Põe (ou tira, com id "") o piso em várias células de uma vez (um aviso só).
+func set_floor_cells(cells: Array, id: String) -> void:
+	var any := false
+	for c in cells:
+		if in_bounds(c) and get_floor(c) != id:
+			floors[c.y][c.x] = id
+			any = true
+	if any:
+		changed.emit()
+
+
+## Demolir em área: tira móveis (com o centro dentro), paredes (dentro e na borda)
+## e pisos do retângulo `r` (em células).
+func clear_area(r: Rect2i) -> void:
+	var area := Rect2(Vector2(r.position), Vector2(r.size))
+	for i in range(objects.size() - 1, -1, -1):
+		var o: Dictionary = objects[i]
+		var orr := object_rect(o["type"], o["pos"], o["rot"])
+		var center := (Vector2(orr.position) + Vector2(orr.size) / 2.0) / SUB
+		if area.has_point(center):
+			objects.remove_at(i)
+	for y in range(r.position.y, r.end.y + 1):
+		for x in range(r.position.x, r.end.x):
+			if edge_in_bounds(Vector3i(x, y, 0)):
+				hwalls[y][x] = ""
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x + 1):
+			if edge_in_bounds(Vector3i(x, y, 1)):
+				vwalls[y][x] = ""
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if in_bounds(Vector2i(x, y)):
+				floors[y][x] = ""
+	changed.emit()
+	drop_unsupported()
+
+
 ## Tira o piso da célula sob o ponto. Retorna true se havia piso.
 func clear_floor_at(pf: Vector2) -> bool:
 	var c := Vector2i(floori(pf.x), floori(pf.y))
@@ -287,8 +487,16 @@ func drop_unsupported() -> int:
 
 ## Item de parede: girado só de 90 em 90, com as costas exatamente sobre uma linha da
 ## grade em que TODAS as arestas que ele cobre são parede inteira ("wall").
+## Em que tipos de aresta um item de parede pode ficar (trepadeiras aceitam muro e cerca).
+static func wall_kinds(type: String) -> Array:
+	return Catalog.OBJECTS[type].get("walls", SOLID_WALLS)
+
+
 func _wall_rule(type: String, pos: Vector2i, rot: int) -> String:
+	var kinds := wall_kinds(type)
 	var msg := "Esse item precisa ficar encostado numa parede inteira (sem porta, janela ou cerca)."
+	if kinds != SOLID_WALLS:
+		msg = "Essa trepadeira precisa de uma parede, muro ou cerca atrás (sem porta nem janela)."
 	var rr := posmod(rot, 360)
 	if rr % 90 != 0:
 		return msg
@@ -307,14 +515,14 @@ func _wall_rule(type: String, pos: Vector2i, rot: int) -> String:
 	var a1 := ceili((r.end.x if horiz else r.end.y) / float(SUB)) - 1
 	for a in range(a0, a1 + 1):
 		var e := Vector3i(a, l, 0) if horiz else Vector3i(l, a, 1)
-		if not get_wall_edge(e) in SOLID_WALLS:
+		if not get_wall_edge(e) in kinds:
 			return msg
 	return ""
 
 
 ## A aresta de PAREDE INTEIRA ("wall") mais próxima do ponto, até max_dist tiles;
 ## NO_EDGE se não houver. Usada para grudar itens de parede (ignora linhas sem parede).
-func nearest_wall_edge(p: Vector2, max_dist := 1.0) -> Vector3i:
+func nearest_wall_edge(p: Vector2, max_dist := 1.0, kinds: Array = SOLID_WALLS) -> Vector3i:
 	var best := NO_EDGE
 	var best_d := max_dist
 	var cx := floori(p.x)
@@ -322,7 +530,7 @@ func nearest_wall_edge(p: Vector2, max_dist := 1.0) -> Vector3i:
 	for y in range(cy - 1, cy + 3):
 		for x in range(cx - 1, cx + 2): # arestas horizontais (linha y, de x a x+1)
 			var e := Vector3i(x, y, 0)
-			if get_wall_edge(e) in SOLID_WALLS:
+			if get_wall_edge(e) in kinds:
 				var dd := p.distance_to(Vector2(clampf(p.x, x, x + 1), y))
 				if dd < best_d:
 					best_d = dd
@@ -330,7 +538,7 @@ func nearest_wall_edge(p: Vector2, max_dist := 1.0) -> Vector3i:
 	for y in range(cy - 1, cy + 2):
 		for x in range(cx - 1, cx + 3): # arestas verticais (linha x, de y a y+1)
 			var e := Vector3i(x, y, 1)
-			if get_wall_edge(e) in SOLID_WALLS:
+			if get_wall_edge(e) in kinds:
 				var dd := p.distance_to(Vector2(x, clampf(p.y, y, y + 1)))
 				if dd < best_d:
 					best_d = dd
@@ -411,6 +619,34 @@ static func object_extent(type: String, rot: int) -> Vector2:
 	return Vector2(sz.x * c + sz.y * sn, sz.x * sn + sz.y * c)
 
 
+## Pode ficar debaixo/por dentro do outro? (cadeira debaixo da mesa, guarda-sol no meio dela)
+static func _tucks(a: String, b: String) -> bool:
+	return Catalog.OBJECTS[a].get("tuck", false) and Catalog.OBJECTS[b].get("table", false)
+
+
+## Parte do móvel que colide (1/SUB de tile): o formato real do modelo (Models.footprint),
+## girado junto, arredondado para fora. Em ângulos de 45° usa a caixa inteira.
+static func hit_rect(type: String, pos: Vector2i, rot: int) -> Rect2i:
+	var full := object_rect(type, pos, rot)
+	var rr := posmod(rot, 360)
+	if rr % 90 != 0:
+		return full
+	var f := Models.footprint(type)
+	var center := (Vector2(full.position) + Vector2(full.size) / 2.0) / SUB
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for corner in [f.position, Vector2(f.end.x, f.position.y), Vector2(f.position.x, f.end.y), f.end]:
+		var w: Vector2 = center + corner.rotated(deg_to_rad(rr))
+		lo = lo.min(w)
+		hi = hi.max(w)
+	# arredonda com folga de ~1/13 de tile: peças que sobram só um pouquinho do quarto de
+	# tile não roubam o quarto inteiro (assim duas cadeiras ficam lado a lado de verdade)
+	var a := Vector2i(floori(lo.x * SUB + 0.3), floori(lo.y * SUB + 0.3))
+	var b := Vector2i(ceili(hi.x * SUB - 0.3), ceili(hi.y * SUB - 0.3))
+	var r := Rect2i(a, b - a).intersection(full)
+	return r if r.size.x > 0 and r.size.y > 0 else full
+
+
 ## Caixa do móvel em unidades de 1/SUB de tile (arredondada para cima).
 ## Em ângulos de 45° a caixa é maior que o móvel: a colisão é conservadora.
 static func object_rect(type: String, pos: Vector2i, rot: int) -> Rect2i:
@@ -420,17 +656,60 @@ static func object_rect(type: String, pos: Vector2i, rot: int) -> Rect2i:
 
 # ---------- Salvar / carregar ----------
 
-func to_json() -> String:
+static func _objs_json(list: Array) -> Array:
 	var objs := []
-	for o in objects:
+	for o in list:
 		var od := {"type": o["type"], "x": o["pos"].x, "y": o["pos"].y, "rot": o["rot"]}
 		if int(o.get("var", 0)) > 0:
 			od["v"] = int(o["var"]) # variação de cor (só grava quando não é a original)
 		objs.append(od)
+	return objs
+
+
+## O térreo fica nos campos de sempre (saves antigos continuam abrindo); os andares de
+## cima vão em "upper", os telhados em "roofs" e o andar que estava ativo em "active".
+func to_json() -> String:
+	var l0 := level_data(0)
+	var upper := []
+	for i in range(1, LEVELS):
+		var d := level_data(i)
+		upper.append({"floors": d["floors"], "hwalls": d["hwalls"], "vwalls": d["vwalls"], "objects": _objs_json(d["objects"]), "paint": d["paint"]})
+	var rf := []
+	for r in roofs:
+		rf.append({"x": r["rect"].position.x, "y": r["rect"].position.y, "w": r["rect"].size.x, "h": r["rect"].size.y,
+			"level": r["level"], "style": r["style"], "color": r["color"]})
 	return JSON.stringify({
-		"version": 4, "cols": cols, "rows": rows,
-		"ground": ground, "floors": floors, "hwalls": hwalls, "vwalls": vwalls, "objects": objs,
+		"version": 5, "cols": cols, "rows": rows, "ground": ground,
+		"floors": l0["floors"], "hwalls": l0["hwalls"], "vwalls": l0["vwalls"], "objects": _objs_json(l0["objects"]), "paint": l0["paint"],
+		"upper": upper, "roofs": rf, "active": level,
 	})
+
+
+## Lê a lista de móveis de um save (descarta o que não existe mais ou ficou fora do terreno).
+func _parse_objects(list: Variant, mult: int) -> Array:
+	var out: Array = []
+	if typeof(list) != TYPE_ARRAY:
+		return out
+	for o in list:
+		if typeof(o) == TYPE_DICTIONARY and Catalog.OBJECTS.has(o.get("type", "")):
+			var pos := Vector2i(int(o["x"]), int(o["y"])) * mult
+			var rot := int(o["rot"])
+			var r := object_rect(o["type"], pos, rot)
+			if r.position.x >= 0 and r.position.y >= 0 and r.end.x <= cols * SUB and r.end.y <= rows * SUB:
+				var v := int(o.get("v", 0))
+				if v < 0 or v >= Catalog.variants(o["type"]).size():
+					v = 0
+				out.append({"type": o["type"], "pos": pos, "rot": rot, "var": v})
+	return out
+
+
+static func _parse_paint(pd: Variant) -> Dictionary:
+	var out := {}
+	if typeof(pd) == TYPE_DICTIONARY:
+		for k in pd:
+			if Catalog.PAINTS.has(String(pd[k])):
+				out[String(k)] = String(pd[k])
+	return out
 
 
 func load_json(text: String) -> bool:
@@ -462,23 +741,37 @@ func load_json(text: String) -> bool:
 				gr[y][x] = Catalog.DEFAULT_GROUND
 			if fl[y][x] != "" and not Catalog.FLOORS.has(fl[y][x]):
 				fl[y][x] = ""
+	level = 0
+	_stash = {}
 	floors = fl
+	paint = _parse_paint(parsed.get("paint", {}))
 	hwalls = hw
 	vwalls = vw
 	ground = gr
 	# saves antigos (versão < 4) guardavam o móvel em tiles inteiros
 	var mult := 1 if int(parsed.get("version", 1)) >= 4 else SUB
-	objects = []
-	for o in parsed["objects"]:
-		if Catalog.OBJECTS.has(o["type"]):
-			var pos := Vector2i(int(o["x"]), int(o["y"])) * mult
-			var rot := int(o["rot"])
-			var r := object_rect(o["type"], pos, rot)
-			if r.position.x >= 0 and r.position.y >= 0 and r.end.x <= cols * SUB and r.end.y <= rows * SUB:
-				var v := int(o.get("v", 0))
-				if v < 0 or v >= Catalog.variants(o["type"]).size():
-					v = 0
-				objects.append({"type": o["type"], "pos": pos, "rot": rot, "var": v})
+	objects = _parse_objects(parsed["objects"], mult)
+	# andares de cima
+	var up = parsed.get("upper", [])
+	if typeof(up) == TYPE_ARRAY:
+		for i in mini(up.size(), LEVELS - 1):
+			var u: Dictionary = up[i]
+			var ufl := _fit(u.get("floors", []), sc, sr, cols, rows, "")
+			for y in rows:
+				for x in cols:
+					if ufl[y][x] != "" and not Catalog.FLOORS.has(ufl[y][x]):
+						ufl[y][x] = ""
+			_stash[i + 1] = {"floors": ufl, "hwalls": _fit(u.get("hwalls", []), sc, sr + 1, cols, rows + 1, ""),
+				"vwalls": _fit(u.get("vwalls", []), sc + 1, sr, cols + 1, rows, ""),
+				"objects": _parse_objects(u.get("objects", []), 1), "paint": _parse_paint(u.get("paint", {}))}
+	roofs = []
+	var rf = parsed.get("roofs", [])
+	if typeof(rf) == TYPE_ARRAY:
+		for r in rf:
+			if typeof(r) == TYPE_DICTIONARY and Catalog.ROOF_STYLES.has(String(r.get("style", ""))):
+				roofs.append({"rect": Rect2i(int(r["x"]), int(r["y"]), int(r["w"]), int(r["h"])), "level": int(r.get("level", 0)),
+					"style": String(r["style"]), "color": String(r.get("color", r["style"]))})
+	use_level(clampi(int(parsed.get("active", 0)), 0, LEVELS - 1))
 	changed.emit()
 	return true
 

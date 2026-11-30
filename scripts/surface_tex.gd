@@ -36,6 +36,49 @@ void fragment() {
 """
 static var _shader: Shader
 
+## Paredes: a mesma ideia, mas a textura é projetada no plano da face (x/y ou z/y).
+const WALL_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 base_col : source_color;
+uniform vec4 line_col : source_color;
+varying vec3 wpos;
+varying vec3 wnrm;
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	vec2 uv = abs(wnrm.x) > 0.5 ? vec2(wpos.z, -wpos.y) : vec2(wpos.x, -wpos.y);
+	vec2 m = texture(mask, uv * 0.25).rg;
+	vec3 c = mix(base_col.rgb, line_col.rgb, m.g);
+	float k = (m.r - 0.5) * 2.0;
+	c = k > 0.0 ? mix(c, vec3(1.0), k) : c * (1.0 + k);
+	ALBEDO = c;
+	ROUGHNESS = 0.85;
+}
+"""
+static var _wall_shader: Shader
+const WALL_PATTERNS := ["w_plain", "w_cimento", "w_tijolo", "w_metro", "w_azulejo", "w_pedra", "w_ripado", "w_listras", "w_poa"]
+
+
+## Material de uma pintura de parede (id de Catalog.PAINTS).
+static func wall_material(id: String) -> ShaderMaterial:
+	var key := "paint/" + id
+	if not _mats.has(key):
+		if _wall_shader == null:
+			_wall_shader = Shader.new()
+			_wall_shader.code = WALL_SHADER
+		var def: Dictionary = Catalog.PAINTS[id]
+		var mat := ShaderMaterial.new()
+		mat.shader = _wall_shader
+		mat.set_shader_parameter("mask", get_mask(def["pattern"]))
+		mat.set_shader_parameter("base_col", Color.html(def["color"]))
+		mat.set_shader_parameter("line_col", Color.html(def["line"]))
+		_mats[key] = mat
+	return _mats[key]
+
 
 ## Material do piso/chão `id` (kind "floor" ou "ground"): o desenho da família + as cores da variação.
 static func material(kind: String, id: String) -> ShaderMaterial:
@@ -90,12 +133,16 @@ static func finish() -> void:
 
 
 static func _warm_all() -> void:
+	var names: Array = []
 	for f in Catalog.FLOOR_FAMILIES + Catalog.GROUND_FAMILIES:
+		names.append(f["id"])
+	names.append_array(WALL_PATTERNS)
+	for n in names:
 		if _abort:
 			return
-		var img := _make_image(f["id"])
+		var img := _make_image(n)
 		_mutex.lock()
-		_imgs[f["id"]] = img
+		_imgs[n] = img
 		_mutex.unlock()
 
 
@@ -153,6 +200,65 @@ static func _ns(x: int, y: int) -> float: # ruído suave, -1..1
 static func _make(b: PackedByteArray, family: String) -> void:
 	var t := TILE
 	match family:
+		# ---------- paredes (64 px = 1 tile; a parede tem 1,6 tile de altura) ----------
+		"w_plain":
+			for y in SIZE:
+				for x in SIZE:
+					_put(b, x, y, _ns(x, y) * 0.035 + _nf(x, y) * 0.015, 0.0)
+		"w_cimento":
+			for y in SIZE:
+				for x in SIZE:
+					_put(b, x, y, _ns(x * 2, y * 2) * 0.12 + _nf(x, y) * 0.05 - (0.1 if _h(x / 3, y / 3, 9) > 0.985 else 0.0), 0.0)
+		"w_tijolo", "w_metro":
+			# tijolinhos (ou azulejos metrô) em fileiras desencontradas, com rejunte
+			var bw := 32
+			var bh := 11 if family == "w_tijolo" else 16
+			for y in SIZE:
+				var row := y / bh
+				var off := (bw / 2) * (row % 2)
+				for x in SIZE:
+					var col := (x + off) / bw
+					var xin := (x + off) % bw
+					var yin := y % bh
+					if xin < 2 or yin < 2:
+						_put(b, x, y, 0.0, 1.0)
+					elif family == "w_tijolo":
+						_put(b, x, y, (_h(col, row, 11) - 0.5) * 0.3 + _nf(x, y) * 0.08, 0.0)
+					else:
+						_put(b, x, y, (0.12 if yin < 4 else 0.0) + (_h(col, row, 12) - 0.5) * 0.05, 0.0)
+		"w_azulejo":
+			for y in SIZE:
+				for x in SIZE:
+					if x % 32 < 2 or y % 32 < 2:
+						_put(b, x, y, 0.0, 1.0)
+					else:
+						_put(b, x, y, (0.1 if (x % 32) < 6 and (y % 32) < 6 else 0.0) + (_h(x / 32, y / 32, 13) - 0.5) * 0.06, 0.0)
+		"w_pedra":
+			_voronoi(b, 16, false)
+		"w_ripado":
+			# ripas de madeira em pé, com frestas escuras
+			for y in SIZE:
+				for x in SIZE:
+					var slat := x / 12
+					if x % 12 < 2:
+						_put(b, x, y, -0.2, 1.0)
+					else:
+						var grain := sin(x * 1.7 + _nf(x, y >> 2) * 4.0 + _h(slat, 0, 14) * 8.0) * 0.05
+						_put(b, x, y, (_h(slat, 1, 15) - 0.5) * 0.2 + grain, 0.0)
+		"w_listras":
+			for y in SIZE:
+				for x in SIZE:
+					var st := (x / 16) % 2
+					var pin := x % 16 == 8 and st == 0
+					_put(b, x, y, _nf(x, y) * 0.02, 1.0 if st == 1 else (0.5 if pin else 0.0))
+		"w_poa":
+			for y in SIZE:
+				for x in SIZE:
+					var gy := y % 21
+					var ox := 10 if (y / 21) % 2 == 1 else 0
+					var dx := float((x + ox) % 21) - 10.0
+					var on := dx * dx + (gy - 10.0) * (gy - 10.0) < 14.0
+					_put(b, x, y, _nf(x, y) * 0.02, 1.0 if on else 0.0)
 		"madeira", "deck":
 			# tábuas na horizontal, emendas desencontradas, veio da madeira
 			var deck := family == "deck"
