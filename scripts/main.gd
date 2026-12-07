@@ -1,10 +1,8 @@
 extends Node2D
 ## Controlador: liga dados, visual, interface e entrada do jogador.
 
-const CELL := 30
-
 var data: BuildData
-var view: GridView
+var view := ToolPreview.new() # estado do cursor/prévias (o View3D desenha)
 var palette: Palette
 var history := History.new()
 
@@ -22,7 +20,7 @@ var save_menu: SaveMenu   # janela própria de salvar/carregar (pasta padrão, c
 var start_menu: StartMenu # menu inicial (o bairro gira em 3D ao fundo)
 var current_name := ""    # nome da casa aberta (sugestão ao salvar)
 var _in_start := false
-var mode_3d := false
+var roofs_on := true      # telhados à mostra (T); o menu inicial mostra sempre e depois volta a isto
 # traçado de parede em linha reta (clique num canto, arraste, solte)
 var wall_active := false
 var wall_start := Vector2i.ZERO   # canto da grade onde o traçado começou
@@ -36,9 +34,6 @@ var room_preview: Array = []      # células do cômodo sob o cursor (piso: pree
 var rect_active := false
 var rect_start := Vector2i.ZERO
 var rect_cur := Vector2i.ZERO
-var panning := false # arrastando o terreno com o botão do meio (2D)
-var _rot_tween: Tween # animação do giro do 2D (Q/E)
-const PAN_SPEED := 700.0 # pixels por segundo ao andar com WASD no 2D
 # Demolir: cada traçado só apaga o mesmo tipo da primeira coisa apagada
 # ("wall" = item de parede, "edge" = parede, "surface", "floor" = móvel, "tile" = piso)
 var erase_lock := ""
@@ -47,6 +42,13 @@ var held_type := ""   # móvel sendo movido ("" = nenhum)
 var held_rot := 0
 var held_dy := 0.0  # altura ajustada (9/0) do móvel segurado
 var lift := 0.0     # altura ajustada (9/0) do móvel do catálogo que vai ser colocado
+var brush := 1.5 # raio do pincel de relevo (9/0 muda)
+## Força do pincel de relevo (Alt+9/0): quanto sobe/desce por segundo no meio do pincel.
+const BRUSH_RATES := [0.25, 0.5, 1.0, 1.8, 3.0]
+const BRUSH_NAMES := ["muito suave", "suave", "média", "forte", "muito forte"]
+var brush_force := 2
+var flatten_target := 0.0 # Nivelar: altura onde o traço começou (botão direito: altura da casa)
+var _terrain_tick := 0.0  # som e status do pincel não precisam ser a cada quadro
 var paint_part := "full" # pintura: "full" parede inteira, "top" metade de cima, "bottom" metade de baixo
 var held_orig := {}    # posição/rotação originais, para voltar se a nova for inválida
 var held_children: Array = [] # itens que estavam em cima do móvel sendo movido (vão junto)
@@ -60,20 +62,14 @@ func _ready() -> void:
 	data = BuildData.new(40, 28)
 	_demo_house()
 
-	traffic = Traffic.new() # carros e pedestres passando na rua (2D e 3D)
+	traffic = Traffic.new() # carros e pedestres passando na rua
 	traffic.setup(data.cols, data.rows)
 	add_child(traffic)
-	view = GridView.new()
-	view.data = data
-	view.traffic = traffic
-	view.cell_size = CELL
-	_fit_view()
-	add_child(view)
-	data.changed.connect(view.redraw_all)
 	data.changed.connect(func(): _changes += 1)
-	data.changed.connect(func(): if mode_3d: view3d.mark_dirty())
+	data.changed.connect(func(): if view3d != null: view3d.mark_dirty())
 	data.changed.connect(func(): if palette != null and view3d != null: palette.show_level(data.level, view3d.show_roofs))
 	data.items_dropped.connect(_on_items_dropped)
+	data.resized.connect(_on_lot_resized)
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -112,7 +108,7 @@ func _ready() -> void:
 	view3d.traffic = traffic
 	add_child(view3d)
 	palette.show_walls(view3d.wall_mode)
-	view3d.set_active(false)
+	palette.set_3d_mode(true)
 	_update_status()
 
 	# menus por cima de tudo, com o mesmo visual da barra
@@ -134,8 +130,6 @@ func _ready() -> void:
 # ---------- Entrada ----------
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed:
-		panning = false
 	if event is InputEventKey and (event.keycode == KEY_SHIFT or event.keycode == KEY_ALT):
 		_refresh_cursor()
 	# garante que o traço termina mesmo se o mouse soltar sobre o painel
@@ -146,15 +140,9 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _in_start or save_menu.visible:
 		return # menu aberto: o jogo atrás não recebe nada
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_V:
-		_toggle_3d()
-		return
-	if mode_3d:
-		# 3D: botão do meio/roda (ou Alt+esquerdo, ou esquerdo sem ferramenta) mexem na câmera;
-		# o resto segue para as mesmas ferramentas do 2D
-		if view3d.handle_camera_input(event, tool_kind == "none", not _placing_object()):
-			return
-	elif _handle_2d_camera(event):
+	# botão do meio/roda (ou Alt+esquerdo, ou esquerdo sem ferramenta) mexem na câmera;
+	# o resto segue para as ferramentas
+	if view3d.handle_camera_input(event, tool_kind == "none", not _placing_object()):
 		return
 	if event is InputEventMouseButton and event.pressed:
 		get_viewport().gui_release_focus() # clicou no terreno: a busca solta o teclado
@@ -170,6 +158,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			before = data.to_json()
 			erase_lock = ""
 			last_pos = _mouse_cellf()
+			if tool_kind == "terrain" and data.level == 0 and data.in_bounds(Vector2i(floori(last_pos.x), floori(last_pos.y))):
+				flatten_target = data.base_h if erasing else data.terrain_at(last_pos)
+				if tool_id == "base" and not erasing: # Altura da casa: clique no terreno = casa nessa altura
+					data.set_base_h(data.terrain_at(last_pos))
+					_play("wall")
+					_update_status()
 			if tool_kind == "move" and not erasing:
 				_move_begin(last_pos)
 			elif tool_kind == "wall" or tool_kind == "room":
@@ -182,7 +176,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if ri >= 0:
 					data.remove_roof(ri)
 				return
-			elif _rect_tool() and (not erasing or tool_kind in ["erase", "floor", "found", "plat"]):
+			elif _rect_tool() and (not erasing or tool_kind in ["erase", "floor", "found", "plat", "lake"]):
 				_rect_begin(Vector2i(floori(last_pos.x), floori(last_pos.y)))
 			_apply(last_pos)
 	elif event is InputEventMouseMotion:
@@ -225,15 +219,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				palette.select_tool("pick", "all")
 			KEY_J:
 				palette.select_tool("erase", "all")
-			KEY_Q:
-				_rotate_view(-1)
-			KEY_E:
-				_rotate_view(1)
 			KEY_HOME:
-				if mode_3d:
-					view3d.reframe()
-				else:
-					_fit_view()
+				view3d.reframe()
 			KEY_Z:
 				if ctrl:
 					if event.shift_pressed:
@@ -256,8 +243,7 @@ func _mouse_cell() -> Vector2i:
 	return Vector2i(floori(p.x), floori(p.y))
 
 
-## Demolir/botão direito. Ordem no 2D: item de parede, parede, item em cima de móvel,
-## móvel, piso. No 3D: o objeto que o raio do mouse acerta primeiro, depois parede e piso.
+## Demolir/botão direito: o objeto que o raio do mouse acerta primeiro, depois parede e piso.
 ## Depois da primeira coisa apagada, o resto do traçado só apaga coisas do mesmo tipo
 ## (assim um clique no vasinho não leva a mesa embaixo, nem a parede atrás do quadro).
 func _erase(pf: Vector2) -> void:
@@ -301,29 +287,16 @@ func _update_hover_target(pf: Vector2) -> void:
 
 ## O que está sob o cursor para Demolir/Mover/Conta-gotas: {"obj": índice ou -1,
 ## "edge": parede ou NO_EDGE, "side": lado da parede}. É o mesmo cálculo do destaque.
-## 3D: o que o raio do mouse acerta primeiro (peça por peça dos móveis, ou a parede).
-## 2D: item de parede, depois a parede (se walls), depois o de cima, o de chão e o tapete,
-## sempre pelo formato de verdade do móvel.
-func _target(pf: Vector2, walls: bool) -> Dictionary:
+## É o que o raio do mouse acerta primeiro (peça por peça dos móveis, ou a parede).
+func _target(_pf: Vector2, walls: bool) -> Dictionary:
 	var out := {"obj": -1, "edge": BuildData.NO_EDGE, "side": 0}
-	if mode_3d:
-		var po := view3d._pick_object_t()
-		var pw: Dictionary = view3d.pick_wall() if walls else {"edge": BuildData.NO_EDGE, "t": INF}
-		if po[0] >= 0 and po[1] <= pw["t"]:
-			out["obj"] = po[0]
-		elif pw["edge"] != BuildData.NO_EDGE:
-			out["edge"] = pw["edge"]
-			out["side"] = pw["side"]
-		return out
-	out["obj"] = data.best_object_at(pf, ["wall"])
-	if out["obj"] < 0 and walls:
-		var ne := data.nearest_built_edge(pf, 0.18)
-		if ne["edge"] != BuildData.NO_EDGE:
-			out["edge"] = ne["edge"]
-			out["side"] = BuildData.side_of(ne["edge"], pf)
-			return out
-	if out["obj"] < 0:
-		out["obj"] = data.best_object_at(pf, ["surface", "floor", "rug"])
+	var po := view3d._pick_object_t()
+	var pw: Dictionary = view3d.pick_wall() if walls else {"edge": BuildData.NO_EDGE, "t": INF}
+	if po[0] >= 0 and po[1] <= pw["t"]:
+		out["obj"] = po[0]
+	elif pw["edge"] != BuildData.NO_EDGE:
+		out["edge"] = pw["edge"]
+		out["side"] = pw["side"]
 	return out
 
 
@@ -461,9 +434,7 @@ func _pick(pf: Vector2) -> void:
 		rot = int(o["rot"])
 		palette.select_tool("object", o["type"], int(o.get("var", 0)))
 		return
-	var ne := data.nearest_built_edge(pf, 0.45)
-	if mode_3d or tg["edge"] != BuildData.NO_EDGE:
-		ne = {"edge": tg["edge"], "dist": 0.0}
+	var ne := {"edge": tg["edge"], "dist": 0.0}
 	var wid := data.get_wall_edge(ne["edge"])
 	var face := _paint_face(pf)
 	if not face.is_empty() and Catalog.wall_base(wid) == "wall" and data.get_paint(face[0], face[1]) != "":
@@ -486,21 +457,14 @@ func _pick(pf: Vector2) -> void:
 		palette.select_tool("ground", Catalog.GROUNDS[g]["family"], int(Catalog.GROUNDS[g]["variant"]))
 
 
-## Lado de parede sob o cursor (para pintar): [aresta, lado], ou [] se longe de parede.
-## O lado é o mesmo em que o cursor está (em cima/embaixo da linha, ou esquerda/direita).
-func _paint_face(pf: Vector2) -> Array:
-	if mode_3d: # 3D: a parede que o mouse acerta, do lado que está virado para a câmera
-		var pw := view3d.pick_wall()
-		var w3 := Catalog.wall_base(data.get_wall_edge(pw["edge"]))
-		if pw["edge"] == BuildData.NO_EDGE or w3 in ["fence", "gate", "hedge"]:
-			return []
-		return [pw["edge"], pw["side"]]
-	var ne := data.nearest_built_edge(pf, 0.45) # reta ou diagonal
-	var e: Vector3i = ne["edge"]
-	var wid := Catalog.wall_base(data.get_wall_edge(e))
-	if e == BuildData.NO_EDGE or wid in ["fence", "gate", "hedge"]:
+## Lado de parede sob o cursor (para pintar): [aresta, lado], ou [] se não há parede.
+## É a parede que o mouse acerta, do lado que está virado para a câmera.
+func _paint_face(_pf: Vector2) -> Array:
+	var pw := view3d.pick_wall()
+	var w3 := Catalog.wall_base(data.get_wall_edge(pw["edge"]))
+	if pw["edge"] == BuildData.NO_EDGE or w3 in ["fence", "gate", "hedge"]:
 		return []
-	return [e, BuildData.side_of(e, pf)]
+	return [pw["edge"], pw["side"]]
 
 
 ## Piso (ou pintura) no modo Cômodo, ou Shift+clique: o espaço fechado por paredes todo.
@@ -540,7 +504,7 @@ func _on_items_dropped(count: int) -> void:
 
 ## Piso/chão em retângulo: arrasta de uma célula à outra e preenche ao soltar.
 func _rect_tool() -> bool:
-	return tool_kind in ["roof", "found", "plat"] or (paint_mode == "area" and (tool_kind == "floor" or tool_kind == "ground" or tool_kind == "erase"))
+	return tool_kind in ["roof", "found", "plat"] or (paint_mode == "area" and tool_kind in ["floor", "ground", "erase", "lake"])
 
 
 func _rect_begin(c: Vector2i) -> void:
@@ -595,9 +559,13 @@ func _rect_commit_tool() -> void:
 		data.set_plat(r, 0.0 if erasing else data.build_plat)
 		_refresh_cursor()
 		return
-	if tool_kind == "floor" and data.level != 0 and Catalog.is_pool(tool_id):
-		palette.set_status("Piscina só no térreo.")
-		warned = true
+	if tool_kind == "lake":
+		var lc: Array = []
+		for y in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
+				lc.append(Vector2i(x, y))
+		data.set_lakes(lc, not erasing)
+		_refresh_cursor()
 		return
 	var cells: Array = []
 	for y in range(r.position.y, r.end.y):
@@ -685,103 +653,52 @@ func _wall_commit() -> void:
 	_refresh_cursor()
 
 
-## 2D: roda = zoom (em torno do mouse), botão do meio arrastando = mover o terreno.
-func _handle_2d_camera(event: InputEvent) -> bool:
-	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			if event.pressed:
-				_zoom_view(1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12)
-			return true
-		if event.button_index == MOUSE_BUTTON_MIDDLE:
-			panning = event.pressed
-			return true
-	if event is InputEventMouseMotion and panning:
-		view.position += event.relative
-		return true
-	return false
-
-
-## Enquadra o terreno inteiro entre o menu de cima e a barra de baixo.
-func _fit_view() -> void:
-	if _rot_tween != null:
-		_rot_tween.kill()
-	view.rotation = 0.0
-	var area := Vector2(1280, 720 - Palette.BAR_HEIGHT - Palette.MENU_HEIGHT)
-	var z := minf(area.x / (data.cols * CELL), area.y / (data.rows * CELL)) * 0.97
-	view.scale = Vector2(z, z)
-	view.position = Vector2((area.x - data.cols * CELL * z) / 2.0, Palette.MENU_HEIGHT + (area.y - data.rows * CELL * z) / 2.0)
-
-
-## Centro da área visível do 2D (entre o menu de cima e a barra de baixo).
-func _view_center() -> Vector2:
-	return Vector2(640, Palette.MENU_HEIGHT + (720 - Palette.BAR_HEIGHT - Palette.MENU_HEIGHT) / 2.0)
-
-
-## Q/E: gira o 2D em 90° em volta do centro da tela, com uma animação curta.
-func _rotate_view(dir: int) -> void:
-	if mode_3d or (_rot_tween != null and _rot_tween.is_running()):
-		return
-	var pivot := _view_center()
-	var start_rot := view.rotation
-	var start_pos := view.position
-	_rot_tween = create_tween()
-	_rot_tween.tween_method(func(t: float):
-		view.rotation = start_rot + t
-		view.position = pivot + (start_pos - pivot).rotated(t)
-		_refresh_cursor(), 0.0, dir * PI / 2.0, 0.18).set_trans(Tween.TRANS_SINE)
-
-
-## WASD / setas: anda pelo mapa no 2D (o 3D tem a própria câmera).
 func _process(dt: float) -> void:
 	if _in_start: # menu inicial: a câmera dá a volta no bairro bem devagar
 		view3d.yaw += dt * 0.05
 		view3d._update_cam()
 		return
-	if save_menu.visible:
-		return
-	if mode_3d or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META):
-		return
-	var focus := get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit: # digitando um nome de arquivo, por exemplo
-		return
-	var d := Vector2(
-		float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
-		float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
-	if d == Vector2.ZERO:
-		return
-	view.position -= d.normalized() * PAN_SPEED * dt # a câmera anda; o mapa vai no sentido contrário
-	_refresh_cursor()
+	if painting and tool_kind == "terrain" and not save_menu.visible:
+		_terrain_step(dt)
 
 
-## Zoom do 2D em torno do cursor (o ponto sob o mouse fica parado).
-func _zoom_view(f: float) -> void:
-	var mg := get_global_mouse_position()
-	var lp := view.to_local(mg)
-	var z := clampf(view.scale.x * f, 0.3, 4.0)
-	view.scale = Vector2(z, z)
-	view.position = mg - (lp * z).rotated(view.rotation)
-	_refresh_cursor()
+## Pincel de relevo: enquanto o botão está apertado, sobe/desce/nivela/suaviza um pouco a
+## cada quadro (parado num lugar, o morro continua crescendo). Botão direito faz o contrário.
+func _terrain_step(dt: float) -> void:
+	if data.level != 0 or tool_id == "base":
+		return
+	var p := _mouse_cellf()
+	if not data.in_bounds(Vector2i(floori(p.x), floori(p.y))):
+		return
+	var mode := tool_id
+	if erasing:
+		mode = {"raise": "lower", "lower": "raise"}.get(mode, mode)
+	var changed := data.terrain_brush(p, brush, mode, BRUSH_RATES[brush_force] * minf(dt, 0.05), flatten_target)
+	_terrain_tick -= dt
+	if changed and _terrain_tick <= 0.0:
+		_terrain_tick = 0.18
+		_play("floor")
+		_update_status()
+		_refresh_cursor()
 
 
 func _mouse_cellf() -> Vector2:
-	if mode_3d:
-		# no 3D a mira depende do item: na altura da parede, no tampo dos móveis, ou no chão
-		var t := held_type if held_type != "" else (tool_id if tool_kind == "object" else "")
-		if t != "":
-			match Catalog.mount(t):
-				"wall":
-					return view3d.mouse_plane(float(Catalog.OBJECTS[t]["y"]) + Models.height(t) / 2.0)
-				"surface":
-					return view3d.mouse_on_surfaces()
-		return view3d.mouse_ground()
-	return view.get_local_mouse_position() / CELL
+	# a mira depende do item: na altura da parede, no tampo dos móveis, ou no chão
+	var t := held_type if held_type != "" else (tool_id if tool_kind == "object" else "")
+	if t != "":
+		match Catalog.mount(t):
+			"wall":
+				return view3d.mouse_plane(float(Catalog.OBJECTS[t]["y"]) + Models.height(t) / 2.0)
+			"surface":
+				return view3d.mouse_on_surfaces()
+	return view3d.mouse_ground()
 
 
 ## Anda da última posição até a nova em passos curtos, para não pular arestas.
 func _stroke_to(p: Vector2) -> void:
 	var steps := maxi(1, ceili(last_pos.distance_to(p) / 0.25))
-	if mode_3d and (erasing or tool_kind == "erase"):
-		steps = 1 # no 3D o apagar mira pelo raio do mouse: um alvo por movimento
+	if erasing or tool_kind == "erase":
+		steps = 1 # o apagar mira pelo raio do mouse: um alvo por movimento
 	for i in range(1, steps + 1):
 		_apply(last_pos.lerp(p, float(i) / steps))
 	last_pos = p
@@ -791,10 +708,10 @@ func _apply(pf: Vector2) -> void:
 	var n := _changes
 	_apply_tool(pf)
 	if _changes != n:
-		if erasing or tool_kind == "erase":
+		if (erasing and tool_kind != "terrain") or tool_kind == "erase":
 			_play("erase")
 		else:
-			_play({"paint": "paint", "trim": "paint", "ground": "floor", "floor": "floor", "object": "place"}.get(tool_kind, ""))
+			_play({"paint": "paint", "trim": "paint", "ground": "floor", "floor": "floor", "object": "place", "terrain": "floor", "lake": "paint"}.get(tool_kind, ""))
 
 
 func _apply_tool(pf: Vector2) -> void:
@@ -805,7 +722,19 @@ func _apply_tool(pf: Vector2) -> void:
 	if wall_active:
 		return # o traçado de parede/cômodo é tratado por _wall_begin / _wall_update / _wall_commit
 	var c := Vector2i(floori(pf.x), floori(pf.y))
-	if erasing or tool_kind == "erase":
+	if tool_kind == "terrain":
+		if data.level != 0:
+			palette.set_status("O relevo do terreno é só no térreo.")
+			warned = true
+			return
+		pass # o pincel age por tempo enquanto o botão está apertado (_terrain_step em _process)
+	elif tool_kind == "lake":
+		if data.level != 0:
+			palette.set_status("Lago só no térreo.")
+			warned = true
+			return
+		data.set_lakes([c], not erasing) # botão direito tira a água (não apaga pisos/móveis)
+	elif erasing or tool_kind == "erase":
 		_erase(pf)
 	elif tool_kind == "paint":
 		var face := _paint_face(pf)
@@ -818,10 +747,6 @@ func _apply_tool(pf: Vector2) -> void:
 	elif tool_kind == "ground":
 		data.set_ground(c, tool_id)
 	elif tool_kind == "floor":
-		if data.level != 0 and Catalog.is_pool(tool_id):
-			palette.set_status("Piscina só no térreo.")
-			warned = true
-			return
 		var split := data.tfloors.has(BuildData._ck(c)) or data.get_wall_edge(Vector3i(c.x, c.y, 2)) != "" or data.get_wall_edge(Vector3i(c.x, c.y, 3)) != ""
 		if Input.is_key_pressed(KEY_ALT) or split:
 			# Alt: só o triângulo sob o cursor; célula com diagonal: só a metade daquele lado
@@ -873,6 +798,8 @@ func _sync_free_place() -> void:
 
 func _refresh_cursor() -> void:
 	_sync_free_place()
+	if tool_kind in ["terrain", "lake"] and not warned and not _in_start:
+		_update_status() # mostra a altura sob o cursor
 	view.hover = _mouse_cell() if tool_kind != "none" else Vector2i(-1, -1)
 	var pt := ""
 	var pr := rot
@@ -912,6 +839,8 @@ func _refresh_cursor() -> void:
 		if Input.is_key_pressed(KEY_ALT) or data.tfloors.has(BuildData._ck(hc)) or data.get_wall_edge(Vector3i(hc.x, hc.y, 2)) != "" or data.get_wall_edge(Vector3i(hc.x, hc.y, 3)) != "":
 			view.preview_tris = data.tris_at_point(mouse_pre, Input.is_key_pressed(KEY_ALT)).keys()
 	view.preview_bad = (wall_active and wall_erase) or (rect_active and (tool_kind == "erase" or erasing))
+	view.brush_radius = brush if tool_kind == "terrain" and tool_id != "base" else 0.0
+	view.brush_center = mouse_pre
 	_update_hover_target(mouse)
 	if tool_kind == "paint":
 		view.hover_edge = BuildData.NO_EDGE # a pintura destaca só o lado (hover_face)
@@ -925,9 +854,7 @@ func _refresh_cursor() -> void:
 		view.hover_vertex = Vector2i(roundi(mouse.x), roundi(mouse.y))
 	else:
 		view.hover_vertex = Vector2i(-1, -1)
-	view.refresh_cursor()
-	if mode_3d:
-		view3d.update_cursor(view)
+	view3d.update_cursor(view)
 
 
 # ---------- Ferramentas e ações ----------
@@ -939,13 +866,13 @@ func _on_tool_selected(kind: String, id: String) -> void:
 	tool_id = id
 	tool_base = id
 	tool_var = 0 # a paleta manda a variação lembrada logo em seguida
-	view.show_grid = kind in ["floor", "ground", "wall", "room", "roof", "found", "plat"]
+	view.show_grid = kind in ["floor", "ground", "wall", "room", "roof", "found", "plat", "lake"]
 	match kind:
 		"floor":
 			palette.set_paint_modes(["single", "area", "room"])
 		"paint", "trim":
 			palette.set_paint_modes(["single", "room"])
-		"ground", "erase":
+		"ground", "erase", "lake":
 			palette.set_paint_modes(["single", "area"])
 		_:
 			palette.set_paint_modes([])
@@ -996,21 +923,6 @@ func _escape() -> void:
 	_refresh_cursor()
 
 
-## Alterna entre o editor 2D e a visão 3D (os dados são os mesmos).
-func _toggle_3d() -> void:
-	if painting:
-		return
-	if held_type != "": # não deixa um móvel "no ar" ao trocar de visão
-		_escape()
-	mode_3d = not mode_3d
-	view.visible = not mode_3d
-	if mode_3d:
-		view3d.rebuild()
-	view3d.set_active(mode_3d)
-	palette.set_3d_mode(mode_3d)
-	_refresh_cursor()
-
-
 func _on_action(action: String) -> void:
 	match action:
 		"undo":
@@ -1026,13 +938,10 @@ func _on_action(action: String) -> void:
 		"clear":
 			history.record(data.to_json())
 			data.clear()
-		"view3d":
-			_toggle_3d()
 		"start":
 			_show_start(true)
 			return
-	if mode_3d and action != "view3d":
-		view3d.rebuild() # desfazer/carregar/limpar pelo menu com o 3D aberto
+	view3d.rebuild() # desfazer/carregar/limpar pelo menu com o 3D aberto
 
 
 func _rotate(step := 45) -> void:
@@ -1098,18 +1007,17 @@ func _load_from(path: String) -> bool:
 		history.record(snapshot)
 		current_name = path.get_file().get_basename()
 		palette.set_status("Casa \"%s\" carregada." % current_name)
-		if mode_3d:
-			view3d.rebuild()
+		view3d.rebuild()
 		if _in_start:
 			_leave_start()
 		return true
-	palette.set_status("Arquivo inválido (ou de outro tamanho de terreno): " + path)
+	palette.set_status("Arquivo inválido: " + path)
 	return false
 
 
 # ---------- Andares e telhado ----------
 
-## Troca o andar em edição (o 3D mostra do térreo até ele; o 2D mostra o de baixo apagado).
+## Troca o andar em edição (o 3D mostra do térreo até ele).
 func _set_level(i: int) -> void:
 	i = clampi(i, BuildData.MIN_LEVEL, BuildData.MAX_LEVEL)
 	if held_type != "":
@@ -1123,9 +1031,8 @@ func _set_level(i: int) -> void:
 
 
 func _set_roofs(on: bool) -> void:
+	roofs_on = on
 	view3d.show_roofs = on
-	view.show_roofs = on
-	view.redraw_all()
 	view3d.mark_dirty()
 	palette.show_level(data.level, on)
 
@@ -1164,6 +1071,40 @@ func _lift(dir: int, big: bool) -> void:
 		else:
 			lift = minf(lift, lim)
 			shown = lift
+	elif tool_kind == "lake":
+		var c := _mouse_cell()
+		var snap := data.to_json()
+		if data.shift_lake_level(c, BuildData.LAKE_STEP * dir * (4.0 if big else 1.0)):
+			history.record(snap)
+			palette.set_status("Nível da água deste lago: %s (9 desce · 0 sobe)" % _fmt_h(data.lake_level(c)))
+			_play("rotate")
+		else:
+			palette.set_status("Ponha o cursor em cima de um lago para mudar o nível da água com 9/0.")
+		warned = true
+		return
+	elif tool_kind == "terrain" and tool_id == "base":
+		var snap := data.to_json()
+		data.set_base_h(data.base_h + BuildData.BASE_STEP * 2.0 * dir * (5.0 if big else 1.0))
+		if data.to_json() != snap:
+			history.record(snap)
+		palette.set_status("Altura da casa: %s (9 desce · 0 sobe · Shift = passo maior)" % _fmt_h(data.base_h))
+		warned = true
+		_refresh_cursor()
+		_play("rotate")
+		return
+	elif tool_kind == "terrain" and Input.is_key_pressed(KEY_ALT):
+		brush_force = clampi(brush_force + dir, 0, BRUSH_RATES.size() - 1)
+		palette.set_status("Força do pincel: %s (Alt+9 diminui · Alt+0 aumenta)" % BRUSH_NAMES[brush_force])
+		warned = true
+		_play("rotate")
+		return
+	elif tool_kind == "terrain":
+		brush = clampf(brush + 0.5 * dir * (2.0 if big else 1.0), 0.5, 5.0)
+		palette.set_status("Pincel do relevo: %s de raio (9 diminui · 0 aumenta · Alt+9/0 muda a força)" % String.num(brush, 1).replace(".", ","))
+		warned = true
+		_refresh_cursor()
+		_play("rotate")
+		return
 	elif tool_kind == "plat":
 		data.build_plat = clampf(snappedf(data.build_plat + (BuildData.PLAT_STEP if dir > 0 else -BuildData.PLAT_STEP) * (2.0 if big else 1.0), BuildData.PLAT_STEP), BuildData.PLAT_STEP, BuildData.PLAT_MAX)
 		palette.set_status("Plataformas novas: %s de altura (9 desce · 0 sobe)" % String.num(data.build_plat, 2).replace(".", ","))
@@ -1254,7 +1195,6 @@ func _show_start(from_game: bool) -> void:
 		_escape()
 	_in_start = true
 	palette.visible = false
-	view.visible = false
 	view3d.rebuild()
 	view3d.set_active(true)
 	view3d.target = Vector3(data.cols / 2.0, 0, data.rows / 2.0)
@@ -1276,13 +1216,10 @@ func _leave_start() -> void:
 	palette.visible = true
 	view3d.set_time(palette._time_slider.value) # volta para a hora escolhida no relógio
 	view3d.all_levels = false
-	view3d.show_roofs = view.show_roofs
+	view3d.show_roofs = roofs_on
 	view3d.mark_dirty()
-	view3d.set_active(mode_3d)
-	view.visible = not mode_3d
-	if mode_3d:
-		view3d.reframe()
-	_fit_view()
+	view3d.set_active(true)
+	view3d.reframe()
 	_refresh_cursor()
 
 
@@ -1301,6 +1238,8 @@ func _on_start_choice(action: String) -> void:
 			_leave_start()
 		"demo":
 			history = History.new()
+			if data.cols != 40 or data.rows != 28: # a casa de exemplo é feita para o terreno grande
+				data.resize(40, 28)
 			data.clear(false)
 			_demo_house()
 			data.changed.emit()
@@ -1308,8 +1247,20 @@ func _on_start_choice(action: String) -> void:
 			_leave_start()
 		"load":
 			save_menu.open("load")
+		_ when action.begins_with("new:"): # "new:30x20" = terreno vazio desse tamanho
+			var wh := action.substr(4).split("x")
+			history = History.new()
+			data.resize(int(wh[0]), int(wh[1]))
+			current_name = ""
+			_leave_start()
 		"quit":
 			get_tree().quit()
+
+
+## Terreno de outro tamanho: refaz o bairro em volta, as ruas e enquadra de novo.
+func _on_lot_resized() -> void:
+	traffic.reset(data.cols, data.rows)
+	view3d.reset_scenery()
 
 
 ## Dica da ferramenta atual (a linha de status à direita das abas).
@@ -1334,6 +1285,16 @@ func _update_status() -> void:
 			tip = "Clique em qualquer coisa para pegar igual (com a mesma cor)"
 		"roof":
 			tip = "Arraste um retângulo em cima das paredes para cobrir com telhado · botão direito no telhado tira · T mostra/esconde"
+		"terrain":
+			if tool_id == "base":
+				tip = "Clique no terreno para pôr a casa nessa altura · 9/0 sobe e desce · tudo o que está construído vai junto (casa: %s)" % _fmt_h(data.base_h)
+			else:
+				tip = {"raise": "Segure para subir o terreno · botão direito cava", "lower": "Segure para cavar · botão direito sobe",
+					"flatten": "Segure para nivelar na altura onde clicou · botão direito nivela na altura da casa",
+					"smooth": "Segure para suavizar o relevo"}.get(tool_id, "") \
+					+ " · 9/0 tamanho · Alt+9/0 força (%s) · a borda do lote fica no nível da rua" % BRUSH_NAMES[brush_force]
+		"lake":
+			tip = "Pinte o lago (o fundo é cavado sozinho) · 9/0 em cima do lago muda o nível da água · botão direito tira a água · cavar ao lado alaga"
 		"found":
 			tip = "Arraste um retângulo para elevar a casa (só no térreo) · portas na borda ganham degraus · botão direito arrastando tira"
 		"plat":
@@ -1346,7 +1307,17 @@ func _update_status() -> void:
 			tip = "Clique ou arraste para demolir" if paint_mode == "single" else "Arraste um retângulo: tudo dentro dele sai"
 		_:
 			tip = "Escolha algo na barra de baixo · H mover · I conta-gotas · J demolir · PgUp/PgDn troca de andar · U altura das paredes novas · M som"
+	if tool_kind in ["terrain", "lake"] and data.level == 0:
+		var mp := _mouse_cellf()
+		if data.in_bounds(Vector2i(floori(mp.x), floori(mp.y))):
+			var wl := data.lake_level(Vector2i(floori(mp.x), floori(mp.y)))
+			tip = "Altura aqui: %s%s · %s" % [_fmt_h(data.terrain_at(mp)), (" (água: %s)" % _fmt_h(wl)) if wl > -INF else "", tip]
 	palette.set_status(tip + " · Ctrl+Z desfaz · Roda = zoom · Q/E = girar")
+
+
+## Altura com sinal e vírgula: "+0,85", "-0,30".
+func _fmt_h(h: float) -> String:
+	return ("+" if h >= 0.0 else "") + String.num(snappedf(h, 0.01), 2).replace(".", ",")
 
 
 # ---------- Casa de exemplo ----------

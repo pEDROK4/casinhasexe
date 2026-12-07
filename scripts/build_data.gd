@@ -6,6 +6,13 @@ extends RefCounted
 signal changed
 ## Itens que ficaram sem apoio (parede demolida, móvel de baixo removido) e saíram junto.
 signal items_dropped(count: int)
+## O terreno mudou de tamanho (novo terreno ou save de outro tamanho): o cenário em volta refaz.
+signal resized
+
+## Tamanhos de terreno do "Novo terreno" (nome, colunas, linhas).
+const LOT_SIZES := [["Pequeno", 20, 15], ["Médio", 30, 20], ["Grande", 40, 28], ["Enorme", 50, 40]]
+const LOT_MIN := 8
+const LOT_MAX := 64
 
 var cols := 24
 var rows := 16
@@ -45,6 +52,27 @@ var ignore_collisions := false
 ## sobe (ou desce, nos itens de parede) em relação à altura normal. Passo de LIFT_STEP.
 const LIFT_STEP := 0.05
 const LIFT_MAX := 2.5
+## Relevo do terreno (térreo): altura de cada CANTO da grade, theight[y][x] com
+## y 0..rows e x 0..cols. Paredes, fundação, plataforma e piscina ficam na altura da
+## casa (base_h): ao construir, os cantos delas vão para base_h e o terreno em volta
+## faz uma transição suave. A borda do lote fica no nível da rua (0). Pisos e móveis
+## fora da casa seguem o relevo.
+const TERRAIN_MIN := -2.0
+const TERRAIN_MAX := 3.0
+var theight: Array = []
+## Altura da casa: o térreo inteiro (e tudo em cima/embaixo dele) fica nessa altura.
+const BASE_MIN := -1.5
+const BASE_MAX := 2.5
+const BASE_STEP := 0.05
+var base_h := 0.0
+## Lagos (térreo): células com água, "x,y" -> nível da água daquela célula. Cada lago
+## (células ligadas) guarda o seu nível: um lago novo nasce LAKE_DROP abaixo da margem
+## mais baixa; pintado encostado num lago, pega o nível dele; 9/0 sobe e desce.
+## O fundo é cavado LAKE_DEPTH abaixo da água.
+const LAKE_DROP := 0.22
+const LAKE_DEPTH := 0.48
+const LAKE_STEP := 0.05
+var lakes := {}
 ## Fundação (só no térreo): células da casa elevada, "x,y" -> true. Chão, paredes e móveis
 ## em cima dela sobem FOUND_H; portas na borda ganham degraus do lado de fora.
 const FOUND_H := 0.5
@@ -93,10 +121,401 @@ func _init(c := 24, r := 16) -> void:
 	clear(false)
 
 
+func _flat_heights() -> Array:
+	var g := []
+	for y in rows + 1:
+		var row := []
+		row.resize(cols + 1)
+		row.fill(0.0)
+		g.append(row)
+	return g
+
+
+# ---------- Relevo ----------
+
+func corner_h(x: int, y: int) -> float:
+	if x < 0 or y < 0 or y > rows or x > cols:
+		return 0.0
+	return theight[y][x]
+
+
+## Altura do terreno num ponto qualquer (em tiles), interpolando os 4 cantos da célula.
+func terrain_at(p: Vector2) -> float:
+	var x := clampi(floori(p.x), 0, cols - 1)
+	var y := clampi(floori(p.y), 0, rows - 1)
+	var u := clampf(p.x - x, 0.0, 1.0)
+	var v := clampf(p.y - y, 0.0, 1.0)
+	var top := lerpf(theight[y][x], theight[y][x + 1], u)
+	var bot := lerpf(theight[y + 1][x], theight[y + 1][x + 1], u)
+	return lerpf(top, bot, v)
+
+
+## A célula sai da altura da casa (algum canto fora de base_h)? Aí piso e chão seguem o relevo.
+func cell_sloped(c: Vector2i) -> bool:
+	for v in cell_corners(c):
+		if not is_equal_approx(corner_h(v.x, v.y), base_h):
+			return true
+	return false
+
+
+## Canto na borda do lote: fica no nível da rua (o pincel não mexe).
+func corner_border(x: int, y: int) -> bool:
+	return x <= 0 or y <= 0 or x >= cols or y >= rows
+
+
+## Canto preso na altura da casa: encosta em parede (do térreo), fundação, plataforma,
+## piscina ou porão construído embaixo.
+func corner_locked(x: int, y: int) -> bool:
+	var lv0 := level_data(0)
+	for e in [Vector3i(x, y, 0), Vector3i(x - 1, y, 0), Vector3i(x, y, 1), Vector3i(x, y - 1, 1)]:
+		if _edge_in(lv0, e) != "":
+			return true
+	var below := level_data(-1)
+	for c in [Vector2i(x - 1, y - 1), Vector2i(x, y - 1), Vector2i(x - 1, y), Vector2i(x, y)]:
+		if not in_bounds(c):
+			continue
+		var k := _ck(c)
+		if found.has(k) or lv0.get("plat", {}).has(k) or Catalog.is_pool(lv0["floors"][c.y][c.x]):
+			return true
+		for z in [2, 3]:
+			if _edge_in(lv0, Vector3i(c.x, c.y, z)) != "":
+				return true
+		if below["floors"][c.y][c.x] != "":
+			return true
+	return false
+
+
+func _edge_in(d: Dictionary, e: Vector3i) -> String:
+	if not edge_in_bounds(e):
+		return ""
+	match e.z:
+		0: return d["hwalls"][e.y][e.x]
+		1: return d["vwalls"][e.y][e.x]
+		2: return d.get("dwalls", [])[e.y][e.x] if d.has("dwalls") else ""
+	return d.get("awalls", [])[e.y][e.x] if d.has("awalls") else ""
+
+
+## Pincel de relevo em volta do ponto p (em tiles), com raio `radius`:
+## "raise"/"lower" sobem/descem `amount` (menos nas bordas), "flatten" puxa para
+## `target`, "smooth" puxa cada canto para a média dos vizinhos. Cantos presos e a
+## borda do lote não mexem. Chamado a cada quadro com amount = força × dt.
+## Retorna se algo mudou.
+func terrain_brush(p: Vector2, radius: float, mode: String, amount := 0.05, target := 0.0) -> bool:
+	var any := false
+	var x0 := maxi(0, floori(p.x - radius))
+	var x1 := mini(cols, ceili(p.x + radius))
+	var y0 := maxi(0, floori(p.y - radius))
+	var y1 := mini(rows, ceili(p.y + radius))
+	var old := {}
+	for y in range(maxi(0, y0 - 1), mini(rows, y1 + 1) + 1): # só a região do pincel (+1 para os vizinhos)
+		old[y] = theight[y].duplicate()
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var d := Vector2(x, y).distance_to(p)
+			if d > radius or corner_border(x, y) or corner_locked(x, y):
+				continue
+			var w := 1.0 - smoothstep(radius * 0.4, radius, d) # mais forte no meio
+			var h: float = old[y][x]
+			var nh := h
+			match mode:
+				"raise": nh = h + amount * w
+				"lower": nh = h - amount * w
+				"flatten": nh = move_toward(h, target, amount * 2.0 * w)
+				"smooth":
+					var sum := 0.0
+					var n := 0
+					for o in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+						var xx: int = x + o.x
+						var yy: int = y + o.y
+						if xx >= 0 and yy >= 0 and xx <= cols and yy <= rows:
+							sum += old[yy][xx]
+							n += 1
+					nh = lerpf(h, sum / maxf(n, 1), clampf(amount * 4.0, 0.0, 1.0) * w)
+			nh = clampf(nh, TERRAIN_MIN, TERRAIN_MAX)
+			if absf(nh - h) > 0.0001:
+				theight[y][x] = nh
+				any = true
+	if any:
+		_sync_lakes()
+		changed.emit()
+	return any
+
+
+## Põe os cantos na altura da casa: usado ao construir parede, fundação, piscina...
+## Onde o terreno mudou, os cantos em volta acompanham (transição suave, sem paredão).
+func flatten_corners(corners: Array) -> void:
+	var moved: Array = []
+	for v in corners:
+		if v.x >= 0 and v.y >= 0 and v.x <= cols and v.y <= rows:
+			if absf(theight[v.y][v.x] - base_h) > 0.01:
+				moved.append(v)
+			theight[v.y][v.x] = base_h
+	if not moved.is_empty():
+		_ease_around(moved)
+
+
+## Transição em volta dos cantos que foram para base_h: até EASE_R cantos de distância,
+## o terreno se aproxima de base_h (mais perto = mais). Não mexe em canto preso, borda nem lago.
+const EASE_R := 2
+func _ease_around(moved: Array) -> void:
+	var fixed := {}
+	for v in moved:
+		fixed[v] = true
+	var best := {} # canto -> quanto puxar (0..1)
+	for v in moved:
+		for dy in range(-EASE_R, EASE_R + 1):
+			for dx in range(-EASE_R, EASE_R + 1):
+				var w: Vector2i = v + Vector2i(dx, dy)
+				if fixed.has(w) or corner_border(w.x, w.y):
+					continue
+				var f := float(EASE_R + 1 - maxi(absi(dx), absi(dy))) / (EASE_R + 1)
+				if f > best.get(w, 0.0):
+					best[w] = f
+	for w in best:
+		if corner_locked(w.x, w.y) or _corner_touches_lake(w):
+			continue
+		theight[w.y][w.x] = lerpf(theight[w.y][w.x], base_h, best[w])
+
+
+## Muda a altura da casa: tudo o que está construído sobe/desce junto, os cantos presos
+## vão para a nova altura e o terreno em volta faz a transição.
+func set_base_h(h: float) -> void:
+	h = clampf(snappedf(h, BASE_STEP), BASE_MIN, BASE_MAX)
+	if is_equal_approx(h, base_h):
+		return
+	base_h = h
+	var locked: Array = []
+	for y in rows + 1:
+		for x in cols + 1:
+			if corner_locked(x, y):
+				locked.append(Vector2i(x, y))
+	flatten_corners(locked)
+	changed.emit()
+
+
+static func cell_corners(c: Vector2i) -> Array:
+	return [c, c + Vector2i(1, 0), c + Vector2i(0, 1), c + Vector2i(1, 1)]
+
+
+## Lago (true) ou tira (false) nas células: cavar o fundo é automático (não cava cantos presos).
+func set_lakes(cells: Array, on: bool) -> void:
+	var any := false
+	var removed: Array = []
+	var added: Array = []
+	for c in cells:
+		if not in_bounds(c) or level != 0:
+			continue
+		var k := _ck(c)
+		if on and not lakes.has(k):
+			if not _lake_ok(c):
+				continue # lago não entra em cima de parede, piso, fundação, piscina, nem na borda
+			lakes[k] = NAN # o nível vem logo abaixo
+			added.append(c)
+			any = true
+		elif not on and lakes.has(k):
+			lakes.erase(k)
+			removed.append(c)
+			any = true
+	if not removed.is_empty():
+		_refill_lake_bed(removed)
+	if not added.is_empty():
+		_level_new_lakes(added)
+		_dig_lakes(added)
+	if any:
+		changed.emit()
+
+
+## A célula pode virar lago? (sem piso, sem canto preso nem na borda do lote)
+func _lake_ok(c: Vector2i) -> bool:
+	if not in_bounds(c) or get_floor(c) != "":
+		return false
+	for v in cell_corners(c):
+		if corner_locked(v.x, v.y) or corner_border(v.x, v.y):
+			return false
+	return true
+
+
+## Células de lago ligadas pelos lados à célula c (o lago inteiro).
+func lake_cells(c: Vector2i) -> Array:
+	var comp: Array = []
+	if not lakes.has(_ck(c)):
+		return comp
+	var seen := {_ck(c): true}
+	var stack: Array = [c]
+	while not stack.is_empty():
+		var cur: Vector2i = stack.pop_back()
+		comp.append(cur)
+		for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n: Vector2i = cur + o
+			var nk := _ck(n)
+			if lakes.has(nk) and not seen.has(nk):
+				seen[nk] = true
+				stack.append(n)
+	return comp
+
+
+## Dá nível às células recém-pintadas: se o lago delas já tinha água, o nível dela;
+## se é um lago novo, LAKE_DROP abaixo do canto mais baixo da margem.
+func _level_new_lakes(added: Array) -> void:
+	for c in added:
+		if not is_nan(float(lakes.get(_ck(c), 0.0))):
+			continue # já resolvida junto com outra do mesmo lago
+		var comp := lake_cells(c)
+		var lvl := NAN
+		for cc in comp:
+			var v: float = lakes[_ck(cc)]
+			if not is_nan(v):
+				lvl = v if is_nan(lvl) else minf(lvl, v)
+		if is_nan(lvl):
+			var rim := INF
+			for cc in comp:
+				for dy in range(-1, 2):
+					for dx in range(-1, 2):
+						var n: Vector2i = cc + Vector2i(dx, dy)
+						if not in_bounds(n) or lakes.has(_ck(n)):
+							continue
+						for v in cell_corners(n):
+							if not _corner_touches_lake(v):
+								rim = minf(rim, theight[v.y][v.x])
+			lvl = (base_h if rim == INF else rim) - LAKE_DROP
+		lvl = clampf(lvl, TERRAIN_MIN + LAKE_DEPTH, TERRAIN_MAX)
+		for cc in comp:
+			if is_nan(float(lakes[_ck(cc)])):
+				lakes[_ck(cc)] = lvl
+
+
+## Cava o fundo das células até LAKE_DEPTH abaixo do nível delas (só desce, não cava canto preso).
+func _dig_lakes(cells: Array) -> void:
+	for c in cells:
+		var bed: float = maxf(float(lakes[_ck(c)]) - LAKE_DEPTH, TERRAIN_MIN)
+		for v in cell_corners(c):
+			if theight[v.y][v.x] > bed and not corner_locked(v.x, v.y) and not corner_border(v.x, v.y):
+				theight[v.y][v.x] = bed
+
+
+## Nível da água do lago da célula c (ou -INF se não for lago).
+func lake_level(c: Vector2i) -> float:
+	return float(lakes.get(_ck(c), -INF))
+
+
+## 9/0 com a ferramenta Lago: sobe/desce a água do lago inteiro sob o cursor. Subindo,
+## o fundo é cavado de novo onde precisa; a água que passar da margem alaga em volta.
+func shift_lake_level(c: Vector2i, dy: float) -> bool:
+	var comp := lake_cells(c)
+	if comp.is_empty():
+		return false
+	var lvl := clampf(lake_level(c) + dy, TERRAIN_MIN + LAKE_DEPTH, TERRAIN_MAX)
+	for cc in comp:
+		lakes[_ck(cc)] = lvl
+	_dig_lakes(comp)
+	_sync_lakes()
+	changed.emit()
+	return true
+
+
+## Depois do pincel: a água segue o relevo, e o nível de cada lago fica. Célula vizinha
+## de um lago que ficou toda abaixo da água vira lago (com o nível dele); célula de lago
+## que ficou toda acima da água seca.
+func _sync_lakes() -> void:
+	if lakes.is_empty():
+		return
+	var add := {}
+	var dry: Array = []
+	for k in lakes:
+		var p := String(k).split(",")
+		var c := Vector2i(int(p[0]), int(p[1]))
+		var lvl: float = lakes[k]
+		var above := true
+		for v in cell_corners(c):
+			if theight[v.y][v.x] < lvl + 0.02:
+				above = false
+		if above:
+			dry.append(k)
+		for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n: Vector2i = c + o
+			if lakes.has(_ck(n)) or add.has(n) or not _lake_ok(n):
+				continue
+			var under := true
+			for v in cell_corners(n):
+				if theight[v.y][v.x] > lvl - 0.05:
+					under = false
+			if under:
+				add[n] = lvl
+	for k in dry:
+		lakes.erase(k)
+	for n in add:
+		lakes[_ck(n)] = add[n]
+
+
+## Tirou a água: o fundo cavado volta a subir até a altura do terreno seco em volta.
+## Cantos que ainda encostam em outro lago (ou presos no plano) ficam como estão. Enche
+## de fora para dentro: cada canto pega a média dos vizinhos já secos; o que sobrar vai a 0.
+func _refill_lake_bed(cells: Array) -> void:
+	var pending := {}
+	for c in cells:
+		for v in cell_corners(c):
+			if not _corner_touches_lake(v) and not corner_locked(v.x, v.y):
+				pending[v] = true
+	var guard := pending.size() + 1
+	while not pending.is_empty() and guard > 0:
+		guard -= 1
+		var done := {}
+		for v in pending:
+			var sum := 0.0
+			var n := 0
+			for o in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+				var w: Vector2i = v + o
+				if w.x < 0 or w.y < 0 or w.x > cols or w.y > rows or pending.has(w) or _corner_touches_lake(w):
+					continue
+				sum += theight[w.y][w.x]
+				n += 1
+			if n > 0:
+				done[v] = sum / n
+		if done.is_empty():
+			break
+		for v in done:
+			theight[v.y][v.x] = maxf(theight[v.y][v.x], snappedf(done[v], 0.01)) # só sobe
+			pending.erase(v)
+	for v in pending: # ilhado no meio do que saiu (sem vizinho seco): volta à altura da casa
+		theight[v.y][v.x] = maxf(theight[v.y][v.x], base_h)
+
+
+func _corner_touches_lake(v: Vector2i) -> bool:
+	for c in [v, v - Vector2i(1, 0), v - Vector2i(0, 1), v - Vector2i(1, 1)]:
+		if lakes.has(_ck(c)):
+			return true
+	return false
+
+
+func is_lake(c: Vector2i) -> bool:
+	return lakes.has(_ck(c))
+
+
+## Água: piscina ou lago (lago só no térreo).
+func is_wet(c: Vector2i) -> bool:
+	return Catalog.is_pool(get_floor(c)) or (level == 0 and lakes.has(_ck(c)))
+
+
+## Terreno novo e vazio de c x r células.
+func resize(c: int, r: int) -> void:
+	c = clampi(c, LOT_MIN, LOT_MAX)
+	r = clampi(r, LOT_MIN, LOT_MAX)
+	var changed_size := c != cols or r != rows
+	cols = c
+	rows = r
+	clear(false)
+	if changed_size:
+		resized.emit()
+	changed.emit()
+
+
 func clear(notify := true) -> void:
 	ground = _empty_grid()
 	for row in ground:
 		row.fill(Catalog.DEFAULT_GROUND)
+	theight = _flat_heights()
+	base_h = 0.0
+	lakes = {}
 	floors = _empty_grid()
 	hwalls = _empty_grid(cols, rows + 1)
 	vwalls = _empty_grid(cols + 1, rows)
@@ -234,6 +653,10 @@ func set_ground(c: Vector2i, id: String) -> void:
 func set_floor(c: Vector2i, id: String) -> void:
 	if not in_bounds(c) or (get_floor(c) == id and not tfloors.has(_ck(c))):
 		return
+	if level == 0 and id != "":
+		lakes.erase(_ck(c)) # piso em cima de lago: o lago sai
+		if Catalog.is_pool(id):
+			flatten_corners(cell_corners(c)) # piscina fica no plano
 	floors[c.y][c.x] = id
 	tfloors.erase(_ck(c))
 	changed.emit()
@@ -556,6 +979,8 @@ func set_found(r: Rect2i, on: bool) -> void:
 				continue
 			if on and not found.has(_ck(c)):
 				found[_ck(c)] = true
+				flatten_corners(cell_corners(c))
+				lakes.erase(_ck(c))
 				any = true
 			elif not on and found.has(_ck(c)):
 				found.erase(_ck(c))
@@ -580,6 +1005,8 @@ func set_plat(r: Rect2i, h: float) -> void:
 				plat.erase(_ck(c))
 			else:
 				plat[_ck(c)] = h
+				if level == 0:
+					flatten_corners(cell_corners(c))
 			any = true
 	if any:
 		changed.emit()
@@ -787,6 +1214,11 @@ func set_wall_edge(e: Vector3i, id: String) -> void:
 		wheights.erase(_ek(e))
 	else:
 		wheights[_ek(e)] = build_h
+	if id != "" and level == 0: # parede no térreo: o terreno embaixo dela fica no plano
+		match e.z:
+			0: flatten_corners([Vector2i(e.x, e.y), Vector2i(e.x + 1, e.y)])
+			1: flatten_corners([Vector2i(e.x, e.y), Vector2i(e.x, e.y + 1)])
+			_: flatten_corners(cell_corners(Vector2i(e.x, e.y)))
 	match e.z:
 		0: hwalls[e.y][e.x] = id
 		1: vwalls[e.y][e.x] = id
@@ -931,16 +1363,16 @@ func object_rule_error(type: String, pos: Vector2i, rot: int) -> String:
 				return "No andar de cima, o móvel precisa ficar inteiro em cima de piso."
 	var wet := 0
 	for c in cells:
-		if Catalog.is_pool(get_floor(c)):
+		if is_wet(c):
 			wet += 1
 	match place:
 		"water":
 			if wet < cells.size():
-				return "Boias só podem ficar dentro da água da piscina."
+				return "Boias só podem ficar dentro da água (piscina ou lago)."
 		"edge":
 			var dry_near := false
 			for c in _cells_in(r.grow(QUARTER)): # 1/4 de tile em volta
-				if not Catalog.is_pool(get_floor(c)):
+				if not is_wet(c):
 					dry_near = true
 					break
 			if wet == 0 or not dry_near:
@@ -1001,6 +1433,10 @@ func set_floor_cells(cells: Array, id: String) -> void:
 	var any := false
 	for c in cells:
 		if in_bounds(c) and (get_floor(c) != id or tfloors.has(_ck(c))):
+			if level == 0 and id != "":
+				lakes.erase(_ck(c))
+				if Catalog.is_pool(id):
+					flatten_corners(cell_corners(c))
 			floors[c.y][c.x] = id
 			tfloors.erase(_ck(c))
 			any = true
@@ -1198,9 +1634,15 @@ func elevation_for(type: String, pos: Vector2i, rot: int, dy := 0.0) -> float:
 			if i >= 0:
 				var o: Dictionary = objects[i]
 				return elevation_for(o["type"], o["pos"], o["rot"], float(o.get("dy", 0.0))) + float(Catalog.OBJECTS[o["type"]]["top"]) + dy
-	var r := object_rect(type, pos, rot) # chão: em cima da fundação/plataforma do centro
+	var r := object_rect(type, pos, rot) # chão: em cima da fundação/plataforma do centro (e do relevo)
 	var cc := (Vector2(r.position) + Vector2(r.size) / 2.0) / SUB
-	return dy + cell_lift(Vector2i(floori(cc.x), floori(cc.y)))
+	var th := terrain_at(cc) - base_h if level == 0 else 0.0 # o 3D sobe tudo base_h depois
+	var ccell := Vector2i(floori(cc.x), floori(cc.y))
+	if level == 0 and lakes.has(_ck(ccell)):
+		th = maxf(th, lake_level(ccell) - base_h) # no lago, boia fica na superfície (não no fundo)
+	if level != 0 and Catalog.is_pool(get_floor(ccell)):
+		th += 0.45 # piscina-tanque fora do térreo: boias ficam na altura da água
+	return dy + cell_lift(ccell) + th
 
 
 # ---------- Consultas ----------
@@ -1314,6 +1756,18 @@ static func _objs_json(list: Array) -> Array:
 	return objs
 
 
+## Relevo para o arquivo: vazio se o terreno for todo plano (save menor).
+func _terrain_json() -> Array:
+	for row in theight:
+		for h in row:
+			if not is_zero_approx(h):
+				var out := []
+				for r in theight:
+					out.append(r.map(func(v): return snappedf(v, 0.01)))
+				return out
+	return []
+
+
 ## Andar sem nada construído?
 func _level_empty(d: Dictionary) -> bool:
 	if not d["objects"].is_empty() or not d.get("tfloors", {}).is_empty() or not d.get("plat", {}).is_empty():
@@ -1351,6 +1805,7 @@ func to_json() -> String:
 			"level": r["level"], "style": r["style"], "color": r["color"]})
 	return JSON.stringify({
 		"version": 6, "cols": cols, "rows": rows, "ground": ground,
+		"terrain": _terrain_json(), "lakes": lakes.keys(), "lake_levels": lakes.values().map(func(v): return snappedf(v, 0.01)), "base_h": base_h,
 		"floors": l0["floors"], "hwalls": l0["hwalls"], "vwalls": l0["vwalls"], "objects": _objs_json(l0["objects"]), "paint": l0["paint"],
 		"upper": upper, "basement": basement, "roofs": rf, "active": level, "found": found.keys(), "wheights": l0.get("wheights", {}), "woffsets": l0.get("woffsets", {}),
 		"paint_low": l0.get("paint_low", {}), "trims": l0.get("trims", {}), "plat": l0.get("plat", {}),
@@ -1397,6 +1852,12 @@ func load_json(text: String) -> bool:
 	var sr := int(parsed.get("rows", 0))
 	if sc <= 0 or sr <= 0:
 		return false
+	# o terreno passa a ter o tamanho do save (antes era cortado/completado para o atual)
+	var size_changed := false
+	if clampi(sc, LOT_MIN, LOT_MAX) != cols or clampi(sr, LOT_MIN, LOT_MAX) != rows:
+		cols = clampi(sc, LOT_MIN, LOT_MAX)
+		rows = clampi(sr, LOT_MIN, LOT_MAX)
+		size_changed = true
 	# o terreno do save pode ter outro tamanho: copia a parte que coincide (canto superior esquerdo)
 	var fl := _fit(parsed["floors"], sc, sr, cols, rows, "")
 	var hw := _fit(parsed.get("hwalls", []), sc, sr + 1, cols, rows + 1, "")
@@ -1434,6 +1895,24 @@ func load_json(text: String) -> bool:
 	hwalls = hw
 	vwalls = vw
 	ground = gr
+	theight = _flat_heights()
+	var tj = parsed.get("terrain", [])
+	if typeof(tj) == TYPE_ARRAY:
+		for y in mini(tj.size(), rows + 1):
+			if typeof(tj[y]) != TYPE_ARRAY:
+				continue
+			for x in mini(tj[y].size(), cols + 1):
+				theight[y][x] = clampf(float(tj[y][x]), TERRAIN_MIN, TERRAIN_MAX)
+	base_h = clampf(float(parsed.get("base_h", 0.0)), BASE_MIN, BASE_MAX)
+	lakes = {}
+	if typeof(parsed.get("lakes", null)) == TYPE_ARRAY:
+		var lvls = parsed.get("lake_levels", [])
+		var lk: Array = parsed["lakes"]
+		for i in lk.size():
+			var p := String(lk[i]).split(",")
+			if p.size() == 2 and in_bounds(Vector2i(int(p[0]), int(p[1]))):
+				# saves antigos não tinham nível: a água ficava sempre em -0,22
+				lakes[String(lk[i])] = float(lvls[i]) if typeof(lvls) == TYPE_ARRAY and i < lvls.size() else -0.22
 	dwalls = _fit(parsed.get("dwalls", []), sc, sr, cols, rows, "")
 	awalls = _fit(parsed.get("awalls", []), sc, sr, cols, rows, "")
 	tfloors = _parse_tfloors(parsed.get("tfloors", {}))
@@ -1476,6 +1955,8 @@ func load_json(text: String) -> bool:
 				roofs.append({"rect": Rect2i(int(r["x"]), int(r["y"]), int(r["w"]), int(r["h"])), "level": int(r.get("level", 0)),
 					"style": String(r["style"]), "color": String(r.get("color", r["style"]))})
 	use_level(clampi(int(parsed.get("active", 0)), MIN_LEVEL, MAX_LEVEL))
+	if size_changed:
+		resized.emit()
 	changed.emit()
 	return true
 

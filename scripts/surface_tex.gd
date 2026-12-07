@@ -22,15 +22,20 @@ uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 base_col : source_color;
 uniform vec4 line_col : source_color;
 varying vec3 wpos;
+varying vec3 wnrm;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 void fragment() {
 	vec2 m = texture(mask, wpos.xz * 0.25).rg; // 1 repetição a cada 4 tiles, presa ao mundo
 	vec3 c = mix(base_col.rgb, line_col.rgb, m.g);
 	float k = (m.r - 0.5) * 2.0;
 	c = k > 0.0 ? mix(c, vec3(1.0), k) : c * (1.0 + k);
-	ALBEDO = c;
+	// relevo: encosta virada para o "sol" clareia, a do outro lado escurece (plano = igual)
+	vec3 L = normalize(vec3(-0.45, 1.0, 0.35));
+	float shade = clamp(dot(normalize(wnrm), L) / L.y, 0.55, 1.2);
+	ALBEDO = c * (wnrm.y > 0.0 ? shade : 1.0);
 	ROUGHNESS = 0.9;
 }
 """

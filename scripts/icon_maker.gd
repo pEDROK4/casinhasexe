@@ -88,6 +88,16 @@ func _spec(kind: String, id: String) -> Dictionary:
 				d.paint[BuildData.paint_key(Vector3i(x, 1, 0), 1)] = "tinta:3" if Catalog.PAINTS.has("tinta:3") else "tinta"
 				d.trims[BuildData.paint_key(Vector3i(x, 1, 0), 1)] = {id: "f4f1ea"}
 			return {"data": d, "terrain": false, "center": Vector3(2.0, 0.75, 1.0), "radius": 1.05}
+		"terrain", "lake": # morrinho de grama (ou laguinho)
+			var d := BuildData.new(4, 4)
+			for y in 5:
+				for x in 5:
+					var dd := Vector2(x, y).distance_to(Vector2(2, 2))
+					var h := maxf(0.0, 1.0 - dd / 2.2)
+					d.theight[y][x] = {"raise": h, "lower": -h, "flatten": h * 0.25, "smooth": h * 0.6, "base": minf(h * 2.0, 0.8)}.get(id, 0.0)
+			if kind == "lake":
+				d.set_lakes([Vector2i(1, 1), Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)], true)
+			return {"data": d, "terrain": true, "center": Vector3(2.0, 0.1, 2.0), "radius": 2.0}
 		"found", "plat": # bloco elevado com piso de madeira (e uma portinha com degraus na fundação)
 			var d := BuildData.new(4, 4)
 			for y in range(1, 3):

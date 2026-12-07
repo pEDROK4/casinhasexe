@@ -24,12 +24,13 @@ que lista só as casas dessa pasta.
 ## Organização
 - `scripts/catalog.gd`   lista de pisos, paredes e móveis (adicione itens aqui)
 - `scripts/build_data.gd` dados da construção, regras e salvar/carregar (sem desenho)
-- `scripts/grid_view.gd`  desenho na tela (troque aqui por sprites ou isométrico)
+- `scripts/view3d.gd`     visão 3D (o jogo todo é em 3D)
+- `scripts/tool_preview.gd` estado do cursor e das prévias da ferramenta (o 3D desenha)
 - `scripts/palette.gd`    painel de ferramentas
 - `scripts/history.gd`    desfazer/refazer
 - `scripts/main.gd`       liga tudo e trata o mouse/teclado
 - `scripts/scenery.gd`    vizinhança em volta (lotes, estilos de casa, cercas, quintais)
-- `scripts/traffic.gd`    carros e pedestres passando na rua (desenhados no 2D e no 3D)
+- `scripts/traffic.gd`    carros e pedestres passando na rua (desenhados no 3D)
 - `scripts/start_menu.gd` menu inicial
 - `scripts/save_menu.gd`  janela de salvar/carregar (pasta padrão e miniaturas)
 

@@ -1,8 +1,8 @@
 class_name Scenery
 extends RefCounted
 ## Cenário em volta do terreno (rua, calçadas, casas, quintais, árvores): só decoração.
-## É gerado uma vez com semente fixa e usado pelo 3D (view3d.gd) e pelo 2D (scenery_view.gd),
-## para os dois mostrarem exatamente a mesma vizinhança.
+## É gerado uma vez com semente fixa e usado pelo 3D (view3d.gd) e pelo trânsito (traffic.gd),
+## para os carros andarem nas mesmas ruas que aparecem.
 ## Coordenadas em tiles: x = coluna, y = linha (no 3D o y vira z).
 ## A rua passa pela FRENTE do terreno (a borda de baixo no 2D).
 ## Cada casa tem o próprio lote: estilo, cor, cerca, grama, garagem, piscina... tudo sorteado.

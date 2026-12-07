@@ -60,11 +60,16 @@ construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 - [ ] Puxar bordas para combinar telhados
 
 ## Prioridade 5: terreno e área externa
-- [ ] Elevar/aprofundar terreno
-- [ ] Piscinas de formato livre e em andar alto
-- [ ] Lagos
-- [ ] Caminhos que seguem o terreno
-- [ ] Lotes de tamanhos diferentes
+- [x] Elevar/aprofundar/nivelar/suavizar terreno (pincel, 9/0 muda o tamanho; paredes, fundação e piscina ficam no plano)
+- [x] Piscinas em andar alto e no porão (tanque elevado); formato livre por célula
+- [x] Lagos (o fundo é cavado sozinho; boias podem ir no lago)
+- [x] Caminhos que seguem o terreno (pisos e móveis acompanham o relevo)
+- [x] Lotes de tamanhos diferentes (20×15, 30×20, 40×28, 50×40; o save abre no tamanho dele)
+- [x] Pincel age segurando o botão; força com Alt+9/0; altura sob o cursor no status
+- [x] Nivelar na altura do clique (botão direito: altura da casa); borda do lote no nível da rua
+- [x] Altura da casa (a casa inteira sobe/desce; construir em morro faz transição suave)
+- [x] Lagos com nível próprio (9/0 em cima do lago); cavar ao lado alaga, subir o fundo seca
+- [ ] Rampa entre dois pontos, curvas de nível no 3D, refazer só o terreno durante o pincel
 
 ## Prioridade 6: conforto e acabamento
 - [ ] Cômodos prontos (salvar e reutilizar)

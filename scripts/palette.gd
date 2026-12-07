@@ -27,7 +27,6 @@ const GAP := 10 # distância dos painéis até a borda da tela
 
 ## Itens do menu em cascata: [id, texto]. "-" é um separador.
 const MENU_ITEMS := [
-	["view3d", "Ver em 3D / voltar ao 2D (V)"], ["-", ""],
 	["save", "Salvar como… (Ctrl+S)"], ["load", "Carregar… (Ctrl+O)"], ["-", ""],
 	["undo", "Desfazer (Ctrl+Z)"], ["redo", "Refazer (Ctrl+Y)"], ["rotate", "Girar móvel (R)"],
 	["-", ""], ["clear", "Limpar tudo"], ["-", ""], ["start", "Menu inicial"],
@@ -96,7 +95,8 @@ var _time_play: Button
 const COLOR_NAMES := ["Branco", "Cinza", "Preto", "Bege", "Marrom", "Vermelho", "Laranja", "Amarelo", "Verde", "Azul", "Roxo", "Rosa"]
 const COLOR_SWATCH := ["f4f1ea", "8d939b", "2b2b2e", "e0cfa8", "7a5230", "c0392b", "e67e22", "f1c40f", "27ae60", "2e86c1", "8e44ad", "e88bb0"]
 const KIND_WORDS := {"wall": "estrutura", "roof": "telhado estrutura", "paint": "pintura parede", "trim": "acabamento pintura parede", "ground": "chao terreno",
-	"floor": "piso", "object": "movel", "move": "ferramenta", "pick": "ferramenta", "erase": "ferramenta", "found": "estrutura casa elevada", "plat": "estrutura desnivel"}
+	"floor": "piso", "object": "movel", "move": "ferramenta", "pick": "ferramenta", "erase": "ferramenta", "found": "estrutura casa elevada", "plat": "estrutura desnivel",
+	"terrain": "terreno relevo morro chao altura casa", "lake": "agua lago chao"}
 var _items: Array = []       # tudo o que tem cartão: {kind, id, name, text, colors, cats}
 var _item_keys := {}         # "tipo:id" -> true (cada item entra uma vez só)
 var _icons := {}             # "tipo:id" -> miniatura pronta (para os cartões da busca)
@@ -145,7 +145,7 @@ func _build_hint() -> void:
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(pill)
 	var lbl := Label.new()
-	lbl.text = "3D · botão do meio (ou Alt+arrastar): girar · Shift+botão do meio: mover · roda: zoom · WASD: andar · Q/E: girar · P: paredes · V: voltar ao 2D"
+	lbl.text = "Botão do meio (ou Alt+arrastar): girar · Shift+botão do meio: mover · roda: zoom · WASD: andar · Q/E: girar · P: paredes"
 	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.add_theme_color_override("font_color", C_TEXT_DIM)
 	pill.add_child(lbl)
@@ -639,6 +639,8 @@ func _build_bottom_bar() -> void:
 	var grounds := [] # um botão por família; as variações ficam nas amostras de cor
 	for f in Catalog.GROUND_FAMILIES:
 		grounds.append(["ground", f["id"], f["name"], f["variants"][0][1]])
+	grounds.append_array([["terrain", "raise", "Elevar terreno", "7fb468"], ["terrain", "lower", "Aprofundar terreno", "5b4636"],
+		["terrain", "flatten", "Nivelar terreno", "a9a193"], ["terrain", "smooth", "Suavizar terreno", "86bb6d"], ["terrain", "base", "Altura da casa", "c9a77c"], ["lake", "all", "Lago", "4f9ac0"]])
 	_tab(tabs, "Chão", grounds)
 
 	var floors := {}

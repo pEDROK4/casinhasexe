@@ -58,7 +58,22 @@ func _ready() -> void:
 	_last_label = Label.new()
 	_last_label.theme_type_variation = "CountLabel"
 	col.add_child(_last_label)
-	_button(col, "Novo terreno vazio", "new")
+	var new_btn := _button(col, "Novo terreno vazio  ▸", "")
+	var sizes := HBoxContainer.new() # escolha do tamanho, aparece ao clicar
+	sizes.add_theme_constant_override("separation", 6)
+	sizes.visible = false
+	col.add_child(sizes)
+	for ls in BuildData.LOT_SIZES:
+		var b := Button.new()
+		b.text = "%s\n%d × %d" % [ls[0], ls[1], ls[2]]
+		b.custom_minimum_size = Vector2(90, 52)
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = "Terreno vazio de %d × %d" % [ls[1], ls[2]]
+		b.pressed.connect(func(): chosen.emit("new:%dx%d" % [ls[1], ls[2]]))
+		sizes.add_child(b)
+	new_btn.pressed.connect(func():
+		sizes.visible = not sizes.visible
+		new_btn.text = "Novo terreno vazio  " + ("▾" if sizes.visible else "▸"))
 	_button(col, "Começar com a casa de exemplo", "demo")
 	_button(col, "Carregar casa…", "load")
 	_button(col, "Sair", "quit")
@@ -99,7 +114,8 @@ func _button(parent: Control, text: String, action: String, accent := false) -> 
 	b.focus_mode = Control.FOCUS_NONE
 	if accent:
 		b.theme_type_variation = "AccentButton"
-	b.pressed.connect(func(): chosen.emit(action))
+	if action != "":
+		b.pressed.connect(func(): chosen.emit(action))
 	parent.add_child(b)
 	return b
 

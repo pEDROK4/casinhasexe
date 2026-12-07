@@ -2,7 +2,7 @@ class_name Traffic
 extends Node
 ## Vida na rua: carros passando de vez em quando (cada um na sua mão) e pedestres nas
 ## calçadas, às vezes levando um cachorro. Aqui só se calcula onde cada um está;
-## quem desenha é o 3D (view3d.gd) e o 2D (traffic_view.gd).
+## quem desenha é o 3D (view3d.gd).
 ## Coordenadas em tiles (x = coluna, y = linha), iguais às do Scenery.
 
 const CAR_SPEED := Vector2(5.0, 9.0)   # tiles por segundo (mín, máx)
@@ -23,6 +23,14 @@ var _rng := RandomNumberGenerator.new()
 var _roads: Array = [] # {axis: "x" (horizontal) ou "z" (vertical), lanes: {dir: coordenada da faixa}, center}
 var _walks: Array = [] # y das duas calçadas da rua principal
 var _cx := 0.0
+
+
+## Terreno de outro tamanho: as ruas mudam de lugar, então começa tudo de novo.
+func reset(cols: int, rows: int) -> void:
+	agents.clear()
+	_roads.clear()
+	_walks.clear()
+	setup(cols, rows)
 
 
 func setup(cols: int, rows: int) -> void:

@@ -1,7 +1,7 @@
 class_name View3D
 extends Node3D
 ## Visão 3D da casa/terreno. Lê o BuildData e gera a geometria; não altera nada.
-## 1 tile = 1 unidade. Eixos: x = coluna, z = linha (igual ao 2D), y = altura.
+## 1 tile = 1 unidade. Eixos: x = coluna, z = linha y = altura.
 ## Toda a geometria são caixas, desenhadas com MultiMesh (poucas chamadas de desenho).
 
 # Exposição: se a cena ficar clara demais, diminua; se ficar escura, aumente.
@@ -56,6 +56,7 @@ var _scen_geo: Node3D # cenário em volta: feito uma vez só (não muda quando a
 var _cursor_geo: Node3D # prévias da ferramenta (cursor, parede, retângulo, móvel fantasma)
 var _surf := {}   # "floor/id" ou "ground/id" -> caixas com a textura daquele piso
 var _tris := {}   # "floor/id" ou "ceil" -> prismas triangulares [Transform3D da célula, triângulo]
+var _slopes := {} # "ground/id" ou "floor/id" -> células do térreo que seguem o relevo [célula, off, espessura]
 var _glow: Array = [] # partes que acendem à noite (cúpulas, lâmpadas, fogo)
 var _lamps: Array = []      # luzes da casa: [posição, cor, alcance, força]
 var _scen_lamps: Array = [] # postes da rua
@@ -212,6 +213,10 @@ func mouse_ground() -> Vector2:
 	if dir.y > -0.0001: # olhando para o céu
 		return Vector2(-10000, -10000)
 	var hit := o + dir * ((_level_y() - o.y) / dir.y)
+	if data != null and data.level == 0: # relevo: chega mais perto em algumas voltas
+		for i in 4:
+			var th := data.terrain_at(Vector2(hit.x, hit.z))
+			hit = o + dir * ((th - o.y) / dir.y)
 	# chão elevado (fundação/plataforma): mira de novo na altura dele
 	var c := Vector2i(floori(hit.x), floori(hit.z))
 	if data != null and data.in_bounds(c):
@@ -225,7 +230,7 @@ func mouse_ground() -> Vector2:
 
 ## Altura do chão do andar que está sendo editado.
 func _level_y() -> float:
-	return data.level_base(data.level) if data != null else 0.0
+	return data.level_base(data.level) + data.base_h if data != null else 0.0
 
 
 ## Ponto (em tiles) onde o raio do mouse cruza o plano horizontal na altura h.
@@ -376,6 +381,18 @@ func _ray_box(o: Vector3, d: Vector3, lo: Vector3, hi: Vector3) -> float:
 
 
 ## Pede para refazer a casa no próximo quadro (várias mudanças no mesmo quadro viram uma só).
+## Terreno de outro tamanho: joga fora o bairro 3D (ele é refeito na próxima montagem).
+func reset_scenery() -> void:
+	if _scen_geo != null:
+		_scen_geo.queue_free()
+		_scen_geo = null
+	for cl in _clouds:
+		cl[0].queue_free()
+	_clouds.clear()
+	_framed = false
+	mark_dirty()
+
+
 func mark_dirty() -> void:
 	_dirty = true
 
@@ -429,6 +446,7 @@ func rebuild() -> void:
 	_glow.clear()
 	_surf.clear()
 	_tris.clear()
+	_slopes.clear()
 	_lamps.clear()
 	_water.clear()
 	_water_glass.clear()
@@ -463,17 +481,21 @@ func rebuild() -> void:
 		var marks := _marks()
 		if lv == 0:
 			if terrain:
-				_build_terrain()
+				_build_terrain() # o chão (relevo) e a água dos lagos já vêm na altura certa
 		else:
 			_build_upper_floor(lv)
 		_build_walls()
 		_build_objects()
-		if lv != 0:
-			_shift_since(marks, data.level_base(lv))
+		var dy := data.level_base(lv) + data.base_h # a casa inteira fica na altura da casa
+		if not is_zero_approx(dy):
+			_shift_since(marks, dy)
 		data.use_level(prev)
 	WALL_H = BuildData.WALL_HEIGHTS[data.build_h] # prévias do cursor: a altura escolhida no botão
 	if show_roofs and (wall_mode == WallMode.UP or _cut_disabled()): # recortado/baixo: telhado sai, senão tampa
+		var rm := _marks()
 		_build_roofs(top)
+		if not is_zero_approx(data.base_h):
+			_shift_since(rm, data.base_h)
 
 	_geo.add_child(_make_multimesh(_opaque, "opaque"))
 	if not _glass.is_empty():
@@ -488,6 +510,8 @@ func rebuild() -> void:
 		_geo.add_child(_make_multimesh(_surf[key], key))
 	for key in _tris:
 		_geo.add_child(_tri_mesh(_tris[key], key))
+	for key in _slopes:
+		_geo.add_child(_slope_mesh(_slopes[key], key))
 	_lamp_target = Vector3(INF, 0, 0) # escolhe de novo quais luzes acendem
 	_update_lamps()
 	if not _framed:
@@ -547,9 +571,12 @@ func _build_upper_floor(lv: int) -> void:
 		for x in data.cols:
 			var c := Vector2i(x, y)
 			var f := data.get_floor(c)
-			if f == "" or holes.has(c) or Catalog.is_pool(f):
+			if f == "" or holes.has(c):
 				continue
-			_cell_floor(c, f)
+			if Catalog.is_pool(f):
+				_pool_tank(c, f)
+			else:
+				_cell_floor(c, f)
 			_box(Vector3(x + 0.5, -0.07, y + 0.5), Vector3(1, 0.14, 1), CEILING_COL)
 	for sc in data.split_cells():
 		if holes.has(sc[0]):
@@ -558,6 +585,22 @@ func _build_upper_floor(lv: int) -> void:
 			if sc[1][t] != "":
 				_tri("floor/" + sc[1][t], sc[0], t, data.cell_lift(sc[0]), FLOOR_T)
 				_tri("ceil", sc[0], t, -0.14, 0.14)
+
+
+## Piscina fora do térreo (cobertura, porão): um tanque elevado com borda de pedra em
+## volta (só onde o vizinho não é piscina), fundo de azulejo e a água a POOL_TANK_H.
+const POOL_TANK_H := 0.45
+func _pool_tank(c: Vector2i, f: String) -> void:
+	var ctr := Vector3(c.x + 0.5, 0, c.y + 0.5)
+	var col := Color(Catalog.FLOORS[f]["color"])
+	_box(ctr + Vector3.UP * 0.03, Vector3(1, 0.06, 1), col.darkened(0.25)) # fundo
+	_water.append([Transform3D(Basis.from_scale(Vector3(1, 0.06, 1)), ctr + Vector3.UP * (POOL_TANK_H - 0.03)), col])
+	for dv in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+		if Catalog.is_pool(data.get_floor(c + dv)):
+			continue
+		var mid := ctr + Vector3(dv.x * 0.5, 0, dv.y * 0.5)
+		var size := Vector3(0.14, POOL_TANK_H + 0.1, 1.14) if dv.x != 0 else Vector3(1.14, POOL_TANK_H + 0.1, 0.14)
+		_box(mid + Vector3.UP * (POOL_TANK_H + 0.1) / 2.0, size, POOL_RIM)
 
 
 ## Telhados: em cima das paredes do andar a que pertencem (só os dos andares visíveis).
@@ -677,8 +720,15 @@ func _box_in(parent: Transform3D, local_center: Vector3, size: Vector3, col: Col
 
 
 func _build_terrain() -> void:
-	_box(Vector3(data.cols / 2.0, -GROUND_T - 0.15, data.rows / 2.0), Vector3(data.cols, 0.3, data.rows), SOIL_COL)
+	# base de terra (fica sempre abaixo do ponto mais fundo do relevo)
+	var lowest := 0.0
+	for row in data.theight:
+		for h in row:
+			lowest = minf(lowest, h)
+	_box(Vector3(data.cols / 2.0, lowest - data.base_h - GROUND_T - 0.17, data.rows / 2.0), Vector3(data.cols, 0.3, data.rows), SOIL_COL) # (sobe base_h com a casa)
 	var holes := data.stair_cells(-1) # escada do porão: o chão fica aberto em cima dela
+	var lake_bed := "ground/areia" if Catalog.GROUNDS.has("areia") else ""
+	var lake_cells: Array = []
 	for y in data.rows:
 		for x in data.cols:
 			var c := Vector2i(x, y)
@@ -690,14 +740,170 @@ func _build_terrain() -> void:
 				# sem chão aqui: a água fica um pouco abaixo do nível do terreno
 				_water.append([Transform3D(Basis.from_scale(Vector3(1, 0.08, 1)), Vector3(x + 0.5, -GROUND_T + 0.04, y + 0.5)), Color(Catalog.FLOORS[f]["color"])])
 				continue
-			_surf_box("ground/" + data.get_ground(c), Vector3(x + 0.5, -GROUND_T / 2.0, y + 0.5), Vector3(1, GROUND_T, 1))
-			_cell_floor(c, f)
+			var lake := data.is_lake(c)
+			# chão: uma malha que segue o relevo (cantos com alturas diferentes)
+			_slope("ground/" + data.get_ground(c) if not lake or lake_bed == "" else lake_bed, c, -GROUND_T, GROUND_T)
+			if lake:
+				lake_cells.append(c) # a água vem numa malha só, no fim
+			elif data.cell_sloped(c):
+				if f != "": # piso no morro (caminho): acompanha o terreno
+					_slope("floor/" + f, c, 0.0, FLOOR_T)
+			else:
+				_cell_floor(c, f)
 	for sc in data.split_cells(): # pisos em triângulo (célula cortada na diagonal)
-		var tl := data.cell_lift(sc[0])
+		var tl := data.cell_lift(sc[0]) + data.terrain_at(Vector2(sc[0]) + Vector2(0.5, 0.5)) - data.base_h
 		for t in 4:
 			if sc[1][t] != "":
 				_tri("floor/" + sc[1][t], sc[0], t, tl, FLOOR_T)
 	_build_pool_rims()
+	if not lake_cells.is_empty():
+		_geo.add_child(_lake_mesh(lake_cells))
+
+
+## Água dos lagos: superfícies lisas, cada lago no nível dele, cobrindo o lago e uma
+## célula em volta. O shader lê o relevo (numa textura) e só mostra a água onde o chão
+## está abaixo dela (o nível é o y do próprio vértice): a margem segue o terreno, com
+## espuma na beirada e mais escura onde é fundo.
+func _lake_mesh(cells: Array) -> MeshInstance3D:
+	var cover := {} # "célula|nível" -> [célula, nível] (uma célula de margem pode ser de dois lagos)
+	for c in cells:
+		var lvl := data.lake_level(c)
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var n: Vector2i = c + Vector2i(dx, dy)
+				if data.in_bounds(n) and not Catalog.is_pool(data.get_floor(n)):
+					cover["%d,%d|%.3f" % [n.x, n.y, lvl]] = [n, lvl]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for key in cover:
+		var c: Vector2i = cover[key][0]
+		var y: float = cover[key][1]
+		var tl := Vector3(c.x, y, c.y)
+		var tr := Vector3(c.x + 1, y, c.y)
+		var br := Vector3(c.x + 1, y, c.y + 1)
+		var bl := Vector3(c.x, y, c.y + 1)
+		_tri_face(st, tl, bl, tr)
+		_tri_face(st, tr, bl, br)
+	# relevo numa textura (cantos da grade): R = altura de -2 a 3 em 0..1
+	var img := Image.create(data.cols + 1, data.rows + 1, false, Image.FORMAT_RGBA8)
+	for gy in data.rows + 1:
+		for gx in data.cols + 1:
+			var h := inverse_lerp(BuildData.TERRAIN_MIN, BuildData.TERRAIN_MAX, data.corner_h(gx, gy))
+			img.set_pixel(gx, gy, Color(h, 0, 0, 1))
+	var mat := ShaderMaterial.new()
+	mat.shader = _lake_shader()
+	mat.set_shader_parameter("hmap", ImageTexture.create_from_image(img))
+	mat.set_shader_parameter("grid", Vector2(data.cols + 1, data.rows + 1))
+	mat.set_shader_parameter("hmin", BuildData.TERRAIN_MIN)
+	mat.set_shader_parameter("hmax", BuildData.TERRAIN_MAX)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+static var _lake_sh: Shader
+static func _lake_shader() -> Shader:
+	if _lake_sh != null:
+		return _lake_sh
+	_lake_sh = Shader.new()
+	_lake_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, specular_schlick_ggx;
+uniform sampler2D hmap : filter_linear, repeat_disable;
+uniform vec2 grid;
+uniform float hmin;
+uniform float hmax;
+varying vec3 wpos;
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+// ondinhas: soma de senos em direções diferentes (liso, sem pixel)
+float waves(vec2 p, float t) {
+	return sin(p.x * 2.1 + t * 0.9) * 0.5 + sin(p.y * 1.7 - t * 0.7) * 0.5
+		+ sin((p.x + p.y) * 3.7 + t * 1.6) * 0.25 + sin((p.x - p.y) * 5.3 - t * 1.9) * 0.15;
+}
+void fragment() {
+	// altura do chão aqui (a textura tem um ponto por canto da grade)
+	float h = mix(hmin, hmax, texture(hmap, (wpos.xz + 0.5) / grid).r);
+	float depth = wpos.y - h; // o vértice está no nível da água do lago dele
+	if (depth <= 0.0) {
+		discard; // chão acima da água: aqui é margem
+	}
+	float t = TIME;
+	float d = smoothstep(0.0, 0.55, depth);
+	vec3 shallow = vec3(0.36, 0.72, 0.74);
+	vec3 deep = vec3(0.06, 0.30, 0.42);
+	vec3 col = mix(shallow, deep, d);
+	// espuma na beirada (oscila um pouco com as ondas)
+	float w = waves(wpos.xz, t);
+	float foam = 1.0 - smoothstep(0.0, 0.07 + 0.025 * w, depth);
+	// brilhos suaves onde as ondas se cruzam
+	float sparkle = smoothstep(1.12, 1.3, waves(wpos.xz * 2.4 + vec2(3.0, 7.0), t * 1.3)) * 0.45;
+	ALBEDO = mix(col, vec3(1.0), clamp(foam * 0.85 + sparkle, 0.0, 1.0));
+	// normal com as ondinhas, para a luz e o reflexo do céu mexerem
+	float e = 0.08;
+	float dx = waves(wpos.xz + vec2(e, 0.0), t) - waves(wpos.xz - vec2(e, 0.0), t);
+	float dz = waves(wpos.xz + vec2(0.0, e), t) - waves(wpos.xz - vec2(0.0, e), t);
+	vec3 n = normalize(vec3(-dx * 0.35, 1.0, -dz * 0.35));
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ROUGHNESS = 0.06;
+	SPECULAR = 0.7;
+	ALPHA = clamp(mix(0.45, 0.88, d) + foam * 0.4, 0.0, 0.95);
+}
+"""
+	return _lake_sh
+
+
+## Pedaço de chão/piso que segue o relevo na célula c: de (altura do canto + off) até
+## (altura + off + thick). As células da borda do lote ganham uma "saia" de terra até embaixo.
+func _slope(key: String, c: Vector2i, off: float, thick: float) -> void:
+	if not _slopes.has(key):
+		_slopes[key] = []
+	_slopes[key].append([c, off, thick])
+
+
+func _slope_mesh(items: Array, key: String) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ground := key.begins_with("ground/")
+	var skirt_y := -2.6
+	for it in items:
+		var c: Vector2i = it[0]
+		var off: float = it[1]
+		var th: float = it[2]
+		var xy := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)] # TL, TR, BR, BL
+		var top: Array = []
+		var bot: Array = []
+		for k in 4:
+			var v: Vector2i = c + xy[k]
+			var h := data.corner_h(v.x, v.y)
+			top.append(Vector3(v.x, h + off + th, v.y))
+			bot.append(Vector3(v.x, h + off, v.y))
+		_tri_face(st, top[0], top[3], top[1]) # TL, BL, TR (virado para cima)
+		_tri_face(st, top[1], top[3], top[2]) # TR, BL, BR
+		if not ground:
+			_tri_face(st, bot[0], bot[1], bot[3])
+			_tri_face(st, bot[1], bot[2], bot[3])
+		var nbr := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+		for k in 4: # laterais: TL->TR (cima), TR->BR (direita), BR->BL (baixo), BL->TL (esquerda)
+			var border := not data.in_bounds(c + nbr[k])
+			if ground and not border:
+				continue
+			var p0: Vector3 = bot[k]
+			var p1: Vector3 = bot[(k + 1) % 4]
+			if ground: # saia até bem embaixo, para não se ver o "vão" na borda do lote
+				p0 = Vector3(p0.x, skirt_y, p0.z)
+				p1 = Vector3(p1.x, skirt_y, p1.z)
+			var q0: Vector3 = top[k]
+			var q1: Vector3 = top[(k + 1) % 4]
+			_tri_face(st, p0, q0, p1)
+			_tri_face(st, p1, q0, q1)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _material(key)
+	return mi
 
 
 ## Piso de uma célula, com o bloco da fundação/plataforma por baixo se ela estiver elevada.
@@ -1038,7 +1244,7 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 		_hedge_edge(e, o, ax, horiz)
 		return
 
-	# aberturas: sequências "conexas" viram uma só (igual ao 2D)
+	# aberturas: sequências "conexas" viram uma só
 	var linked := Catalog.wall_links(id)
 	# (no 3D só junta se a altura também for igual)
 	var same := func(o: Vector3i) -> bool: # mesma altura de parede e mesmo ajuste da janela
@@ -1093,7 +1299,7 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 			_box(o + ax * (length / 2.0 + bl / 2.0) + perp * (t / 2.0 + 0.04) + Vector3.UP * (dh + 0.05), _sz(horiz, length + bl, 0.04, 0.04), Color("2b2b2e")) # trilho
 			_box(c + ax * (-bl / 2.0 + 0.1) + perp * 0.05 + Vector3.UP * 0.0, Vector3(0.04, 0.25, 0.04), Color("2b2b2e"))
 			return
-		var leaf_dir := Vector3(0, 0, -1) if horiz else Vector3(1, 0, 0) # abre para o mesmo lado do 2D
+		var leaf_dir := Vector3(0, 0, -1) if horiz else Vector3(1, 0, 0) # abre para o mesmo lado de sempre
 		var hinges: Array = [[t / 2.0, length - t]] if n == 1 else [[t / 2.0, length / 2.0 - t / 2.0], [length - t / 2.0, length / 2.0 - t / 2.0]]
 		for h in hinges:
 			var leaf_len: float = h[1]
@@ -1327,7 +1533,7 @@ func _add_parts(type: String, xf: Transform3D, parts: Array) -> void:
 func object_xf(type: String, pos: Vector2i, rot: int, dy := 0.0) -> Transform3D:
 	var rect := BuildData.object_rect(type, pos, rot)
 	var c2 := (Vector2(rect.position) + Vector2(rect.size) / 2.0) / BuildData.SUB
-	# o 2D gira no sentido horário visto de cima; no 3D isso é -ângulo em torno de Y
+	# a rotação dos dados é no sentido horário visto de cima; no 3D isso é -ângulo em torno de Y
 	var basis := Basis(Vector3.UP, -deg_to_rad(rot))
 	var origin := Vector3(c2.x, data.elevation_for(type, pos, rot, dy), c2.y)
 	if Catalog.mount(type) == "wall":
@@ -1336,7 +1542,7 @@ func object_xf(type: String, pos: Vector2i, rot: int, dy := 0.0) -> Transform3D:
 
 
 # ---------- Cenário em volta (rua, casas, quintais, árvores) ----------
-## O layout vem de Scenery (o mesmo que o 2D desenha); aqui só vira caixas 3D.
+## O layout vem de Scenery (o mesmo que o trânsito usa); aqui só vira caixas 3D.
 
 func _build_surroundings() -> void:
 	var sc := Scenery.generate(data.cols, data.rows)
@@ -1683,7 +1889,7 @@ func _roof(xf: Transform3D, w: float, d: float, h: float, deg: float, along_z: b
 
 
 # ---------- Prévias da ferramenta no 3D ----------
-## Usa o mesmo estado de prévia que o 2D (GridView), desenhado com caixas translúcidas.
+## Lê o estado de prévia (ToolPreview) e desenha com caixas translúcidas.
 
 ## Tira as prévias da ferramenta (usado no menu inicial).
 func clear_cursor() -> void:
@@ -1693,7 +1899,7 @@ func clear_cursor() -> void:
 		_cursor_geo = null
 
 
-func update_cursor(gv: GridView) -> void:
+func update_cursor(gv: ToolPreview) -> void:
 	WALL_H = BuildData.WALL_HEIGHTS[data.build_h] # fantasma da parede na altura escolhida
 	if _cursor_geo != null:
 		remove_child(_cursor_geo)
@@ -1726,6 +1932,11 @@ func update_cursor(gv: GridView) -> void:
 			var thin := Vector3(1.0, 1.0, 0.25) if he.z != 1 else Vector3(0.25, 1.0, 1.0)
 			var off := Vector3(0, 0, sg * 0.65) if he.z != 1 else Vector3(sg * 0.65, 0, 0)
 			items.append([bxf * Transform3D(Basis.from_scale(thin), off), Color(gv.hover_color, 0.7)])
+	if gv.brush_radius > 0.0: # pincel do relevo: um anel de pontinhos em cima do terreno
+		for k in 24:
+			var a := TAU * k / 24.0
+			var p2 := gv.brush_center + Vector2(cos(a), sin(a)) * gv.brush_radius
+			items.append([Transform3D(Basis.from_scale(Vector3(0.12, 0.12, 0.12)), Vector3(p2.x, data.terrain_at(p2) - data.base_h + 0.08, p2.y)), Color(1, 1, 1, 0.8)])
 	var hv := gv.hover_vertex
 	if hv.x >= 0 and hv.x <= data.cols and hv.y >= 0 and hv.y <= data.rows:
 		items.append([Transform3D(Basis.from_scale(Vector3(0.14, 0.5, 0.14)), Vector3(hv.x, 0.25, hv.y)), Color(0.25, 0.55, 1.0, 0.9)])
@@ -1755,11 +1966,14 @@ func update_cursor(gv: GridView) -> void:
 		for part in Models.parts(gv.preview_type): # "fantasma" do móvel, azul ou vermelho
 			items.append([xf * Transform3D(Basis.from_scale(part[1] * 1.01), part[0]), acc if ok else bad])
 	elif data.in_bounds(gv.hover) and gv.hover_object < 0 and gv.hover_face.is_empty():
-		items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(gv.hover.x + 0.5, 0.08, gv.hover.y + 0.5)), acc])
+		var hy := 0.08
+		if data.level == 0: # no relevo, a marca acompanha o chão
+			hy += data.terrain_at(Vector2(gv.hover) + Vector2(0.5, 0.5)) - data.base_h
+		items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(gv.hover.x + 0.5, hy, gv.hover.y + 0.5)), acc])
 	if items.is_empty():
 		return
-	var ly := _level_y() # prévias no andar que está sendo editado
-	if ly > 0.0:
+	var ly := maxf(data.level_base(data.level), 0.0) + data.base_h # prévias no andar que está sendo editado
+	if not is_zero_approx(ly):
 		for it in items:
 			it[0] = Transform3D(it[0].basis, it[0].origin + Vector3(0, ly, 0))
 	_cursor_geo = Node3D.new()
