@@ -15,6 +15,8 @@ signal walls_cycled()
 signal sound_toggled(muted: bool)
 signal wall_height_cycled()
 signal paint_part_changed(part: String)
+## Ajuste do telhado: "pitch"/"eave" (-1 ou 1), "tex"/"trim" (id), "rot" ou "auto".
+signal roof_option(what: String, value: Variant)
 ## Variação de cor escolhida nas amostras (0 = original).
 signal variant_selected(index: int)
 signal action_pressed(action: String)
@@ -121,6 +123,7 @@ func _ready() -> void:
 	_build_time_panel()
 	_build_search()
 	_build_part_switch()
+	_build_roof_panel()
 	set_process(false)
 
 
@@ -619,6 +622,9 @@ func _build_bottom_bar() -> void:
 		["roof", "roof_gable", "Telhado duas águas", "a8473a"],
 		["roof", "roof_gable_side", "Duas águas (de lado)", "a8473a"],
 		["roof", "roof_hip", "Telhado quatro águas", "6b5545"],
+		["roof", "roof_shed", "Meia água", "c06a45"],
+		["roof", "roof_mansard", "Mansarda", "4f5560"],
+		["roof", "roof_curved", "Telhado curvo", "3d5a6b"],
 		["roof", "roof_flat", "Laje", "d6d6d2"],
 		["found", "all", "Fundação", "9a9187"],
 		["plat", "all", "Plataforma", "b9ad9c"],
@@ -865,6 +871,92 @@ func _build_part_switch() -> void:
 func show_part_switch(on: bool) -> void:
 	_part_panel.visible = on
 	_part_panel.reset_size()
+
+
+# ---------- Telhado: telha, inclinação, beiral e acabamento ----------
+
+var _roof_panel: PanelContainer
+var _roof_parts := {} # "tex", "pitch", "eave", "trim", "rot" -> controles
+
+
+func _build_roof_panel() -> void:
+	_roof_panel = PanelContainer.new()
+	_roof_panel.theme_type_variation = "Pill"
+	_roof_panel.visible = false
+	add_child(_roof_panel)
+	_roof_panel.position = Vector2(GAP, 720 - BAR_HEIGHT - GAP - 52 - 50)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 14)
+	_roof_panel.add_child(hb)
+	_roof_choice(hb, "tex", "Telha", Catalog.ROOF_TEX)
+	_roof_stepper(hb, "pitch", "Inclinação", "Inclinação do telhado (9 diminui · 0 aumenta)")
+	_roof_stepper(hb, "eave", "Beiral", "Quanto o telhado passa da parede")
+	_roof_choice(hb, "trim", "Borda", Catalog.ROOF_TRIMS)
+	_roof_parts["rot"] = _roof_button(hb, "Girar (R)", "Vira o telhado para outro lado", func(): roof_option.emit("rot", 1))
+	_roof_button(hb, "Cobrir a casa", "Telhado automático: cobre tudo o que ainda está sem telhado neste andar", func(): roof_option.emit("auto", 1))
+
+
+func _roof_button(parent: Control, text: String, tip: String, act: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(act)
+	parent.add_child(b)
+	return b
+
+
+func _roof_group(parent: Control, key: String, text: String) -> HBoxContainer:
+	var g := HBoxContainer.new()
+	g.add_theme_constant_override("separation", 5)
+	parent.add_child(g)
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_color_override("font_color", C_TEXT_DIM)
+	g.add_child(l)
+	_roof_parts[key + "_box"] = g
+	return g
+
+
+func _roof_choice(parent: Control, key: String, text: String, list: Array) -> void:
+	var g := _roof_group(parent, key, text)
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	for it in list:
+		o.add_item(it[1])
+	o.item_selected.connect(func(i: int): roof_option.emit(key, list[i][0]))
+	g.add_child(o)
+	_roof_parts[key] = o
+
+
+func _roof_stepper(parent: Control, key: String, text: String, tip: String) -> void:
+	var g := _roof_group(parent, key, text)
+	_roof_button(g, "−", tip, func(): roof_option.emit(key, -1))
+	var v := Label.new()
+	v.custom_minimum_size = Vector2(34, 0)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	g.add_child(v)
+	_roof_button(g, "+", tip, func(): roof_option.emit(key, 1))
+	_roof_parts[key] = v
+
+
+## Mostra os ajustes do estilo escolhido ({} esconde o painel).
+func show_roof_panel(style: String, opts: Dictionary) -> void:
+	_roof_panel.visible = style != ""
+	if style == "":
+		return
+	var flat := style == "roof_flat"
+	_roof_parts["tex_box"].visible = not flat
+	_roof_parts["pitch_box"].visible = not flat
+	_roof_parts["rot"].visible = Catalog.ROOF_STYLES[style].get("turn", false)
+	for k in [["tex", Catalog.ROOF_TEX], ["trim", Catalog.ROOF_TRIMS]]:
+		for i in k[1].size():
+			if k[1][i][0] == opts[k[0]]:
+				_roof_parts[k[0]].select(i)
+	_roof_parts["pitch"].text = "%d°" % opts["pitch"]
+	_roof_parts["eave"].text = String.num(opts["eave"], 1).replace(".", ",")
+	_roof_panel.reset_size()
 
 
 # ---------- Busca ----------

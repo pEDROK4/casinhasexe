@@ -3,10 +3,11 @@ extends Control
 ## Menu inicial: título, botões e a última casa salva. Fica por cima do bairro em 3D,
 ## que gira devagar ao fundo (quem gira a câmera é o main).
 
-signal chosen(action: String) # "resume", "continue", "new", "demo", "load", "quit"
+signal chosen(action: String) # "resume", "continue", "recover", "new:CxL", "demo", "load", "quit"
 
 var _continue_btn: Button
 var _resume_btn: Button
+var _recover_btn: Button # só aparece se o jogo fechou sem salvar da última vez
 var _last_label: Label
 var _thumb: TextureRect
 
@@ -58,6 +59,7 @@ func _ready() -> void:
 	_last_label = Label.new()
 	_last_label.theme_type_variation = "CountLabel"
 	col.add_child(_last_label)
+	_recover_btn = _button(col, "Recuperar casa não salva", "recover")
 	var new_btn := _button(col, "Novo terreno vazio  ▸", "")
 	var sizes := HBoxContainer.new() # escolha do tamanho, aparece ao clicar
 	sizes.add_theme_constant_override("separation", 6)
@@ -127,6 +129,10 @@ func refresh(can_resume := false) -> void:
 		return
 	_resume_btn.visible = can_resume
 	_continue_btn.theme_type_variation = "" if can_resume else "AccentButton"
+	var rec := {} if can_resume else HouseFiles.recovery()
+	_recover_btn.visible = not rec.is_empty()
+	if _recover_btn.visible:
+		_recover_btn.tooltip_text = "O jogo fechou sem salvar. Cópia automática de %s" % SaveMenu._date(rec["time"])
 	var saves := SaveMenu.list_saves()
 	_continue_btn.disabled = saves.is_empty()
 	var card := _thumb.get_parent().get_parent() as Control

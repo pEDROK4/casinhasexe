@@ -68,6 +68,41 @@ static var _wall_shader: Shader
 const WALL_PATTERNS := ["w_plain", "w_cimento", "w_tijolo", "w_metro", "w_azulejo", "w_pedra", "w_ripado", "w_listras", "w_poa"]
 
 
+## Telhas: a textura acompanha a água (UV em tiles: x ao longo do beiral, y descendo).
+const ROOF_SHADER := """
+shader_type spatial;
+render_mode specular_disabled, cull_disabled;
+uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 base_col : source_color;
+uniform vec4 line_col : source_color;
+void fragment() {
+	vec2 m = texture(mask, UV * 0.25).rg;
+	vec3 c = mix(base_col.rgb, line_col.rgb, m.g);
+	float k = (m.r - 0.5) * 2.0;
+	ALBEDO = k > 0.0 ? mix(c, vec3(1.0), k) : c * (1.0 + k);
+	ROUGHNESS = 0.9;
+}
+"""
+static var _roof_shader: Shader
+
+
+## Material da telha `tex` (Catalog.ROOF_TEX) na cor dada.
+static func roof_material(tex: String, color: String) -> ShaderMaterial:
+	var key := "roof/%s/%s" % [tex, color]
+	if not _mats.has(key):
+		if _roof_shader == null:
+			_roof_shader = Shader.new()
+			_roof_shader.code = ROOF_SHADER
+		var base := Color.html(color)
+		var mat := ShaderMaterial.new()
+		mat.shader = _roof_shader
+		mat.set_shader_parameter("mask", get_mask(tex))
+		mat.set_shader_parameter("base_col", base)
+		mat.set_shader_parameter("line_col", base.darkened(0.45))
+		_mats[key] = mat
+	return _mats[key]
+
+
 ## Material de uma pintura de parede (id de Catalog.PAINTS).
 static func wall_material(id: String) -> ShaderMaterial:
 	var key := "paint/" + id
@@ -142,6 +177,8 @@ static func _warm_all() -> void:
 	for f in Catalog.FLOOR_FAMILIES + Catalog.GROUND_FAMILIES:
 		names.append(f["id"])
 	names.append_array(WALL_PATTERNS)
+	for t in Catalog.ROOF_TEX:
+		names.append(t[0])
 	for n in names:
 		if _abort:
 			return
@@ -205,6 +242,44 @@ static func _ns(x: int, y: int) -> float: # ruído suave, -1..1
 static func _make(b: PackedByteArray, family: String) -> void:
 	var t := TILE
 	match family:
+		# ---------- telhas (y desce a água: a borda de baixo de cada fileira faz sombra) ----------
+		"t_colonial":
+			# capa e canal: colunas arredondadas, fileiras de meio tile
+			for y in SIZE:
+				var yin := y % 32
+				for x in SIZE:
+					var xin := x % 16
+					var k := sin((xin + 0.5) / 16.0 * PI) * 0.34 - 0.2
+					k += (_h(x / 16, y / 32, 31) - 0.5) * 0.2 + _nf(x, y) * 0.04
+					_put(b, x, y, k - yin * 0.002, 0.75 if yin >= 29 or xin == 0 else 0.0)
+		"t_plana":
+			# telhas planas desencontradas
+			for y in SIZE:
+				var row := y / 32
+				var yin := y % 32
+				for x in SIZE:
+					var xo := x + 16 * (row % 2)
+					if yin >= 30 or xo % 32 < 1:
+						_put(b, x, y, 0.0, 0.85)
+					else:
+						_put(b, x, y, (_h((xo / 32) % 8, row, 32) - 0.5) * 0.22 + (0.07 if yin < 3 else 0.0) + _nf(x, y) * 0.04, 0.0)
+		"t_metal":
+			# chapa com emendas em pé
+			for y in SIZE:
+				for x in SIZE:
+					var xin := x % 32
+					_put(b, x, y, 0.28 if xin < 2 else _ns(x, y) * 0.04, 0.6 if xin == 2 or xin == 3 else 0.0)
+		"t_palha":
+			# feixes de palha em camadas
+			for y in SIZE:
+				for x in SIZE:
+					var yin := posmod(y + int(_h(x / 3, 0, 33) * 10.0), 64)
+					var k := (_h(x, y / 24, 34) - 0.5) * 0.4 + _nf(x, y >> 2) * 0.1
+					_put(b, x, y, k, 0.6 if yin >= 59 else 0.0)
+		"t_lisa":
+			for y in SIZE:
+				for x in SIZE:
+					_put(b, x, y, _nf(x, y) * 0.03, 0.0)
 		# ---------- paredes (64 px = 1 tile; a parede tem 1,6 tile de altura) ----------
 		"w_plain":
 			for y in SIZE:

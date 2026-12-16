@@ -7,7 +7,11 @@ var hover := Vector2i(-1, -1)
 var show_grid := true                    # a grade só aparece com piso, chão ou parede selecionado
 var hover_edge := Vector3i(-1, -1, -1)
 var preview_edges: Array = []            # trecho de parede em traçado (Vector3i)
+var preview_blocked := {}                # os trechos dele que não podem ser construídos (em vermelho)
 var preview_rect := Rect2i()             # retângulo de piso em traçado (em células); tamanho 0 = nenhum
+var preview_lift := 0.0                  # altura da grade e do retângulo (telhado: no topo das paredes)
+var preview_roof := {}                   # telhado em traçado (fantasma)
+var roof_handles: Array = []             # bordas do telhado sob o cursor: [ponta a, ponta b, vai puxar?]
 var hover_vertex := Vector2i(-1, -1)     # canto da grade sob o cursor (ferramenta de parede)
 var preview_type := ""
 var preview_pos := Vector2i.ZERO         # em 1/SUB de tile

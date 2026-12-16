@@ -292,9 +292,9 @@ func _on_delete() -> void:
 		_msg.text = "Clique em Excluir de novo para apagar \"%s\" de vez." % _selected.get_file().get_basename()
 		return
 	DirAccess.remove_absolute(_selected)
-	var png := _selected.get_basename() + ".png"
-	if FileAccess.file_exists(png):
-		DirAccess.remove_absolute(png)
+	for extra in [_selected.get_basename() + ".png", HouseFiles.backup_path(_selected)]:
+		if FileAccess.file_exists(extra):
+			DirAccess.remove_absolute(extra)
 	_msg.text = "Casa apagada."
 	_selected = ""
 	_confirm = ""

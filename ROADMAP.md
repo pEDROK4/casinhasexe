@@ -10,7 +10,7 @@ construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 - Pintura de parede por face, área ou cômodo inteiro
 - Pisos em famílias com variações (individual, área, cômodo); chão base
 - 2 andares e escada reta
-- Telhado duas águas, quatro águas e laje
+- Telhados de vários estilos, com inclinação, beiral e telha ajustáveis
 - Catálogo grande por cômodo, com variações de cor
 - Móveis em 1/4 de tile, empilháveis, itens de parede
 - Mover, copiar (Ctrl), conta-gotas, desfazer/refazer
@@ -52,12 +52,12 @@ construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 - [ ] Teto visível no 3D com cor própria (a câmera sempre olha de cima: decidir como mostrar)
 
 ## Prioridade 4: telhados
-- [ ] Inclinação ajustável
-- [ ] Curvo, mansarda, meia água
-- [ ] Telhado automático
-- [ ] Beiral e acabamento
-- [ ] Texturas de telha
-- [ ] Puxar bordas para combinar telhados
+- [x] Inclinação ajustável
+- [x] Curvo, mansarda, meia água
+- [x] Telhado automático (botão "Cobrir a casa", por andar)
+- [x] Beiral e acabamento
+- [x] Texturas de telha
+- [x] Puxar bordas para combinar telhados
 
 ## Prioridade 5: terreno e área externa
 - [x] Elevar/aprofundar/nivelar/suavizar terreno (pincel, 9/0 muda o tamanho; paredes, fundação e piscina ficam no plano)
@@ -69,7 +69,8 @@ construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 - [x] Nivelar na altura do clique (botão direito: altura da casa); borda do lote no nível da rua
 - [x] Altura da casa (a casa inteira sobe/desce; construir em morro faz transição suave)
 - [x] Lagos com nível próprio (9/0 em cima do lago); cavar ao lado alaga, subir o fundo seca
-- [ ] Rampa entre dois pontos, curvas de nível no 3D, refazer só o terreno durante o pincel
+- [x] Refazer só os blocos do terreno em que o pincel encosta (o 3D é montado em seções)
+- [ ] Rampa entre dois pontos, curvas de nível no 3D
 
 ## Prioridade 6: conforto e acabamento
 - [ ] Cômodos prontos (salvar e reutilizar)

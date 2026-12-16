@@ -277,6 +277,30 @@ static func footprint(type: String) -> Rect2:
 	return r
 
 
+static var _low_foot_cache := {}
+
+
+## Como footprint(), mas só com as peças que começam perto do chão: a copa da árvore ou o
+## guarda-sol podem passar por cima do muro, o tronco não.
+static func low_footprint(type: String) -> Rect2:
+	if _low_foot_cache.has(type):
+		return _low_foot_cache[type]
+	var r := Rect2()
+	for part in parts(type):
+		var c: Vector3 = part[0]
+		var s: Vector3 = part[1]
+		if c.y - s.y / 2.0 > 0.5:
+			continue
+		var pr := Rect2(c.x - s.x / 2.0, c.z - s.z / 2.0, s.x, s.z)
+		r = pr if r.size == Vector2.ZERO else r.merge(pr)
+	var full := footprint(type)
+	r = r.intersection(full)
+	if r.size.x <= 0.0 or r.size.y <= 0.0:
+		r = full
+	_low_foot_cache[type] = r
+	return r
+
+
 static var _cache := {}
 static var _top_down_cache := {}
 

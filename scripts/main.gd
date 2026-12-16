@@ -18,6 +18,11 @@ var view3d: View3D
 var traffic: Traffic
 var save_menu: SaveMenu   # janela própria de salvar/carregar (pasta padrão, com miniaturas)
 var start_menu: StartMenu # menu inicial (o bairro gira em 3D ao fundo)
+var confirm: ConfirmBox   # perguntas ("salvar antes de sair?")
+var _saved_content := ""  # a casa como estava ao abrir/salvar (ver _unsaved)
+var _autosaved_at := 0    # _changes do último salvamento automático
+var _after_save := Callable() # o que fazer quando a janela de salvar terminar (sair, abrir outra...)
+const AUTOSAVE_SECONDS := 30.0
 var current_name := ""    # nome da casa aberta (sugestão ao salvar)
 var _in_start := false
 var roofs_on := true      # telhados à mostra (T); o menu inicial mostra sempre e depois volta a isto
@@ -61,6 +66,13 @@ var _changes := 0             # quantas vezes os dados mudaram (para saber se um
 func _ready() -> void:
 	data = BuildData.new(40, 28)
 	_demo_house()
+	HouseFiles.keep_leftover()
+	get_tree().auto_accept_quit = false # fechar a janela passa por _notification, que pergunta antes
+	var auto := Timer.new()
+	auto.wait_time = AUTOSAVE_SECONDS
+	auto.autostart = true
+	auto.timeout.connect(_autosave)
+	add_child(auto)
 
 	traffic = Traffic.new() # carros e pedestres passando na rua
 	traffic.setup(data.cols, data.rows)
@@ -69,6 +81,10 @@ func _ready() -> void:
 	data.changed.connect(func(): if view3d != null: view3d.mark_dirty())
 	data.changed.connect(func(): if palette != null and view3d != null: palette.show_level(data.level, view3d.show_roofs))
 	data.items_dropped.connect(_on_items_dropped)
+	data.refused.connect(func(why: String):
+		palette.set_status(why)
+		warned = true
+		_play("bad"))
 	data.resized.connect(_on_lot_resized)
 
 	var layer := CanvasLayer.new()
@@ -93,6 +109,7 @@ func _ready() -> void:
 	palette.paint_part_changed.connect(func(p: String):
 		paint_part = p
 		_update_status())
+	palette.roof_option.connect(_on_roof_option)
 	palette.show_wall_height(data.build_h)
 	palette.show_sound(not sfx.muted)
 	SurfaceTex.warm_up() # texturas dos pisos do 3D, em segundo plano
@@ -122,8 +139,13 @@ func _ready() -> void:
 	save_menu = SaveMenu.new()
 	save_menu.theme = palette.theme
 	menus.add_child(save_menu)
-	save_menu.save_requested.connect(_save_to)
-	save_menu.load_requested.connect(_load_from)
+	save_menu.save_requested.connect(_on_save_requested)
+	save_menu.load_requested.connect(func(path: String): _guard(_load_from.bind(path)))
+	save_menu.closed.connect(func(): _after_save = Callable())
+	confirm = ConfirmBox.new()
+	confirm.theme = palette.theme
+	menus.add_child(confirm)
+	_mark_saved()
 	_show_start(false)
 
 
@@ -138,11 +160,11 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _in_start or save_menu.visible:
+	if _in_start or save_menu.visible or confirm.visible:
 		return # menu aberto: o jogo atrás não recebe nada
 	# botão do meio/roda (ou Alt+esquerdo, ou esquerdo sem ferramenta) mexem na câmera;
 	# o resto segue para as ferramentas
-	if view3d.handle_camera_input(event, tool_kind == "none", not _placing_object()):
+	if view3d.handle_camera_input(event, tool_kind == "none", not _placing_object() and not wall_active):
 		return
 	if event is InputEventMouseButton and event.pressed:
 		get_viewport().gui_release_focus() # clicou no terreno: a busca solta o teclado
@@ -172,9 +194,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_room_fill(_mouse_cellf(), erasing)
 				return
 			elif tool_kind == "roof" and erasing: # botão direito: tira o telhado daqui
-				var ri := data.roof_at(_mouse_cell(), data.level)
+				var ri := _roof_under()
 				if ri >= 0:
 					data.remove_roof(ri)
+					_play("erase")
+				return
+			elif tool_kind == "roof" and _roof_pull_begin():
 				return
 			elif _rect_tool() and (not erasing or tool_kind in ["erase", "floor", "found", "plat", "lake"]):
 				_rect_begin(Vector2i(floori(last_pos.x), floori(last_pos.y)))
@@ -185,7 +210,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_rect_update(_mouse_cellf())
 		if wall_active:
 			_wall_update(_mouse_cellf())
-		if painting:
+		if painting and not roof_pull.is_empty():
+			_roof_pull_to()
+		elif painting:
 			_stroke_to(_mouse_cellf())
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var ctrl: bool = event.ctrl_pressed or event.meta_pressed
@@ -363,7 +390,7 @@ func _move_end(pf: Vector2) -> void:
 		held_orig = {}
 		held_children = []
 	else:
-		var why := data.object_rule_error(held_type, pos, r)
+		var why := data.object_rule_error(held_type, pos, r, held_dy)
 		if why != "":
 			palette.set_status(why)
 			warned = true
@@ -498,7 +525,7 @@ func _room_fill(pf: Vector2, clear: bool) -> void:
 
 
 func _on_items_dropped(count: int) -> void:
-	palette.set_status("%d item(ns) que estava(m) na parede ou em cima de um móvel saiu(íram) junto. Ctrl+Z desfaz." % count)
+	palette.set_status(("1 item que ficaria solto saiu junto. Ctrl+Z desfaz." if count == 1 else "%d itens que ficariam soltos saíram junto. Ctrl+Z desfaz." % count))
 	warned = true
 
 
@@ -535,6 +562,143 @@ func _rect_commit() -> void:
 		_play("erase" if tool_kind == "erase" or erasing else ("roof" if tool_kind == "roof" else ("wall" if tool_kind in ["found", "plat"] else "floor")))
 
 
+# ---------- Telhado ----------
+
+var roof_opts := {}      # estilo -> ajustes do próximo telhado {pitch, eave, tex, trim, rot}
+var roof_pull := {}      # borda sendo puxada: {i, side, y, grab: folga do clique, orig: telhado antes}
+var roof_click := -1     # telhado que estava sob o cursor ao apertar o botão
+
+
+func _roof_opts() -> Dictionary:
+	if not roof_opts.has(tool_id):
+		var def: Dictionary = Catalog.ROOF_STYLES[tool_id]
+		roof_opts[tool_id] = {"pitch": def["pitch"], "eave": def["eave"], "tex": "t_colonial", "trim": Catalog.ROOF_TRIMS[0][0], "rot": 0}
+	return roof_opts[tool_id]
+
+
+func _roof_color() -> String:
+	var vs := Catalog.roof_variants(tool_id)
+	return vs[clampi(tool_var, 0, vs.size() - 1)][1]
+
+
+## Com a ferramenta de telhado na mão, as paredes ficam inteiras e os telhados aparecem.
+func _roof_tool(on: bool) -> void:
+	if view3d != null:
+		view3d.roof_tool = on
+		if on and not view3d.show_roofs:
+			_set_roofs(true)
+	palette.show_roof_panel(tool_id if on else "", _roof_opts() if on else {})
+
+
+func _roof_plane() -> float:
+	return data.level_top(data.level) - data.level_base(data.level)
+
+
+func _roof_under() -> int:
+	return view3d.pick_roof() if view3d.show_roofs else -1
+
+
+## Apertou em cima da borda de um telhado: passa a puxar (Shift começa um telhado novo ali).
+func _roof_pull_begin() -> bool:
+	roof_click = _roof_under()
+	var e := view3d.pick_roof_edge() if view3d.show_roofs and not Input.is_key_pressed(KEY_SHIFT) else {}
+	if e.is_empty():
+		return false
+	roof_pull = e
+	e["orig"] = data.roofs[e["i"]]
+	var r: Rect2i = e["orig"]["rect"]
+	var p := view3d.mouse_plane(e["y"])
+	e["grab"] = [r.position.x, r.end.x, r.position.y, r.end.y][e["side"]] - (p.x if e["side"] < 2 else p.y)
+	_refresh_cursor()
+	return true
+
+
+func _roof_pull_to() -> void:
+	var p := view3d.mouse_plane(roof_pull["y"])
+	data.pull_roof(roof_pull["i"], roof_pull["side"], roundi((p.x if roof_pull["side"] < 2 else p.y) + roof_pull["grab"]))
+	_refresh_cursor()
+
+
+## Painel do telhado (e teclas 9/0 e R). Com o cursor em cima de um telhado, as teclas mudam
+## só ele; pelo painel, vale para o próximo.
+func _on_roof_option(what: String, value: Variant, i := -1) -> void:
+	_settle()
+	if what == "auto":
+		_roof_auto()
+		return
+	var o: Dictionary = data.roofs[i].duplicate() if i >= 0 else _roof_opts()
+	var style: String = o["style"] if i >= 0 else tool_id
+	var msg := ""
+	match what:
+		"pitch":
+			if style == "roof_flat":
+				msg = "A laje é reta: não tem inclinação."
+			else:
+				var stepped: float = snappedf(o["pitch"], 5.0) + 5.0 * value # os 28° das quatro águas entram no passo de 5
+				o["pitch"] = clampf(stepped, Catalog.ROOF_PITCH_MIN, Catalog.ROOF_PITCH_MAX)
+				msg = "Inclinação: %d°" % o["pitch"]
+		"eave":
+			o["eave"] = snappedf(clampf(o["eave"] + 0.1 * value, 0.0, Catalog.ROOF_EAVE_MAX), 0.1)
+			msg = "Beiral: %s" % String.num(o["eave"], 1).replace(".", ",")
+		"rot":
+			if Catalog.ROOF_STYLES[style].get("turn", false):
+				o["rot"] = posmod(o["rot"] + int(value), 4)
+			else:
+				msg = "Este telhado é igual dos quatro lados: não precisa girar."
+		_:
+			o[what] = value
+	if i >= 0:
+		var snap := data.to_json()
+		data.set_roof(i, o)
+		if data.to_json() != snap:
+			history.record(snap)
+	palette.show_roof_panel(tool_id, _roof_opts())
+	_play("rotate")
+	_refresh_cursor()
+	if msg != "":
+		palette.set_status(msg + (" (só este telhado)" if i >= 0 and style != "roof_flat" and what != "rot" else ""))
+		warned = true
+
+
+func _roof_auto() -> void:
+	var inside := view3d.inside_cells()
+	var snap := data.to_json()
+	var n := data.auto_roofs(inside, tool_id, _roof_color(), _roof_opts())
+	if n > 0:
+		history.record(snap)
+		_play("roof")
+		palette.set_status("Casa coberta (%d %s). Ctrl+Z desfaz." % [n, "telhado" if n == 1 else "telhados que se encaixam"])
+	elif inside.is_empty():
+		_play("bad")
+		palette.set_status("Nada para cobrir em %s: feche um cômodo com paredes primeiro." % BuildData.level_name(data.level).to_lower())
+	else:
+		palette.set_status("Tudo o que é fechado neste andar já tem telhado ou um andar em cima.")
+	warned = true
+	_refresh_cursor()
+
+
+## Fantasma do telhado em traçado e bordas do que está sob o cursor.
+func _roof_preview() -> void:
+	view.preview_roof = {}
+	view.roof_handles = []
+	view.preview_lift = _roof_plane() if tool_kind == "roof" else 0.0
+	if tool_kind != "roof" or _in_start:
+		return
+	if rect_active:
+		if rect_start != rect_cur or roof_click < 0:
+			view.preview_roof = BuildData.make_roof(_rect_cells(), data.level, tool_id, _roof_color(), _roof_opts())
+		return
+	if not view3d.show_roofs:
+		return
+	var e := roof_pull if not roof_pull.is_empty() else view3d.pick_roof_edge()
+	var i: int = e["i"] if not e.is_empty() else _roof_under()
+	if i >= 0:
+		view.hover = Vector2i(-1, -1) # o destaque é o telhado, não a célula
+		var es := RoofMesh.edges(data.roofs[i], data.roof_eaves(data.roofs[i]))
+		for k in 4:
+			view.roof_handles.append([es[k][0], es[k][1], not e.is_empty() and e["side"] == k])
+
+
 func _rect_commit_tool() -> void:
 	rect_active = false
 	var r := _rect_cells()
@@ -543,8 +707,13 @@ func _rect_commit_tool() -> void:
 		_refresh_cursor()
 		return
 	if tool_kind == "roof":
-		var vs := Catalog.roof_variants(tool_id)
-		data.add_roof(r, tool_id, vs[clampi(tool_var, 0, vs.size() - 1)][1])
+		if rect_start == rect_cur and roof_click >= 0 and roof_click < data.roofs.size(): # só um clique: muda o que está aqui
+			var old: Dictionary = data.roofs[roof_click]
+			var opts := _roof_opts().duplicate()
+			opts["rot"] = old["rot"] # para girar um pronto é o R
+			data.set_roof(roof_click, BuildData.make_roof(old["rect"], old["level"], tool_id, _roof_color(), opts))
+		else:
+			data.add_roof(r, tool_id, _roof_color(), _roof_opts())
 		_refresh_cursor()
 		return
 	if tool_kind == "found":
@@ -626,6 +795,7 @@ func _wall_update(pf: Vector2) -> void:
 
 
 func _wall_commit() -> void:
+	_sync_free_place() # Alt ao soltar: a parede passa pelos móveis
 	wall_active = false
 	var n := _changes
 	var refused := ""
@@ -658,7 +828,7 @@ func _process(dt: float) -> void:
 		view3d.yaw += dt * 0.05
 		view3d._update_cam()
 		return
-	if painting and tool_kind == "terrain" and not save_menu.visible:
+	if painting and tool_kind == "terrain" and not save_menu.visible and not confirm.visible:
 		_terrain_step(dt)
 
 
@@ -683,6 +853,8 @@ func _terrain_step(dt: float) -> void:
 
 
 func _mouse_cellf() -> Vector2:
+	if tool_kind == "roof": # a mira é no topo das paredes, onde o telhado fica
+		return view3d.mouse_plane(_roof_plane())
 	# a mira depende do item: na altura da parede, no tampo dos móveis, ou no chão
 	var t := held_type if held_type != "" else (tool_id if tool_kind == "object" else "")
 	if t != "":
@@ -759,7 +931,7 @@ func _apply_tool(pf: Vector2) -> void:
 		var opos: Vector2i = pl[0]
 		var orot: int = pl[1]
 		if not data.place_object(tool_id, opos, orot, tool_var, lift):
-			var why := data.object_rule_error(tool_id, opos, orot)
+			var why := data.object_rule_error(tool_id, opos, orot, lift)
 			if why != "":
 				palette.set_status(why)
 				warned = true
@@ -769,6 +941,7 @@ func _apply_tool(pf: Vector2) -> void:
 
 func _end_stroke() -> void:
 	painting = false
+	roof_pull = {}
 	if rect_active:
 		_rect_commit()
 	if wall_active:
@@ -791,9 +964,10 @@ func _placing_object() -> bool:
 	return tool_kind == "object" or tool_kind == "move"
 
 
-## Alt segurado = colocação livre (móveis podem se sobrepor), como no The Sims.
+## Alt segurado = colocação livre (móveis podem se sobrepor e atravessar paredes, e a parede
+## em traçado passa pelos móveis), como no The Sims.
 func _sync_free_place() -> void:
-	data.ignore_collisions = Input.is_key_pressed(KEY_ALT) and _placing_object()
+	data.ignore_collisions = Input.is_key_pressed(KEY_ALT) and (_placing_object() or wall_active)
 
 
 func _refresh_cursor() -> void:
@@ -847,6 +1021,11 @@ func _refresh_cursor() -> void:
 	else:
 		view.hover_edge = BuildData.nearest_edge(mouse)["edge"] if wall_tool and not wall_active else BuildData.NO_EDGE
 	view.preview_edges = wall_preview if wall_active else []
+	view.preview_blocked = {}
+	if wall_active and not wall_erase:
+		for e in wall_preview: # trechos que não vão ser construídos (móvel no caminho, por exemplo)
+			if not (wall_room and data.get_wall_edge(e) != "") and data.wall_rule_error(e, tool_id) != "":
+				view.preview_blocked[e] = true
 	view.preview_rect = _rect_cells() if rect_active else Rect2i()
 	if wall_active:
 		view.hover_vertex = wall_start
@@ -854,12 +1033,14 @@ func _refresh_cursor() -> void:
 		view.hover_vertex = Vector2i(roundi(mouse.x), roundi(mouse.y))
 	else:
 		view.hover_vertex = Vector2i(-1, -1)
+	_roof_preview()
 	view3d.update_cursor(view)
 
 
 # ---------- Ferramentas e ações ----------
 
 func _on_tool_selected(kind: String, id: String) -> void:
+	_settle() # atalho no meio de um traço: o traço não pode terminar com a ferramenta nova
 	_play("ui")
 	lift = 0.0
 	tool_kind = kind
@@ -877,6 +1058,7 @@ func _on_tool_selected(kind: String, id: String) -> void:
 		_:
 			palette.set_paint_modes([])
 	palette.show_part_switch(kind == "paint")
+	_roof_tool(kind == "roof")
 	_refresh_cursor()
 	_update_status()
 
@@ -892,6 +1074,8 @@ func _on_variant_selected(i: int) -> void:
 
 
 func _on_tool_deselected() -> void:
+	_settle()
+	_roof_tool(false)
 	palette.show_part_switch(false)
 	tool_kind = "none"
 	tool_id = ""
@@ -901,25 +1085,44 @@ func _on_tool_deselected() -> void:
 	_update_status()
 
 
-## Esc: cancela o móvel que está sendo arrastado; senão, tira a seleção da ferramenta.
-func _escape() -> void:
+## Cancela o que está no meio do caminho e ainda não entrou na casa: retângulo, traçado de
+## parede ou móvel na mão (que volta para onde estava). Retorna se havia algo.
+func _cancel_action() -> bool:
 	if rect_active:
 		rect_active = false
-		painting = false
-		_refresh_cursor()
-		return
-	if wall_active: # cancela o traçado de parede em andamento
+	elif wall_active:
 		wall_active = false
 		wall_preview = []
-		painting = false
-		_refresh_cursor()
-		return
-	if held_type != "":
+	elif not roof_pull.is_empty(): # solta a borda e volta ao tamanho de antes
+		data.set_roof(roof_pull["i"], roof_pull["orig"])
+		roof_pull = {}
+	elif held_type != "":
 		_restore_held()
-		painting = false
 	else:
-		palette.clear_selection()
-		_on_tool_deselected()
+		return false
+	painting = false
+	_refresh_cursor()
+	return true
+
+
+## Deixa a casa num estado inteiro antes de desfazer, salvar, trocar de ferramenta ou de
+## andar com o botão do mouse ainda apertado: cancela o que está no meio do caminho, ou
+## encerra o traço (pincel, piso...) como se o botão tivesse sido solto.
+## Retorna true se cancelou algo.
+func _settle() -> bool:
+	if _cancel_action():
+		return true
+	if painting:
+		_end_stroke()
+	return false
+
+
+## Esc: cancela a ação no meio do caminho; senão, tira a seleção da ferramenta.
+func _escape() -> void:
+	if _cancel_action():
+		return
+	palette.clear_selection()
+	_on_tool_deselected()
 	_refresh_cursor()
 
 
@@ -945,6 +1148,9 @@ func _on_action(action: String) -> void:
 
 
 func _rotate(step := 45) -> void:
+	if tool_kind == "roof":
+		_on_roof_option("rot", signi(step), _roof_under())
+		return
 	_play("rotate")
 	if held_type != "":
 		held_rot = posmod(held_rot + step, 360)
@@ -955,6 +1161,8 @@ func _rotate(step := 45) -> void:
 
 
 func _undo() -> void:
+	if _settle():
+		return # Ctrl+Z com um móvel na mão ou no meio de uma parede: só cancela isso
 	var prev := history.undo(data.to_json())
 	if prev != "":
 		data.load_json(prev)
@@ -962,6 +1170,7 @@ func _undo() -> void:
 
 
 func _redo() -> void:
+	_settle()
 	var nxt := history.redo(data.to_json())
 	if nxt != "":
 		data.load_json(nxt)
@@ -970,49 +1179,172 @@ func _redo() -> void:
 
 ## Abre a janela de salvar (na pasta padrão), já com o nome da casa atual.
 func _save() -> void:
+	_settle()
+	_after_save = Callable()
 	save_menu.open("save", current_name if current_name != "" else "Minha casa")
 
 
 ## Abre a lista das casas salvas na pasta padrão.
 func _load() -> void:
+	_settle()
 	save_menu.open("load")
 
 
 ## Salva a casa e uma miniatura da tela (sem a interface) com o mesmo nome.
-func _save_to(path: String) -> void:
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		palette.set_status("Não foi possível salvar em: " + path)
-		return
-	f.store_string(data.to_json())
-	f.close()
+func _save_to(path: String) -> bool:
+	var content := _content()
+	if not HouseFiles.write(path, data.to_json()):
+		confirm.ask("Não foi possível salvar", "A casa não foi gravada em:\n%s\n\nVeja se há espaço no disco ou tente outro nome. O que você construiu continua aberto." % path, [["Entendi", "cancel"]])
+		return false
 	current_name = path.get_file().get_basename()
-	# foto: esconde a barra por um quadro e captura a tela
+	_mark_saved(content)
+	# foto: esconde a interface por um quadro e captura a tela
 	palette.visible = false
-	await RenderingServer.frame_post_draw
-	var img := get_viewport().get_texture().get_image()
+	start_menu.visible = false
+	var drawn := await _wait_drawn()
+	var img: Image = get_viewport().get_texture().get_image() if drawn else null
 	palette.visible = not _in_start
+	start_menu.visible = _in_start
 	if img != null and not img.is_empty():
 		img.resize(SaveMenu.THUMB.x, SaveMenu.THUMB.y, Image.INTERPOLATE_BILINEAR)
 		img.save_png(path.get_basename() + ".png")
 	palette.set_status("Casa \"%s\" salva em: %s" % [current_name, path.get_base_dir()])
+	return true
 
 
+## Espera a tela ser desenhada, mas não para sempre: com a janela encoberta ou minimizada o
+## sistema pode não desenhar nada, e o que vem depois de salvar (sair, por exemplo) travaria.
+func _wait_drawn() -> bool:
+	var drawn := [false]
+	var mark := func(): drawn[0] = true
+	RenderingServer.frame_post_draw.connect(mark, CONNECT_ONE_SHOT)
+	for i in 30:
+		await get_tree().process_frame
+		if drawn[0]:
+			return true
+	RenderingServer.frame_post_draw.disconnect(mark)
+	return false
+
+
+func _on_save_requested(path: String) -> void:
+	var then := _after_save
+	_after_save = Callable()
+	if await _save_to(path) and then.is_valid():
+		then.call()
+
+
+## Abre uma casa. Começa um desfazer novo: Ctrl+Z não traz a casa anterior com o nome desta.
 func _load_from(path: String) -> bool:
 	if not FileAccess.file_exists(path):
 		palette.set_status("Arquivo não encontrado: " + path)
 		return false
-	var snapshot := data.to_json()
-	if data.load_json(FileAccess.get_file_as_string(path)):
-		history.record(snapshot)
-		current_name = path.get_file().get_basename()
+	var bak := HouseFiles.backup_path(path)
+	var from_backup := false
+	if not data.load_json(FileAccess.get_file_as_string(path)):
+		from_backup = FileAccess.file_exists(bak) and data.load_json(FileAccess.get_file_as_string(bak))
+		if not from_backup:
+			confirm.ask("Não foi possível abrir", "O arquivo desta casa está danificado:\n%s" % path, [["Entendi", "cancel"]])
+			return false
+	var lost := data.load_skipped
+	_opened(path.get_file().get_basename())
+	if lost > 0 and not from_backup:
+		confirm.ask("Casa aberta, mas faltam móveis", "%d móvel(is) deste arquivo não puderam ser lidos: estão danificados ou são de um tipo que não existe mais. O resto abriu normalmente.\n\nAo salvar por cima, o arquivo de agora fica guardado como \"%s.bak\"." % [lost, current_name], [["Entendi", "cancel"]])
+	elif from_backup:
+		_saved_content = "" # ainda não está salva no arquivo principal
+		confirm.ask("Casa recuperada da cópia anterior", "O arquivo de \"%s\" está danificado, então abri a versão salva antes dela. Confira e salve de novo." % current_name, [["Entendi", "cancel"]])
+	else:
 		palette.set_status("Casa \"%s\" carregada." % current_name)
-		view3d.rebuild()
-		if _in_start:
-			_leave_start()
-		return true
-	palette.set_status("Arquivo inválido: " + path)
-	return false
+	return true
+
+
+## Depois de trocar a casa inteira (abrir, nova, exemplo, recuperar).
+func _opened(name: String) -> void:
+	history = History.new()
+	current_name = name
+	_mark_saved()
+	view3d.rebuild()
+	if _in_start:
+		_leave_start()
+
+
+# ---------- Não perder trabalho ----------
+
+## A casa em texto, sem contar qual andar está aberto (olhar outro andar não é mudança).
+func _content() -> String:
+	var lv := data.use_level(0)
+	var text := data.to_json()
+	data.use_level(lv)
+	return text
+
+
+func _unsaved() -> bool:
+	return _content() != _saved_content
+
+
+func _mark_saved(content := "") -> void:
+	_saved_content = content if content != "" else _content()
+	_autosaved_at = _changes
+	HouseFiles.clear_autosave()
+
+
+## Chama `then` (que descarta a casa aberta). Se há mudanças não salvas, pergunta antes.
+func _guard(then: Callable) -> void:
+	if confirm.visible:
+		return # já há uma pergunta na tela
+	_settle()
+	if not _unsaved():
+		then.call()
+		return
+	_autosave() # se o jogo for encerrado com a pergunta aberta, dá para recuperar a casa
+	var what := "A casa \"%s\" tem" % current_name if current_name != "" else "Esta casa tem"
+	confirm.ask("Salvar antes de continuar?", what + " mudanças que ainda não foram salvas.",
+		[["Salvar", "save"], ["Não salvar", "discard"], ["Cancelar", "cancel"]])
+	match await confirm.answered:
+		"discard":
+			then.call()
+		"save":
+			if current_name == "": # ainda sem nome: a janela de salvar pergunta
+				_save()
+				_after_save = then
+			elif await _save_to(SaveMenu.path_for(current_name)):
+				then.call()
+
+
+## De tempos em tempos guarda a casa não salva num arquivo à parte (se o jogo travar ou a
+## luz cair, o menu inicial oferece recuperar).
+func _autosave() -> void:
+	if _changes == _autosaved_at or painting or held_type != "" or not _unsaved():
+		return
+	if HouseFiles.autosave(data.to_json(), current_name):
+		_autosaved_at = _changes
+
+
+func _recover() -> void:
+	var r := HouseFiles.recovery()
+	if r.is_empty() or not data.load_json(r["house"]):
+		confirm.ask("Não foi possível recuperar", "O salvamento automático está danificado.", [["Entendi", "cancel"]])
+		return
+	_opened(r["name"])
+	_saved_content = "" # recuperada, mas ainda não salva
+	if HouseFiles.autosave(data.to_json(), current_name): # só larga a recuperação com outra cópia garantida
+		HouseFiles.clear_recovery()
+	palette.set_status("Casa recuperada. Use Ctrl+S para salvar.")
+
+
+func _quit() -> void:
+	HouseFiles.clear_autosave()
+	get_tree().quit()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if confirm == null:
+			get_tree().quit()
+		else:
+			_guard(_quit)
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		if confirm != null: # foi para outra janela: garante a casa antes
+			_autosave()
 
 
 # ---------- Andares e telhado ----------
@@ -1020,9 +1352,8 @@ func _load_from(path: String) -> bool:
 ## Troca o andar em edição (o 3D mostra do térreo até ele).
 func _set_level(i: int) -> void:
 	i = clampi(i, BuildData.MIN_LEVEL, BuildData.MAX_LEVEL)
-	if held_type != "":
-		_escape()
 	if i != data.level:
+		_settle()
 		data.set_level(i)
 		palette.set_status("Editando: %s." % BuildData.level_name(i))
 		warned = true
@@ -1052,6 +1383,9 @@ func _cycle_walls() -> void:
 ## Mover sem segurar nada: ajusta na hora o móvel (ou a janela) destacado sob o cursor.
 ## Ferramenta de janela: a altura das janelas que você vai colocar (e traçar por cima muda).
 func _lift(dir: int, big: bool) -> void:
+	if tool_kind == "roof":
+		_on_roof_option("pitch", dir * (3 if big else 1), _roof_under())
+		return
 	var step := BuildData.LIFT_STEP * (5.0 if big else 1.0) * dir
 	var shown := 0.0
 	if held_type != "":
@@ -1060,17 +1394,18 @@ func _lift(dir: int, big: bool) -> void:
 	elif tool_kind == "object":
 		lift = BuildData.clamp_lift(tool_id, lift + step)
 		shown = lift
-	if (held_type != "" or tool_kind == "object") and Catalog.mount(held_type if held_type != "" else tool_id) == "wall":
-		# item de parede: não passa do topo da parede que está sob o cursor
+	if held_type != "" or tool_kind == "object": # móvel na mão ou do catálogo: só ele muda
 		var t := held_type if held_type != "" else tool_id
-		var pl := _placement(_mouse_cellf(), t, held_rot if held_type != "" else rot)
-		var lim := data.wall_lift_limit(t, pl[0], pl[1])
-		if held_type != "":
-			held_dy = minf(held_dy, lim)
-			shown = held_dy
-		else:
-			lift = minf(lift, lim)
-			shown = lift
+		if Catalog.mount(t) == "wall":
+			# item de parede: não passa do topo da parede que está sob o cursor
+			var pl := _placement(_mouse_cellf(), t, held_rot if held_type != "" else rot)
+			var lim := data.wall_lift_limit(t, pl[0], pl[1])
+			if held_type != "":
+				held_dy = minf(held_dy, lim)
+				shown = held_dy
+			else:
+				lift = minf(lift, lim)
+				shown = lift
 	elif tool_kind == "lake":
 		var c := _mouse_cell()
 		var snap := data.to_json()
@@ -1191,8 +1526,7 @@ func _set_muted(on: bool) -> void:
 ## Mostra o menu inicial com o bairro girando em 3D atrás. from_game = aberto pelo menu ☰
 ## (aí aparece o "Voltar para a construção", sem perder nada).
 func _show_start(from_game: bool) -> void:
-	if held_type != "":
-		_escape()
+	_settle()
 	_in_start = true
 	palette.visible = false
 	view3d.rebuild()
@@ -1230,31 +1564,26 @@ func _on_start_choice(action: String) -> void:
 		"continue":
 			var saves := SaveMenu.list_saves()
 			if not saves.is_empty():
-				_load_from(saves[0]["path"])
-		"new":
-			history = History.new()
-			data.clear()
-			current_name = ""
-			_leave_start()
+				_guard(_load_from.bind(saves[0]["path"]))
+		"recover":
+			_guard(_recover)
 		"demo":
-			history = History.new()
-			if data.cols != 40 or data.rows != 28: # a casa de exemplo é feita para o terreno grande
-				data.resize(40, 28)
-			data.clear(false)
-			_demo_house()
-			data.changed.emit()
-			current_name = ""
-			_leave_start()
+			_guard(func():
+				if data.cols != 40 or data.rows != 28: # a casa de exemplo é feita para o terreno grande
+					data.resize(40, 28)
+				data.clear(false)
+				_demo_house()
+				data.changed.emit()
+				_opened(""))
 		"load":
-			save_menu.open("load")
+			_load()
 		_ when action.begins_with("new:"): # "new:30x20" = terreno vazio desse tamanho
 			var wh := action.substr(4).split("x")
-			history = History.new()
-			data.resize(int(wh[0]), int(wh[1]))
-			current_name = ""
-			_leave_start()
+			_guard(func():
+				data.resize(int(wh[0]), int(wh[1]))
+				_opened(""))
 		"quit":
-			get_tree().quit()
+			_guard(_quit)
 
 
 ## Terreno de outro tamanho: refaz o bairro em volta, as ruas e enquadra de novo.
@@ -1284,7 +1613,7 @@ func _update_status() -> void:
 		"pick":
 			tip = "Clique em qualquer coisa para pegar igual (com a mesma cor)"
 		"roof":
-			tip = "Arraste um retângulo em cima das paredes para cobrir com telhado · botão direito no telhado tira · T mostra/esconde"
+			tip = "Arraste para cobrir · puxe a borda para mudar o tamanho · clique num telhado aplica o estilo e a cor · 9/0 inclinação · R gira · Shift começa outro em cima da borda · botão direito tira"
 		"terrain":
 			if tool_id == "base":
 				tip = "Clique no terreno para pôr a casa nessa altura · 9/0 sobe e desce · tudo o que está construído vai junto (casa: %s)" % _fmt_h(data.base_h)

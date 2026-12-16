@@ -6,6 +6,8 @@ extends RefCounted
 signal changed
 ## Itens que ficaram sem apoio (parede demolida, móvel de baixo removido) e saíram junto.
 signal items_dropped(count: int)
+## Parte do que foi pedido não pôde ser feita (o motivo, para mostrar ao jogador).
+signal refused(why: String)
 ## O terreno mudou de tamanho (novo terreno ou save de outro tamanho): o cenário em volta refaz.
 signal resized
 
@@ -111,7 +113,8 @@ var wheights := {}
 var build_h := 1
 var level := 0
 var _stash := {} # andar -> {floors, hwalls, vwalls, objects, paint}
-## Telhados: [{rect: Rect2i (células), level: andar em cima do qual fica, style, color}]
+## Telhados: [{rect: Rect2i (células), level: andar em cima do qual fica, style, color, e os
+## ajustes de ROOF_KEYS: pitch, eave, tex, trim, rot (ver RoofMesh)}]
 var roofs: Array = []
 
 
@@ -302,8 +305,11 @@ func set_lakes(cells: Array, on: bool) -> void:
 	var any := false
 	var removed: Array = []
 	var added: Array = []
+	var busy := furniture_cells() if on else {}
+	if _any_in(cells, busy):
+		refused.emit(NO_WATER_HERE)
 	for c in cells:
-		if not in_bounds(c) or level != 0:
+		if not in_bounds(c) or level != 0 or busy.has(c):
 			continue
 		var k := _ck(c)
 		if on and not lakes.has(k):
@@ -323,6 +329,7 @@ func set_lakes(cells: Array, on: bool) -> void:
 		_dig_lakes(added)
 	if any:
 		changed.emit()
+		_drop_left_behind(removed)
 
 
 ## A célula pode virar lago? (sem piso, sem canto preso nem na borda do lote)
@@ -653,6 +660,9 @@ func set_ground(c: Vector2i, id: String) -> void:
 func set_floor(c: Vector2i, id: String) -> void:
 	if not in_bounds(c) or (get_floor(c) == id and not tfloors.has(_ck(c))):
 		return
+	if Catalog.is_pool(id) and furniture_cells().has(c):
+		refused.emit(NO_WATER_HERE)
+		return
 	if level == 0 and id != "":
 		lakes.erase(_ck(c)) # piso em cima de lago: o lago sai
 		if Catalog.is_pool(id):
@@ -660,6 +670,7 @@ func set_floor(c: Vector2i, id: String) -> void:
 	floors[c.y][c.x] = id
 	tfloors.erase(_ck(c))
 	changed.emit()
+	_drop_left_behind([c])
 
 
 static func _ck(c: Vector2i) -> String:
@@ -716,6 +727,7 @@ func set_floor_tris(tris: Dictionary, id: String) -> void:
 			tfloors[_ck(c)] = nxt
 	if any:
 		changed.emit()
+		_drop_left_behind(by_cell.keys())
 
 
 ## Triângulos do lado do ponto: com parede diagonal na célula, a metade daquele lado;
@@ -737,46 +749,85 @@ func _tri_link(c: Vector2i, a: int, b: int) -> bool:
 	return _tri_link_blocks(c, a, b, func(id: String) -> bool: return id != "")
 
 
-## Vizinhos de um triângulo: [triângulo vizinho (Vector3i), aresta reta entre eles (ou NO_EDGE)].
-func _tri_neighbors(t: Vector3i) -> Array:
-	var c := Vector2i(t.x, t.y)
-	var out: Array = []
-	for k in 4:
-		if k != t.z and (k + 2) % 4 != t.z: # só os triângulos encostados (não o oposto)
-			out.append([Vector3i(c.x, c.y, k), NO_EDGE])
-	match t.z:
-		0: out.append([Vector3i(c.x, c.y - 1, 2), Vector3i(c.x, c.y, 0)])
-		1: out.append([Vector3i(c.x + 1, c.y, 3), Vector3i(c.x + 1, c.y, 1)])
-		2: out.append([Vector3i(c.x, c.y + 1, 0), Vector3i(c.x, c.y + 1, 0)])
-		3: out.append([Vector3i(c.x - 1, c.y, 1), Vector3i(c.x, c.y, 1)])
-	return out
-
-
 ## Triângulos do espaço que contém o triângulo `start`, sem atravessar parede (reta ou
 ## diagonal) para a qual blocks(id) é true. Vazio se vazar para fora do terreno e
 ## `closed` for true (não é um cômodo). Com closed = false devolve tudo o que alcançou.
 func flood_tris(start: Vector3i, blocks: Callable, closed := true) -> Dictionary:
-	if not in_bounds(Vector2i(start.x, start.y)):
-		return {}
-	var seen := {start: true}
-	var stack: Array = [start]
+	var out := {}
+	var seen := flood_mask([start], blocks, closed)
+	for i in seen.size():
+		if seen[i] != 0:
+			var ci := i >> 2
+			out[Vector3i(ci % cols, ci / cols, i & 3)] = true
+	return out
+
+
+## Triângulos da célula ligados entre si, por diagonais presentes (1 = "\", 2 = "/", 3 = as duas).
+const _TRI_LINKS := [
+	[[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]],
+	[[0, 1], [0, 1], [2, 3], [2, 3]],
+	[[0, 3], [1, 2], [1, 2], [0, 3]],
+	[[0], [1], [2], [3]],
+]
+
+
+## O preenchimento em si, a partir de vários triângulos: um byte por triângulo, no índice
+## (y * cols + x) * 4 + triângulo (1 = alcançado). Vazio se vazar com `closed`.
+## Anda de célula em célula (não de triângulo em triângulo) e pergunta blocks() uma vez por tipo.
+func flood_mask(starts: Array, blocks: Callable, closed: bool) -> PackedByteArray:
+	var seen := PackedByteArray()
+	seen.resize(cols * rows * 4)
+	var blk := {"": blocks.call("")}
+	var stack := PackedInt32Array()
+	for s in starts:
+		if in_bounds(Vector2i(s.x, s.y)):
+			stack.append((s.y * cols + s.x) * 4 + s.z)
+	if stack.is_empty():
+		return PackedByteArray()
 	while not stack.is_empty():
-		var cur: Vector3i = stack.pop_back()
-		var c := Vector2i(cur.x, cur.y)
-		for nb in _tri_neighbors(cur):
-			var n: Vector3i = nb[0]
-			var e: Vector3i = nb[1]
-			if e == NO_EDGE:
-				if not _tri_link_blocks(c, cur.z, n.z, blocks):
-					continue
-			elif blocks.call(get_wall_edge(e)):
+		var i := stack[stack.size() - 1]
+		stack.resize(stack.size() - 1)
+		if seen[i] != 0:
+			continue
+		var ci := i >> 2
+		var x := ci % cols
+		var y := ci / cols
+		var d: String = dwalls[y][x]
+		var a: String = awalls[y][x]
+		if not blk.has(d):
+			blk[d] = blocks.call(d)
+		if not blk.has(a):
+			blk[a] = blocks.call(a)
+		for t: int in _TRI_LINKS[(1 if blk[d] else 0) + (2 if blk[a] else 0)][i & 3]:
+			seen[ci * 4 + t] = 1
+			var w: String
+			var n: int      # triângulo do outro lado da borda reta
+			var out: bool   # essa borda é a do lote
+			match t:
+				0:
+					w = hwalls[y][x]
+					n = (ci - cols) * 4 + 2
+					out = y == 0
+				1:
+					w = vwalls[y][x + 1]
+					n = (ci + 1) * 4 + 3
+					out = x == cols - 1
+				2:
+					w = hwalls[y + 1][x]
+					n = (ci + cols) * 4
+					out = y == rows - 1
+				_:
+					w = vwalls[y][x]
+					n = (ci - 1) * 4 + 1
+					out = x == 0
+			if not blk.has(w):
+				blk[w] = blocks.call(w)
+			if blk[w]:
 				continue
-			if not in_bounds(Vector2i(n.x, n.y)):
+			if out:
 				if closed:
-					return {}
-				continue
-			if not seen.has(n):
-				seen[n] = true
+					return PackedByteArray()
+			elif seen[n] == 0:
 				stack.append(n)
 	return seen
 
@@ -809,7 +860,85 @@ func wall_rule_error(e: Vector3i, raw_id: String) -> String:
 		return "Meia parede, muro alto, cerca e cerca viva não aceitam porta nem janela."
 	if id == "gate" and not cur in ["fence", "gate", "hedge"]:
 		return "O portão só pode ser colocado em uma cerca ou cerca viva."
+	if cur == "" and not ignore_collisions and id != "" and blocked_edges().get(e, INF) < wall_top(id, WALL_HEIGHTS[build_h]):
+		return "Tem um móvel no caminho da parede: tire o móvel, ou solte o mouse com Alt apertado para passar por ele."
 	return ""
+
+
+# ---------- Paredes x móveis ----------
+
+## Altura de uma parede do tipo `id` (h = altura escolhida, para as que têm altura).
+static func wall_top(id: String, h: float) -> float:
+	return {"half_wall": 0.8, "high_wall": 2.6, "fence": 0.95, "gate": 0.95, "hedge": 0.95}.get(Catalog.wall_base(id), h)
+
+
+## O móvel entra nas regras de parede? (tapete passa por baixo, coluna fica dentro da parede)
+static func _blocks_walls(type: String) -> bool:
+	return Catalog.mount(type) == "floor" and Catalog.OBJECTS[type].get("snap", "") != "vertex"
+
+
+## Arestas que passam por dentro de um móvel (construídas ou não). Usa o formato girado dele,
+## com uma folga: encostar na parede, ou entrar um tiquinho nela, pode.
+const WALL_SLACK := 0.1
+static func edges_through(type: String, pos: Vector2i, rot: int) -> Array:
+	var box := object_rect(type, pos, rot)
+	var center := (Vector2(box.position) + Vector2(box.size) / 2.0) / SUB
+	var f := Models.low_footprint(type)
+	f = f.grow_individual(-minf(WALL_SLACK, f.size.x / 4.0), -minf(WALL_SLACK, f.size.y / 4.0), -minf(WALL_SLACK, f.size.x / 4.0), -minf(WALL_SLACK, f.size.y / 4.0))
+	var out: Array = []
+	var a := -deg_to_rad(rot)
+	for y in range(floori(box.position.y / float(SUB)), ceili(box.end.y / float(SUB)) + 1):
+		for x in range(floori(box.position.x / float(SUB)), ceili(box.end.x / float(SUB)) + 1):
+			var p := Vector2(x, y)
+			for seg in [[0, p, p + Vector2(1, 0)], [1, p, p + Vector2(0, 1)], [2, p, p + Vector2(1, 1)], [3, p + Vector2(1, 0), p + Vector2(0, 1)]]:
+				if _segment_hits(f, (seg[1] - center).rotated(a), (seg[2] - center).rotated(a)):
+					out.append(Vector3i(x, y, seg[0]))
+	return out
+
+
+## O segmento a-b passa por dentro do retângulo?
+static func _segment_hits(r: Rect2, a: Vector2, b: Vector2) -> bool:
+	var t0 := 0.0
+	var t1 := 1.0
+	for k in 2:
+		var d := b[k] - a[k]
+		if absf(d) < 0.00001:
+			if a[k] <= r.position[k] or a[k] >= r.end[k]:
+				return false
+			continue
+		var u := (r.position[k] - a[k]) / d
+		var v := (r.end[k] - a[k]) / d
+		t0 = maxf(t0, minf(u, v))
+		t1 = minf(t1, maxf(u, v))
+	return t1 - t0 > 0.0001
+
+
+## Arestas do andar ativo com móvel no caminho: aresta -> altura da base do móvel mais baixo
+## (móvel suspenso mais alto que a parede não atrapalha). Guardado até os móveis mudarem.
+var _blocked := {}
+var _blocked_key := 0
+func blocked_edges() -> Dictionary:
+	var key := hash(objects)
+	if key != _blocked_key:
+		_blocked_key = key
+		_blocked = {}
+		for o in objects:
+			if _blocks_walls(o["type"]):
+				var dy := float(o.get("dy", 0.0))
+				for e in edges_through(o["type"], o["pos"], o["rot"]):
+					_blocked[e] = minf(dy, _blocked.get(e, INF))
+	return _blocked
+
+
+## O móvel ficaria atravessado numa parede que já existe?
+func _crosses_wall(type: String, pos: Vector2i, rot: int, dy: float) -> bool:
+	if ignore_collisions or not _blocks_walls(type):
+		return false
+	for e in edges_through(type, pos, rot):
+		var id := get_wall_edge(e)
+		if id != "" and dy < wall_top(id, edge_height(e)):
+			return true
+	return false
 
 
 func _level_pack() -> Dictionary:
@@ -844,7 +973,7 @@ func use_level(i: int) -> int:
 	if i == level:
 		return prev
 	_stash[level] = _level_pack()
-	_level_unpack(_stash.get(i, _empty_level()))
+	_level_unpack(_stash[i] if _stash.has(i) else _empty_level())
 	_stash.erase(i)
 	level = i
 	return prev
@@ -860,8 +989,20 @@ func set_level(i: int) -> void:
 
 
 ## Dados de um andar qualquer (sem trocar o ativo).
+## Só para LER: um andar que ainda não existe devolve sempre o mesmo andar vazio.
 func level_data(i: int) -> Dictionary:
-	return _level_pack() if i == level else _stash.get(i, _empty_level())
+	if i == level:
+		return _level_pack()
+	if _stash.has(i):
+		return _stash[i]
+	if _blank_size != Vector2i(cols, rows): # montar um andar vazio é caro: guarda um por tamanho de lote
+		_blank_size = Vector2i(cols, rows)
+		_blank = _empty_level()
+	return _blank
+
+
+var _blank := {}
+var _blank_size := Vector2i.ZERO
 
 
 static func _ek(e: Vector3i) -> String:
@@ -906,7 +1047,7 @@ func _has_medium_wall(d: Dictionary) -> bool:
 		var grid: Array = g[0]
 		for y in grid.size():
 			for x in grid[y].size():
-				if uses_height(grid[y][x]) and not hs.has("%d,%d,%d" % [x, y, g[1]]):
+				if grid[y][x] != "" and uses_height(grid[y][x]) and not hs.has("%d,%d,%d" % [x, y, g[1]]):
 					return true
 	return false
 
@@ -987,6 +1128,7 @@ func set_found(r: Rect2i, on: bool) -> void:
 				any = true
 	if any:
 		changed.emit()
+		_drop_left_behind(_rect_cells(r)) # fundação em cima de lago: as boias saem
 
 
 ## Plataforma de altura h (0 tira) num retângulo de células do andar ativo.
@@ -1086,9 +1228,145 @@ func roof_at(c: Vector2i, lv: int) -> int:
 	return -1
 
 
-func add_roof(r: Rect2i, style: String, color_id: String) -> void:
-	roofs.append({"rect": r, "level": level, "style": style, "color": color_id})
+const ROOF_KEYS := ["pitch", "eave", "tex", "trim", "rot"]
+
+
+## Telhado completo e com valores válidos: o que faltar em `opts` (saves antigos) vem do estilo.
+static func make_roof(r: Rect2i, lv: int, style: String, color_id: String, opts := {}) -> Dictionary:
+	var def: Dictionary = Catalog.ROOF_STYLES[style]
+	var flat := style == "roof_flat"
+	var tex := str(opts.get("tex", "t_colonial"))
+	var trim := str(opts.get("trim", ""))
+	return {"rect": r, "level": lv, "style": style, "color": color_id if Color.html_is_valid(color_id) else def["color"],
+		"pitch": 0.0 if flat else clampf(_num(opts.get("pitch"), def["pitch"]), Catalog.ROOF_PITCH_MIN, Catalog.ROOF_PITCH_MAX),
+		"eave": snappedf(clampf(_num(opts.get("eave"), def["eave"]), 0.0, Catalog.ROOF_EAVE_MAX), 0.1),
+		"tex": tex if Catalog.ROOF_TEX.any(func(t): return t[0] == tex) else "t_colonial",
+		"trim": trim if trim == "" or Color.html_is_valid(trim) else "", "rot": posmod(int(_num(opts.get("rot"))), 4)}
+
+
+func add_roof(r: Rect2i, style: String, color_id: String, opts := {}) -> void:
+	roofs.append(make_roof(r, level, style, color_id, opts))
 	changed.emit()
+
+
+## Troca o telhado `i` (outro estilo, cor, ajuste ou tamanho).
+func set_roof(i: int, roof: Dictionary) -> void:
+	if roofs[i] != roof:
+		roofs[i] = roof
+		changed.emit()
+
+
+## Puxa um lado do telhado (RoofMesh.SIDES: -x, +x, -z, +z) até a linha `line` da grade.
+func pull_roof(i: int, side: int, line: int) -> void:
+	var r: Rect2i = roofs[i]["rect"]
+	var a := r.position
+	var b := r.end
+	match side:
+		0: a.x = clampi(line, 0, b.x - 1)
+		1: b.x = clampi(line, a.x + 1, cols)
+		2: a.y = clampi(line, 0, b.y - 1)
+		3: b.y = clampi(line, a.y + 1, rows)
+	var n: Dictionary = roofs[i].duplicate()
+	n["rect"] = Rect2i(a, b - a)
+	set_roof(i, n)
+
+
+## Beiral de cada lado do telhado (RoofMesh.SIDES). Encostado num andar de cima ele não tem
+## beiral, senão entraria no cômodo de lá.
+func roof_eaves(roof: Dictionary) -> Array:
+	var r: Rect2i = roof["rect"]
+	var ov := [roof["eave"], roof["eave"], roof["eave"], roof["eave"]]
+	if int(roof["level"]) >= MAX_LEVEL:
+		return ov
+	var up := level_data(int(roof["level"]) + 1)
+	var lines := [Rect2i(r.position.x - 1, r.position.y, 1, r.size.y), Rect2i(r.end.x, r.position.y, 1, r.size.y),
+		Rect2i(r.position.x, r.position.y - 1, r.size.x, 1), Rect2i(r.position.x, r.end.y, r.size.x, 1)]
+	for s in 4:
+		for c in _rect_cells(lines[s]):
+			if in_bounds(c) and _has_floor(up, c):
+				ov[s] = 0.0
+				break
+	return ov
+
+
+static func _has_floor(d: Dictionary, c: Vector2i) -> bool:
+	return d["floors"][c.y][c.x] != "" or d.get("tfloors", {}).has(_ck(c))
+
+
+## Telhado automático: cobre o que está dentro de casa neste andar (`inside`: célula -> true) e
+## ainda não tem telhado nem andar em cima. Retorna quantos telhados pôs.
+func auto_roofs(inside: Dictionary, style: String, color_id: String, opts := {}) -> int:
+	var area := {}
+	var up := level_data(level + 1) if level < MAX_LEVEL else {}
+	for c in inside:
+		if up.is_empty() or not _has_floor(up, c):
+			area[c] = true
+	var todo := {}
+	for c in area:
+		if roof_at(c, level) < 0:
+			todo[c] = true
+	var joins := not style in ["roof_flat", "roof_shed"] # estes não se cruzam: ficam lado a lado
+	var added := 0
+	while not todo.is_empty() and added < 60:
+		var big := _best_rect(area if joins else todo, todo)
+		var r := _bounds_in(todo, big)
+		var ridge_x := r.size.x >= r.size.y
+		if joins and r != big: # uma ala: entra no telhado maior só até as cumeeiras se encontrarem
+			var left := r.position - big.position
+			var right := big.end - r.end
+			ridge_x = left.x + right.x > 0
+			var deep := (r.size.y if ridge_x else r.size.x)
+			if not style in ["roof_hip", "roof_mansard"]:
+				deep = ceili(deep / 2.0)
+			r = r.grow_individual(mini(left.x, deep), mini(left.y, deep), mini(right.x, deep), mini(right.y, deep))
+		var o := opts.duplicate()
+		if style != "roof_shed": # a cumeeira acompanha o lado comprido
+			o["rot"] = (1 if ridge_x else 0) + (1 if style == "roof_gable_side" else 0)
+		roofs.append(make_roof(r, level, style, color_id, o))
+		added += 1
+		for c in _rect_cells(r):
+			todo.erase(c)
+	if added > 0:
+		changed.emit()
+	return added
+
+
+static func _bounds_in(cells: Dictionary, r: Rect2i) -> Rect2i:
+	var out := Rect2i()
+	for c in cells:
+		if r.has_point(c):
+			out = Rect2i(c, Vector2i.ONE) if out.size == Vector2i.ZERO else out.merge(Rect2i(c, Vector2i.ONE))
+	return out
+
+
+## Maior retângulo todo dentro de `area`, preferindo o que cobre mais células de `todo`.
+func _best_rect(area: Dictionary, todo: Dictionary) -> Rect2i:
+	var best := Rect2i()
+	var best_n := 0
+	var high := PackedInt32Array() # quantas células seguidas para cima, em cada coluna
+	high.resize(cols)
+	var sum := PackedInt32Array() # soma acumulada de `todo`
+	var sw := cols + 1
+	sum.resize(sw * (rows + 1))
+	for y in rows:
+		var line := 0
+		for x in cols:
+			var c := Vector2i(x, y)
+			line += 1 if todo.has(c) else 0
+			sum[(y + 1) * sw + x + 1] = sum[y * sw + x + 1] + line
+			high[x] = high[x] + 1 if area.has(c) else 0
+		for x in cols:
+			var h := high[x]
+			var x2 := x
+			while x2 < cols and high[x2] > 0:
+				h = mini(h, high[x2])
+				x2 += 1
+				var top := y + 1 - h
+				var n := sum[(y + 1) * sw + x2] - sum[top * sw + x2] - sum[(y + 1) * sw + x] + sum[top * sw + x]
+				if n > best_n or (n == best_n and n > 0 and (x2 - x) * h > best.get_area()):
+					best_n = n
+					best = Rect2i(x, top, x2 - x, h)
+	return best
 
 
 func remove_roof(i: int) -> void:
@@ -1247,7 +1525,7 @@ func can_place_object(type: String, pos: Vector2i, rot: int, dy := 0.0) -> bool:
 		return false
 	if _collides(type, pos, rot, clamp_lift(type, dy)):
 		return false
-	return object_rule_error(type, pos, rot) == ""
+	return object_rule_error(type, pos, rot, clamp_lift(type, dy)) == ""
 
 
 ## Limita a altura ajustada: móveis de chão e de cima só sobem; itens de parede sobem e
@@ -1337,7 +1615,7 @@ func _collides(type: String, pos: Vector2i, rot: int, dy := 0.0) -> bool:
 
 ## Regras de onde o móvel pode ficar em relação à piscina (campo "place" do catálogo).
 ## Retorna o motivo em texto, ou "" se pode.
-func object_rule_error(type: String, pos: Vector2i, rot: int) -> String:
+func object_rule_error(type: String, pos: Vector2i, rot: int, dy := 0.0) -> String:
 	match Catalog.mount(type):
 		"wall":
 			return _wall_rule(type, pos, rot)
@@ -1351,11 +1629,15 @@ func object_rule_error(type: String, pos: Vector2i, rot: int) -> String:
 					return "%s só pode ficar inteiro em cima de: %s." % [Catalog.OBJECTS[type]["name"], ", ".join(names)]
 				return "Esse item precisa ficar inteiro em cima de uma mesa, balcão ou móvel com tampo."
 			return ""
+	if _crosses_wall(type, pos, rot, dy):
+		return "O móvel ficaria atravessado na parede. Com Alt apertado dá para colocar assim mesmo."
 	var place: String = Catalog.OBJECTS[type].get("place", "land")
 	var r := object_rect(type, pos, rot)
 	var cells := _cells_in(r)
 	if Catalog.OBJECTS[type].get("stairs", false) and level >= MAX_LEVEL:
 		return "A escada liga um andar ao de cima: aqui já é o último andar."
+	if Catalog.OBJECTS[type].get("stairs", false) and _any_in(cells, furniture_cells(level + 1)):
+		return "Tem um móvel no andar de cima bem onde a escada vai abrir o vão: tire ele antes."
 	if level != 0: # outros andares (e o porão): precisa de piso embaixo e não pode ficar no vão da escada
 		var holes := stair_cells(level - 1)
 		for c in cells:
@@ -1431,7 +1713,12 @@ func room_cells(c: Vector2i, p := Vector2(-1, -1)) -> Array:
 ## Põe (ou tira, com id "") o piso em várias células de uma vez (um aviso só).
 func set_floor_cells(cells: Array, id: String) -> void:
 	var any := false
+	var busy := furniture_cells() if Catalog.is_pool(id) else {}
+	if _any_in(cells, busy):
+		refused.emit(NO_WATER_HERE)
 	for c in cells:
+		if busy.has(c):
+			continue
 		if in_bounds(c) and (get_floor(c) != id or tfloors.has(_ck(c))):
 			if level == 0 and id != "":
 				lakes.erase(_ck(c))
@@ -1442,6 +1729,7 @@ func set_floor_cells(cells: Array, id: String) -> void:
 			any = true
 	if any:
 		changed.emit()
+		_drop_left_behind(cells)
 
 
 ## Demolir em área: tira móveis (com o centro dentro), paredes (dentro e na borda)
@@ -1469,9 +1757,12 @@ func clear_area(r: Rect2i) -> void:
 				dwalls[y][x] = ""
 				awalls[y][x] = ""
 				tfloors.erase(_ck(Vector2i(x, y)))
+	for i in range(roofs.size() - 1, -1, -1): # telhado deste andar que cabe todo na área sai também
+		if roofs[i]["level"] == level and r.encloses(roofs[i]["rect"]):
+			roofs.remove_at(i)
 	_prune_heights()
 	changed.emit()
-	drop_unsupported()
+	_drop_left_behind(_rect_cells(r), true)
 
 
 ## Tira o piso da célula sob o ponto. Retorna true se havia piso.
@@ -1493,6 +1784,7 @@ func clear_floor_at(pf: Vector2) -> bool:
 		return false
 	floors[c.y][c.x] = ""
 	changed.emit()
+	_drop_left_behind([c])
 	return true
 
 
@@ -1503,10 +1795,71 @@ func remove_object(i: int) -> void:
 	drop_unsupported()
 
 
-## Remove itens de parede sem parede atrás e itens "em cima" sem móvel embaixo.
-## Retorna quantos saíram (e avisa com items_dropped).
-func drop_unsupported() -> int:
+const NO_WATER_HERE := "Tem móvel nesse lugar: tire o móvel antes de pôr água embaixo dele."
+
+
+func _rect_cells(r: Rect2i) -> Array:
+	var out: Array = []
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			out.append(Vector2i(x, y))
+	return out
+
+
+static func _any_in(cells: Array, d: Dictionary) -> bool:
+	for c in cells:
+		if d.has(c):
+			return true
+	return false
+
+
+## Células ocupadas por móveis de chão e tapetes que não vão na água (do andar ativo ou do `lv`).
+func furniture_cells(lv := level) -> Dictionary:
+	var out := {}
+	for o in level_data(lv)["objects"]:
+		if Catalog.mount(o["type"]) in ["floor", "rug"] and Catalog.OBJECTS[o["type"]].get("place", "land") == "land":
+			for c in _cells_in(object_rect(o["type"], o["pos"], o["rot"])):
+				out[c] = true
+	return out
+
+
+## O piso ou a água destas células acabou de mudar: tira os móveis que ficariam no ar (andares
+## de cima sem piso) e as boias e escadas de piscina que ficaram no seco. Só olha móveis que
+## encostam nessas células.
+func _drop_left_behind(cells: Array, walls_too := false) -> void:
+	var touched := {}
+	for c in cells:
+		touched[c] = true
 	var dropped := 0
+	for i in range(objects.size() - 1, -1, -1):
+		var type: String = objects[i]["type"]
+		if not Catalog.mount(type) in ["floor", "rug"]:
+			continue
+		var place: String = Catalog.OBJECTS[type].get("place", "land")
+		if level == 0 and place == "land":
+			continue
+		var mine := _cells_in(object_rect(type, objects[i]["pos"], objects[i]["rot"]))
+		if not _any_in(mine, touched):
+			continue
+		var wet := 0
+		var gap := false
+		for c in mine:
+			wet += 1 if is_wet(c) else 0
+			if touched.has(c) and get_floor(c) == "" and not tfloors.has(_ck(c)):
+				gap = true # ficou sem piso agora
+		if (level != 0 and gap) or (place == "water" and wet < mine.size()) or (place == "edge" and wet == 0):
+			objects.remove_at(i)
+			dropped += 1
+	if dropped > 0:
+		changed.emit()
+	if dropped > 0 or walls_too:
+		drop_unsupported(dropped) # e o que estava em cima deles
+
+
+## Remove itens de parede sem parede atrás e itens "em cima" sem móvel embaixo.
+## Retorna quantos saíram (e avisa com items_dropped). `already` = os que já saíram na mesma ação.
+func drop_unsupported(already := 0) -> int:
+	var dropped := already
 	for i in range(objects.size() - 1, -1, -1):
 		var o: Dictionary = objects[i]
 		var bad := false
@@ -1803,6 +2156,8 @@ func to_json() -> String:
 	for r in roofs:
 		rf.append({"x": r["rect"].position.x, "y": r["rect"].position.y, "w": r["rect"].size.x, "h": r["rect"].size.y,
 			"level": r["level"], "style": r["style"], "color": r["color"]})
+		for k in ROOF_KEYS:
+			rf[-1][k] = r[k]
 	return JSON.stringify({
 		"version": 6, "cols": cols, "rows": rows, "ground": ground,
 		"terrain": _terrain_json(), "lakes": lakes.keys(), "lake_levels": lakes.values().map(func(v): return snappedf(v, 0.01)), "base_h": base_h,
@@ -1813,25 +2168,43 @@ func to_json() -> String:
 	})
 
 
-## Lê a lista de móveis de um save (descarta o que não existe mais ou ficou fora do terreno).
+## Quantos móveis do último load_json não puderam ser lidos (danificados, de um tipo que não
+## existe mais ou fora do terreno). O resto da casa abre normalmente.
+var load_skipped := 0
+
+
+static func _is_num(v: Variant) -> bool:
+	return typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT
+
+
+static func _num(v: Variant, def := 0.0) -> float:
+	return float(v) if _is_num(v) else def
+
+
+## Lê a lista de móveis de um save, pulando só os que não dá para ler.
 func _parse_objects(list: Variant, mult: int) -> Array:
 	var out: Array = []
 	if typeof(list) != TYPE_ARRAY:
 		return out
 	for o in list:
-		if typeof(o) == TYPE_DICTIONARY and Catalog.OBJECTS.has(o.get("type", "")):
-			var pos := Vector2i(int(o["x"]), int(o["y"])) * mult
-			var rot := int(o["rot"])
-			var r := object_rect(o["type"], pos, rot)
-			if r.position.x >= 0 and r.position.y >= 0 and r.end.x <= cols * SUB and r.end.y <= rows * SUB:
-				var v := int(o.get("v", 0))
-				if v < 0 or v >= Catalog.variants(o["type"]).size():
-					v = 0
-				var od := {"type": o["type"], "pos": pos, "rot": rot, "var": v}
-				var dy := clamp_lift(o["type"], float(o.get("dy", 0.0)))
-				if absf(dy) > 0.001:
-					od["dy"] = dy
-				out.append(od)
+		if typeof(o) != TYPE_DICTIONARY or not Catalog.OBJECTS.has(str(o.get("type", ""))) \
+				or not _is_num(o.get("x")) or not _is_num(o.get("y")):
+			load_skipped += 1
+			continue
+		var pos := Vector2i(int(o["x"]), int(o["y"])) * mult
+		var rot := int(_num(o.get("rot")))
+		var r := object_rect(o["type"], pos, rot)
+		if r.position.x < 0 or r.position.y < 0 or r.end.x > cols * SUB or r.end.y > rows * SUB:
+			load_skipped += 1
+			continue
+		var v := int(_num(o.get("v")))
+		if v < 0 or v >= Catalog.variants(o["type"]).size():
+			v = 0
+		var od := {"type": o["type"], "pos": pos, "rot": rot, "var": v}
+		var dy := clamp_lift(o["type"], _num(o.get("dy")))
+		if absf(dy) > 0.001:
+			od["dy"] = dy
+		out.append(od)
 	return out
 
 
@@ -1839,17 +2212,18 @@ static func _parse_paint(pd: Variant) -> Dictionary:
 	var out := {}
 	if typeof(pd) == TYPE_DICTIONARY:
 		for k in pd:
-			if Catalog.PAINTS.has(String(pd[k])):
+			if Catalog.PAINTS.has(str(pd[k])):
 				out[String(k)] = String(pd[k])
 	return out
 
 
 func load_json(text: String) -> bool:
 	var parsed = JSON.parse_string(text)
-	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has("floors") or not parsed.has("objects"):
+	if typeof(parsed) != TYPE_DICTIONARY or typeof(parsed.get("floors")) != TYPE_ARRAY or typeof(parsed.get("objects")) != TYPE_ARRAY:
 		return false
-	var sc := int(parsed.get("cols", 0))
-	var sr := int(parsed.get("rows", 0))
+	load_skipped = 0
+	var sc := int(_num(parsed.get("cols")))
+	var sr := int(_num(parsed.get("rows")))
 	if sc <= 0 or sr <= 0:
 		return false
 	# o terreno passa a ter o tamanho do save (antes era cortado/completado para o atual)
@@ -1879,6 +2253,7 @@ func load_json(text: String) -> bool:
 				gr[y][x] = Catalog.DEFAULT_GROUND
 			if fl[y][x] != "" and not Catalog.FLOORS.has(fl[y][x]):
 				fl[y][x] = ""
+	_drop_unknown_walls([hw, vw])
 	level = 0
 	_stash = {}
 	floors = fl
@@ -1902,8 +2277,8 @@ func load_json(text: String) -> bool:
 			if typeof(tj[y]) != TYPE_ARRAY:
 				continue
 			for x in mini(tj[y].size(), cols + 1):
-				theight[y][x] = clampf(float(tj[y][x]), TERRAIN_MIN, TERRAIN_MAX)
-	base_h = clampf(float(parsed.get("base_h", 0.0)), BASE_MIN, BASE_MAX)
+				theight[y][x] = clampf(_num(tj[y][x]), TERRAIN_MIN, TERRAIN_MAX)
+	base_h = clampf(_num(parsed.get("base_h")), BASE_MIN, BASE_MAX)
 	lakes = {}
 	if typeof(parsed.get("lakes", null)) == TYPE_ARRAY:
 		var lvls = parsed.get("lake_levels", [])
@@ -1912,15 +2287,16 @@ func load_json(text: String) -> bool:
 			var p := String(lk[i]).split(",")
 			if p.size() == 2 and in_bounds(Vector2i(int(p[0]), int(p[1]))):
 				# saves antigos não tinham nível: a água ficava sempre em -0,22
-				lakes[String(lk[i])] = float(lvls[i]) if typeof(lvls) == TYPE_ARRAY and i < lvls.size() else -0.22
+				lakes[String(lk[i])] = _num(lvls[i], -0.22) if typeof(lvls) == TYPE_ARRAY and i < lvls.size() else -0.22
 	dwalls = _fit(parsed.get("dwalls", []), sc, sr, cols, rows, "")
 	awalls = _fit(parsed.get("awalls", []), sc, sr, cols, rows, "")
+	_drop_unknown_walls([dwalls, awalls])
 	tfloors = _parse_tfloors(parsed.get("tfloors", {}))
 	wheights = _parse_heights(parsed.get("wheights", {}))
 	woffsets = _parse_woffsets(parsed.get("woffsets", {}))
 	# saves antigos (versão < 4) guardavam o móvel em tiles inteiros
 	# posições dos móveis: v6+ em 1/16 de tile, v4-5 em 1/4 de tile, antes disso em tiles
-	var ver := int(parsed.get("version", 1))
+	var ver := int(_num(parsed.get("version"), 1.0))
 	var mult := 1 if ver >= 6 else (QUARTER if ver >= 4 else SUB)
 	objects = _parse_objects(parsed["objects"], mult)
 	# andares de cima
@@ -1930,7 +2306,8 @@ func load_json(text: String) -> bool:
 	up = up.slice(0, MAX_LEVEL)
 	var packs: Array = [] # [andar, dados]
 	for i in up.size():
-		packs.append([i + 1, up[i]])
+		if typeof(up[i]) == TYPE_DICTIONARY:
+			packs.append([i + 1, up[i]])
 	if typeof(parsed.get("basement", null)) == TYPE_DICTIONARY and not parsed["basement"].is_empty():
 		packs.append([-1, parsed["basement"]])
 	for pk in packs:
@@ -1947,18 +2324,31 @@ func load_json(text: String) -> bool:
 			"wheights": _parse_heights(u.get("wheights", {})), "woffsets": _parse_woffsets(u.get("woffsets", {})),
 			"dwalls": _fit(u.get("dwalls", []), sc, sr, cols, rows, ""), "awalls": _fit(u.get("awalls", []), sc, sr, cols, rows, ""),
 			"tfloors": _parse_tfloors(u.get("tfloors", {}))}
+	for lv in _stash:
+		_drop_unknown_walls([_stash[lv]["hwalls"], _stash[lv]["vwalls"], _stash[lv]["dwalls"], _stash[lv]["awalls"]])
 	roofs = []
 	var rf = parsed.get("roofs", [])
 	if typeof(rf) == TYPE_ARRAY:
 		for r in rf:
-			if typeof(r) == TYPE_DICTIONARY and Catalog.ROOF_STYLES.has(String(r.get("style", ""))):
-				roofs.append({"rect": Rect2i(int(r["x"]), int(r["y"]), int(r["w"]), int(r["h"])), "level": int(r.get("level", 0)),
-					"style": String(r["style"]), "color": String(r.get("color", r["style"]))})
-	use_level(clampi(int(parsed.get("active", 0)), MIN_LEVEL, MAX_LEVEL))
+			if typeof(r) == TYPE_DICTIONARY and Catalog.ROOF_STYLES.has(str(r.get("style", ""))) \
+					and _is_num(r.get("x")) and _is_num(r.get("y")) and _is_num(r.get("w")) and _is_num(r.get("h")):
+				var rr := Rect2i(int(r["x"]), int(r["y"]), int(r["w"]), int(r["h"])).intersection(Rect2i(0, 0, cols, rows))
+				if rr.has_area():
+					roofs.append(make_roof(rr, clampi(int(_num(r.get("level"))), MIN_LEVEL, MAX_LEVEL), str(r["style"]), str(r.get("color", "")), r))
+	use_level(clampi(int(_num(parsed.get("active"))), MIN_LEVEL, MAX_LEVEL))
 	if size_changed:
 		resized.emit()
 	changed.emit()
 	return true
+
+
+## Tira paredes de um tipo que não existe (versões antigas podiam criar uma sem querer).
+static func _drop_unknown_walls(grids: Array) -> void:
+	for grid in grids:
+		for row in grid:
+			for x in row.size():
+				if row[x] != "" and not Catalog.WALLS.has(Catalog.wall_base(row[x])):
+					row[x] = ""
 
 
 ## Alturas das paredes de um save ("x,y,z" -> 0 baixa / 2 alta; média não é guardada).
@@ -1967,7 +2357,7 @@ static func _parse_heights(src: Variant) -> Dictionary:
 	if typeof(src) != TYPE_DICTIONARY:
 		return out
 	for k in src:
-		var i := clampi(int(src[k]), 0, WALL_HEIGHTS.size() - 1)
+		var i := clampi(int(_num(src[k], 1.0)), 0, WALL_HEIGHTS.size() - 1)
 		if String(k).split(",").size() == 3 and i != 1:
 			out[String(k)] = i
 	return out
@@ -1979,7 +2369,7 @@ func _parse_plat(src: Variant) -> Dictionary:
 		return out
 	for k in src:
 		var p := String(k).split(",")
-		var h := clampf(snappedf(float(src[k]), PLAT_STEP), 0.0, PLAT_MAX)
+		var h := clampf(snappedf(_num(src[k]), PLAT_STEP), 0.0, PLAT_MAX)
 		if p.size() == 2 and h > 0.001 and in_bounds(Vector2i(int(p[0]), int(p[1]))):
 			out[String(k)] = h
 	return out
@@ -2006,7 +2396,7 @@ static func _parse_woffsets(src: Variant) -> Dictionary:
 	if typeof(src) != TYPE_DICTIONARY:
 		return out
 	for k in src:
-		var off := clamp_woff(float(src[k]))
+		var off := clamp_woff(_num(src[k]))
 		if String(k).split(",").size() == 3 and absf(off) > 0.001:
 			out[String(k)] = off
 	return out

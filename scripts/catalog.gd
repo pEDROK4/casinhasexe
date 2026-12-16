@@ -583,6 +583,9 @@ const ITEM_STYLES := {
 	"window_shutters": ["classico", "rustico"],
 	"window_round": ["classico", "retro"],
 	"roof_hip": ["classico"],
+	"roof_mansard": ["classico"],
+	"roof_shed": ["moderno", "rustico"],
+	"roof_curved": ["moderno", "industrial"],
 	"mesa": ["rustico"],
 	"mesa_piquenique": ["rustico"],
 	"churrasqueira": ["rustico"],
@@ -723,12 +726,24 @@ static func mount(type: String) -> String:
 ## Telhados (ferramenta de arrastar um retângulo). Cor escolhida nas amostras.
 const V_TELHA := [["Cinza", "4f5560", ""], ["Marrom", "6b5545", ""], ["Verde", "3d6b4a", ""], ["Azul", "3d5a6b", ""],
 	["Preto", "2b2b2e", ""], ["Terracota", "c06a45", ""]]
+## pitch/eave = inclinação (graus) e beiral (tiles) com que o estilo começa; turn = pode girar (R).
 const ROOF_STYLES := {
-	"roof_gable": {"name": "Telhado duas águas", "color": "a8473a", "variants": V_TELHA},
-	"roof_gable_side": {"name": "Duas águas (de lado)", "color": "a8473a", "variants": V_TELHA},
-	"roof_hip": {"name": "Telhado quatro águas", "color": "6b5545", "variants": V_TELHA},
-	"roof_flat": {"name": "Laje", "color": "d6d6d2", "variants": [["Grafite", "4f5560", ""], ["Areia", "e8dcc4", ""], ["Branca", "f2efe8", ""]]},
+	"roof_gable": {"name": "Telhado duas águas", "color": "a8473a", "pitch": 30.0, "eave": 0.5, "turn": true, "variants": V_TELHA},
+	"roof_gable_side": {"name": "Duas águas (de lado)", "color": "a8473a", "pitch": 30.0, "eave": 0.5, "turn": true, "variants": V_TELHA},
+	"roof_hip": {"name": "Telhado quatro águas", "color": "6b5545", "pitch": 28.0, "eave": 0.3, "variants": V_TELHA},
+	"roof_shed": {"name": "Meia água", "color": "c06a45", "pitch": 15.0, "eave": 0.4, "turn": true, "variants": V_TELHA},
+	"roof_mansard": {"name": "Mansarda", "color": "4f5560", "pitch": 20.0, "eave": 0.3, "variants": V_TELHA},
+	"roof_curved": {"name": "Telhado curvo", "color": "3d5a6b", "pitch": 25.0, "eave": 0.3, "turn": true, "variants": V_TELHA},
+	"roof_flat": {"name": "Laje", "color": "d6d6d2", "pitch": 0.0, "eave": 0.2, "variants": [["Grafite", "4f5560", ""], ["Areia", "e8dcc4", ""], ["Branca", "f2efe8", ""]]},
 }
+
+
+## Desenho da telha (SurfaceTex) e cor do acabamento da borda ("" = a da telha, mais escura).
+const ROOF_TEX := [["t_colonial", "Colonial"], ["t_plana", "Plana"], ["t_metal", "Metálica"], ["t_palha", "Palha"], ["t_lisa", "Lisa"]]
+const ROOF_TRIMS := [["f4f1ea", "Branca"], ["8a5a2b", "Madeira"], ["4f5560", "Cinza"], ["2b2b2e", "Preta"], ["", "Cor da telha"]]
+const ROOF_PITCH_MIN := 5.0
+const ROOF_PITCH_MAX := 60.0
+const ROOF_EAVE_MAX := 1.0
 
 
 static func roof_variants(style: String) -> Array:

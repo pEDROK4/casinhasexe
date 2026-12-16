@@ -117,7 +117,7 @@ func _spec(kind: String, id: String) -> Dictionary:
 				d.hwalls[3][k] = "wall"
 				d.vwalls[k][1] = "wall"
 				d.vwalls[k][3] = "wall"
-			d.roofs.append({"rect": Rect2i(1, 1, 2, 2), "level": 0, "style": id, "color": Catalog.ROOF_STYLES[id]["color"]})
+			d.roofs.append(BuildData.make_roof(Rect2i(1, 1, 2, 2), 0, id, Catalog.ROOF_STYLES[id]["color"], {"trim": "f4f1ea"}))
 			return {"data": d, "terrain": false, "center": Vector3(2.0, 1.5, 2.0), "radius": 1.9}
 		"room": # quatro paredes fechando um cômodo 3 x 2, com piso
 			var d := BuildData.new(5, 4)
