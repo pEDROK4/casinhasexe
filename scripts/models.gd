@@ -252,6 +252,22 @@ static func height(type: String) -> float:
 	return _height_of(parts(type))
 
 
+## Luminária de teto descida `drop` (9): a base continua no teto e o fio estica até ela.
+static func hung(type: String, list: Array, drop: float) -> Array:
+	var def: Dictionary = Catalog.OBJECTS[type]
+	if drop < 0.001 or not def.has("hang"):
+		return list
+	var out: Array = []
+	for part in list:
+		if part[0].y > def["hang"]:
+			part = part.duplicate()
+			part[0] += Vector3(0, drop, 0)
+		out.append(part)
+	for x in def.get("hang_x", [0.0]):
+		out.append([Vector3(x, def["hang"] + drop / 2.0 - 0.005, 0), Vector3(0.02, drop + 0.03, 0.02), Color("2b2b2e")])
+	return out
+
+
 static var _foot_cache := {}
 
 
@@ -327,6 +343,78 @@ static func parts_v(type: String, v: int) -> Array:
 			return parts(type)
 		_var_cache[key] = _build(type, vs[v][1], vs[v][2])
 	return _var_cache[key]
+
+
+# ---------- Cores por parte do móvel ----------
+
+static var _zone_cache := {}
+static var _tint_cache := {}
+
+
+## Separa as peças em zonas pintáveis (estofado, pés, tampo...): peças da mesma cor, ou de tons
+## dela, ficam juntas. {"of": zona de cada peça (-1 = vidro, água e neon não pintam), "rep": peça
+## que dá o tom de cada zona}. É por variação: as raças de cachorro e gato têm peças diferentes.
+static func zones(type: String, v := 0) -> Dictionary:
+	var key := "%s#%d" % [type, v]
+	if _zone_cache.has(key):
+		return _zone_cache[key]
+	var ps := parts_v(type, v)
+	var order: Array = range(ps.size())
+	var area := func(i: int) -> float:
+		var s: Vector3 = ps[i][1]
+		return s.x * s.y + s.y * s.z + s.x * s.z
+	order.sort_custom(func(a, b): return area.call(a) > area.call(b) if not is_equal_approx(area.call(a), area.call(b)) else a < b)
+	var of := PackedInt32Array()
+	of.resize(ps.size())
+	of.fill(-1)
+	var rep: Array = []
+	for i in order:
+		if ps[i].size() > 3 or ps[i][2].a < 1.0:
+			continue
+		for z in rep.size():
+			if _same_paint(ps[rep[z]][2], ps[i][2]):
+				of[i] = z
+				break
+		if of[i] < 0:
+			of[i] = rep.size()
+			rep.append(i)
+	_zone_cache[key] = {"of": of, "rep": rep}
+	return _zone_cache[key]
+
+
+## A cor `b` é a mesma tinta que `a`, só mais clara ou mais escura?
+static func _same_paint(a: Color, b: Color) -> bool:
+	if a.s < 0.14 or b.s < 0.14: # brancos, cinzas e pretos: só o brilho separa
+		return a.s < 0.2 and b.s < 0.2 and absf(a.v - b.v) < 0.28
+	var dh := absf(a.h - b.h)
+	return minf(dh, 1.0 - dh) < 0.035 and absf(a.s - b.s) < 0.3 and absf(a.v - b.v) < 0.4
+
+
+## Peças na variação v com as zonas de `tint` ({"zona": cor}) repintadas, guardando o claro e
+## escuro de cada peça.
+static func parts_tint(type: String, v: int, tint: Dictionary) -> Array:
+	if tint.is_empty():
+		return parts_v(type, v)
+	var key := "%s#%d#%s" % [type, v, tint]
+	if _tint_cache.has(key):
+		return _tint_cache[key]
+	if _tint_cache.size() > 400: # testar muitas cores não pode encher a memória
+		_tint_cache.clear()
+	var zs := zones(type, v)
+	var out: Array = []
+	var src := parts_v(type, v)
+	for i in src.size():
+		var z := str(zs["of"][i]) if i < zs["of"].size() else "-1"
+		if not tint.has(z):
+			out.append(src[i])
+			continue
+		var c := Color.html(tint[z])
+		var k: float = (src[i][2].get_luminance() + 0.05) / (src[zs["rep"][int(z)]][2].get_luminance() + 0.05)
+		c = c.lerp(Color.WHITE, minf((k - 1.0) * 0.5, 0.4)) if k > 1.0 else c * maxf(k, 0.35)
+		c.a = 1.0
+		out.append([src[i][0], src[i][1], c])
+	_tint_cache[key] = out
+	return out
 
 
 ## Igual a parts_v, ordenado de baixo para cima (para o desenho visto de cima no 2D).
@@ -962,6 +1050,143 @@ static func _build(type: String, col_override := "", accent_override := "") -> A
 			_b(p, 0.25, 0.16, 0.226, 0.14, 0.26, 0.01, Color("9aa3ad"))
 			_b(p, 0.25, 0.24, 0.232, 0.1, 0.04, 0.004, Color("6fd0ff"))
 			_b(p, 0.16, 0.16, 0.235, 0.02, 0.2, 0.02, metal)
+		# ---------- presos no teto (o topo do modelo encosta no teto; a peça 0 acende) ----------
+		"plafon": # 0,5 x 0,5
+			_b(p, 0, 0.045, 0, 0.38, 0.07, 0.38, c)
+			_b(p, 0, 0.045, 0, 0.44, 0.05, 0.26, c)
+			_b(p, 0, 0.045, 0, 0.26, 0.05, 0.44, c)
+			_b(p, 0, 0.09, 0, 0.42, 0.02, 0.42, metal)
+		"spot_teto": # 0,25 x 0,25
+			_b(p, 0, 0.015, 0, 0.12, 0.02, 0.12, c)
+			_b(p, 0, 0.03, 0, 0.2, 0.02, 0.2, Color("f4f1ea"))
+		"trilho_spots": # 1,5 x 0,25
+			_b(p, 0, 0.02, 0.02, 0.07, 0.02, 0.07, Color("fff0d0"))
+			_b(p, 0, 0.22, 0, 1.46, 0.04, 0.06, c)
+			for k in 3:
+				var sx := -0.5 + k * 0.5
+				_b(p, sx, 0.17, 0, 0.03, 0.08, 0.03, c)
+				_b(p, sx, 0.08, 0.02, 0.11, 0.12, 0.11, c)
+				if k != 1:
+					_g(p, sx, 0.02, 0.02, 0.07, 0.02, 0.07, Color("fff0d0"))
+		"painel_led": # 1 x 0,5
+			_b(p, 0, 0.015, 0, 0.9, 0.02, 0.4, c)
+			_b(p, 0, 0.04, 0, 0.98, 0.04, 0.48, Color("d9dde2"))
+		"lampada_fio": # 0,25 x 0,25
+			_b(p, 0, 0.06, 0, 0.1, 0.12, 0.1, Color("ffe2a8"))
+			_b(p, 0, 0.15, 0, 0.06, 0.07, 0.06, c)
+			_b(p, 0, 0.29, 0, 0.02, 0.22, 0.02, c)
+			_b(p, 0, 0.415, 0, 0.12, 0.03, 0.12, c)
+		"pendente": # 0,5 x 0,5
+			_b(p, 0, 0.045, 0, 0.16, 0.08, 0.16, Color("fff0d0"))
+			_b(p, 0, 0.09, 0, 0.44, 0.08, 0.44, c)
+			_b(p, 0, 0.16, 0, 0.34, 0.08, 0.34, c.lightened(0.04))
+			_b(p, 0, 0.22, 0, 0.2, 0.06, 0.2, c.lightened(0.08))
+			_b(p, 0, 0.27, 0, 0.07, 0.05, 0.07, gold)
+			_b(p, 0, 0.4, 0, 0.02, 0.24, 0.02, dark)
+			_b(p, 0, 0.535, 0, 0.14, 0.03, 0.14, dark)
+		"pendente_trio": # 1,5 x 0,5 (para cima da mesa ou da ilha)
+			_b(p, 0, 0.035, 0, 0.12, 0.07, 0.12, Color("fff0d0"))
+			for k in 3:
+				var px := -0.5 + k * 0.5
+				if k != 1:
+					_g(p, px, 0.035, 0, 0.12, 0.07, 0.12, Color("fff0d0"))
+				_b(p, px, 0.1, 0, 0.3, 0.08, 0.3, c)
+				_b(p, px, 0.17, 0, 0.2, 0.07, 0.2, c.lightened(0.06))
+				_b(p, px, 0.225, 0, 0.07, 0.05, 0.07, gold)
+				_b(p, px, 0.37, 0, 0.018, 0.26, 0.018, dark)
+			_b(p, 0, 0.52, 0, 1.3, 0.04, 0.12, dark)
+		"pendente_palha": # 0,75 x 0,75
+			_b(p, 0, 0.1, 0, 0.16, 0.14, 0.16, Color("ffe2a8"))
+			for k in 4:
+				var pw := 0.7 - k * 0.15
+				for s in [-1, 1]:
+					_b(p, 0, 0.04 + k * 0.075, s * pw / 2.0, pw, 0.07, 0.025, c.darkened(0.06 * (k % 2)))
+					_b(p, s * pw / 2.0, 0.04 + k * 0.075, 0, 0.025, 0.07, pw, c.darkened(0.06 * (k % 2)))
+			_b(p, 0, 0.315, 0, 0.24, 0.03, 0.24, c.darkened(0.2))
+			_b(p, 0, 0.44, 0, 0.02, 0.24, 0.02, dark)
+			_b(p, 0, 0.575, 0, 0.14, 0.03, 0.14, c.darkened(0.3))
+		"lanterna_papel": # 0,75 x 0,75
+			_b(p, 0, 0.24, 0, 0.56, 0.28, 0.56, c)
+			_g(p, 0, 0.24, 0, 0.42, 0.44, 0.42, c.lightened(0.03))
+			_g(p, 0, 0.24, 0, 0.64, 0.14, 0.42, c)
+			_g(p, 0, 0.24, 0, 0.42, 0.14, 0.64, c)
+			for y in [0.12, 0.2, 0.28, 0.36]:
+				_b(p, 0, y, 0, 0.57, 0.008, 0.57, c.darkened(0.2))
+			_b(p, 0, 0.47, 0, 0.18, 0.03, 0.18, dark)
+			_b(p, 0, 0.01, 0, 0.18, 0.02, 0.18, dark)
+			_b(p, 0, 0.55, 0, 0.015, 0.14, 0.015, dark)
+			_b(p, 0, 0.635, 0, 0.12, 0.03, 0.12, dark)
+		"lustre": # 1 x 1: dois andares de velas e pingentes
+			_b(p, 0, 0.13, 0, 0.14, 0.14, 0.14, Color("fff0d0"))
+			_b(p, 0, 0.03, 0, 0.06, 0.06, 0.06, Color(0.85, 0.94, 1.0, 0.6))
+			_b(p, 0, 0.4, 0, 0.06, 0.4, 0.06, c)
+			_b(p, 0, 0.23, 0, 0.16, 0.05, 0.16, c)
+			for a in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+				_b(p, a.x * 0.22, 0.22, a.y * 0.22, 0.4 if a.x != 0 else 0.035, 0.035, 0.4 if a.y != 0 else 0.035, c)
+				_b(p, a.x * 0.42, 0.255, a.y * 0.42, 0.11, 0.025, 0.11, c)
+				_b(p, a.x * 0.42, 0.31, a.y * 0.42, 0.04, 0.09, 0.04, Color("fbf6ea"))
+				_g(p, a.x * 0.42, 0.38, a.y * 0.42, 0.03, 0.05, 0.03, Color("ffe2a8"))
+				_b(p, a.x * 0.42, 0.18, a.y * 0.42, 0.04, 0.07, 0.04, Color(0.85, 0.94, 1.0, 0.6))
+				var dg := Vector2(a.x - a.y, a.x + a.y) * 0.16 # o andar de cima fica nas diagonais
+				_b(p, dg.x * 0.6, 0.44, dg.y * 0.6, absf(dg.x) * 1.2, 0.03, 0.03, c)
+				_b(p, dg.x, 0.44, dg.y * 0.6, 0.03, 0.03, absf(dg.y) * 1.2, c)
+				_b(p, dg.x, 0.49, dg.y, 0.035, 0.07, 0.035, Color("fbf6ea"))
+				_g(p, dg.x, 0.545, dg.y, 0.025, 0.04, 0.025, Color("ffe2a8"))
+			_b(p, 0, 0.63, 0, 0.02, 0.08, 0.02, c.darkened(0.2))
+			_b(p, 0, 0.68, 0, 0.18, 0.04, 0.18, c)
+		"lustre_moderno": # 1 x 1: dois anéis quadrados de luz
+			_b(p, 0, 0.05, 0.42, 0.88, 0.04, 0.035, Color("fff2dc"))
+			_g(p, 0, 0.05, -0.42, 0.88, 0.04, 0.035, Color("fff2dc"))
+			for s in [-1, 1]:
+				_g(p, 0.42 * s, 0.05, 0, 0.035, 0.04, 0.88, Color("fff2dc"))
+				_b(p, 0, 0.09, 0.42 * s, 0.9, 0.04, 0.05, c)
+				_b(p, 0.42 * s, 0.09, 0, 0.05, 0.04, 0.9, c)
+				_g(p, 0.25 * s, 0.24, 0, 0.03, 0.035, 0.54, Color("fff2dc"))
+				_g(p, 0, 0.24, 0.25 * s, 0.54, 0.035, 0.03, Color("fff2dc"))
+				_b(p, 0.25 * s, 0.275, 0, 0.045, 0.035, 0.55, c)
+				_b(p, 0, 0.275, 0.25 * s, 0.55, 0.035, 0.045, c)
+				_b(p, 0.42 * s, 0.35, 0.42 * s, 0.012, 0.5, 0.012, metal)
+				_b(p, -0.25 * s, 0.44, 0.25 * s, 0.012, 0.32, 0.012, metal)
+			_b(p, 0, 0.595, 0, 0.9, 0.02, 0.04, c)
+			_b(p, 0, 0.595, 0, 0.04, 0.02, 0.9, c)
+			_b(p, 0, 0.625, 0, 0.2, 0.03, 0.2, c)
+		"lustre_roda": # 1,25 x 1,25: roda de carroça com lampiões
+			_b(p, 0, 0.1, 0, 0.12, 0.12, 0.12, Color("ffd98a"))
+			for s in [-1, 1]:
+				_b(p, 0, 0.2, 0.52 * s, 0.72, 0.07, 0.07, c)
+				_b(p, 0.52 * s, 0.2, 0, 0.07, 0.07, 0.72, c)
+				for t in [-1, 1]: # cantos da roda (oitavada)
+					_b(p, 0.44 * s, 0.2, 0.44 * t, 0.2, 0.07, 0.2, c)
+					_b(p, 0.44 * s, 0.27, 0.44 * t, 0.09, 0.02, 0.09, dark)
+					_g(p, 0.44 * s, 0.33, 0.44 * t, 0.06, 0.1, 0.06, Color("ffd98a"))
+			_b(p, 0, 0.2, 0, 1.0, 0.04, 0.06, c.darkened(0.12))
+			_b(p, 0, 0.2, 0, 0.06, 0.04, 1.0, c.darkened(0.12))
+			_b(p, 0, 0.2, 0, 0.16, 0.1, 0.16, c.darkened(0.2))
+			_b(p, 0, 0.41, 0, 0.03, 0.34, 0.03, dark)
+			_b(p, 0, 0.6, 0, 0.16, 0.04, 0.16, dark)
+		"ventilador_teto": # 1,5 x 1,5
+			_b(p, 0, 0.05, 0, 0.2, 0.1, 0.2, Color("fff4dc"))
+			_b(p, 0, 0.16, 0, 0.22, 0.12, 0.22, metal)
+			for s in [-1, 1]:
+				_b(p, 0.16 * s, 0.15, 0, 0.14, 0.015, 0.05, metal)
+				_b(p, 0.46 * s, 0.155, 0, 0.5, 0.018, 0.16, c)
+				_b(p, 0, 0.15, 0.16 * s, 0.05, 0.015, 0.14, metal)
+				_b(p, 0, 0.155, 0.46 * s, 0.16, 0.018, 0.5, c)
+			_b(p, 0, 0.28, 0, 0.04, 0.14, 0.04, metal)
+			_b(p, 0, 0.36, 0, 0.16, 0.04, 0.16, metal)
+		"globo_discoteca": # 0,5 x 0,5
+			_b(p, 0, 0.17, 0, 0.26, 0.26, 0.26, c)
+			_b(p, 0, 0.17, 0, 0.34, 0.16, 0.16, c.lightened(0.1))
+			_b(p, 0, 0.17, 0, 0.16, 0.34, 0.16, c.lightened(0.1))
+			_b(p, 0, 0.17, 0, 0.16, 0.16, 0.34, c.lightened(0.1))
+			var bright := [Color("ff6fbf"), Color("6fd0ff"), Color("ffe066"), Color("9dff8a")]
+			for k in 12: # espelhinhos coloridos
+				var fx := -0.09 + (k % 3) * 0.09
+				var fy := 0.09 + (k / 3) * 0.055
+				_g(p, fx, fy, 0.172 if absf(fx) < 0.01 and absf(fy - 0.17) < 0.08 else 0.132, 0.035, 0.03, 0.006, bright[k % 4])
+				_g(p, 0.172 if absf(fx) < 0.01 and absf(fy - 0.17) < 0.08 else 0.132, fy, fx, 0.006, 0.03, 0.035, bright[(k + 1) % 4])
+			_b(p, 0, 0.4, 0, 0.02, 0.13, 0.02, dark)
+			_b(p, 0, 0.475, 0, 0.12, 0.03, 0.12, dark)
 		# ---------- presos na parede (a parede fica em -z; a frente em +z) ----------
 		"arandela": # 0,5 x 0,25 (a peça 2 é a cúpula que acende)
 			_b(p, 0, 0.1, -0.11, 0.14, 0.2, 0.03, Color("6b4f33"))

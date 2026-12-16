@@ -51,6 +51,11 @@ var _geo: Node3D
 ## A casa é montada em seções (o chão em blocos de CHUNK x CHUNK, e as paredes, o piso e os
 ## móveis de cada andar). Cada uma guarda o hash dos dados que ela desenha: num rebuild() só
 ## são refeitas as seções cujos dados mudaram. nome -> {key, node, fixed, lamps, used}
+var ceil_tool := false: # ferramenta Teto: o teto aparece por cima, meio transparente
+	set(v):
+		if v != ceil_tool:
+			ceil_tool = v
+			mark_dirty()
 var _sections := {}
 var _sections_size := Vector2i.ZERO # tamanho do lote em que elas foram montadas
 var _layouts := {}         # andar -> {key, chunks}: onde está cada móvel (ver _object_sections)
@@ -79,6 +84,7 @@ var roof_tool := false: # ferramenta de telhado: paredes inteiras e telhados à 
 var _surf := {}   # "floor/id" ou "ground/id" -> caixas com a textura daquele piso
 var _tris := {}   # "floor/id" ou "ceil" -> prismas triangulares [Transform3D da célula, triângulo]
 var _slopes := {} # "ground/id" ou "floor/id" -> células do térreo que seguem o relevo [célula, off, espessura]
+var _glow_tint := {} # "cor:força" -> partes que acendem de luzes com cor trocada
 var _glow: Array = [] # partes que acendem à noite (cúpulas, lâmpadas, fogo)
 var _lamps: Array = []      # luzes da casa: [posição, cor, alcance, força]
 var _scen_lamps: Array = [] # postes da rua
@@ -100,6 +106,7 @@ var wall_mode := WallMode.CUT
 var _cut := {}                     # arestas abaixadas na última montagem (Vector3i -> true)
 var _building_top := false         # montando o andar de cima de tudo (o que abaixa as paredes)
 var _cut_key := Vector2i(99, 99)   # de que lado a câmera estava quando o recorte foi feito
+const CEIL_GLOW := 0.3
 const CEILING_COL := Color("ece8e0")
 var _agents := {}            # id do carro/pedestre -> nó 3D
 var _clouds: Array = []      # [nó, velocidade]
@@ -115,6 +122,13 @@ var _env_rng := RandomNumberGenerator.new()
 const MAX_LAMPS := 8 # luzes acesas ao mesmo tempo (as mais perto da câmera); mais que isso pesa no PC
 var time_of_day := 13.0
 var moon: DirectionalLight3D
+var season := "verao"  # Catalog.SEASONS
+var weather := "limpo" # Catalog.WEATHERS
+var free_cam := false  # modo foto: a câmera chega mais perto e mais baixo
+var _falling: MultiMeshInstance3D # chuva ou neve
+var _cover_key := 0    # de que paredes e telhados saiu a máscara "aqui não chove"
+var _pops: Array = []  # móveis recém-colocados, em animação: {o, node, xf, t}
+const POP_TIME := 0.26
 var lamp_level := 0.0 # 0 = dia (luzes apagadas) .. 1 = noite
 var _sky: Node3D      # sol, lua e estrelas (seguem a câmera)
 var _sun_disk: MeshInstance3D
@@ -201,7 +215,7 @@ func handle_camera_input(event: InputEvent, free_left: bool, alt_cam := true) ->
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
-				dist = maxf(4.0, dist * 0.9) if event.button_index == MOUSE_BUTTON_WHEEL_UP else minf(170.0, dist / 0.9)
+				dist = maxf(1.5 if free_cam else 4.0, dist * 0.9) if event.button_index == MOUSE_BUTTON_WHEEL_UP else minf(170.0, dist / 0.9)
 				_update_cam()
 			return true
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
@@ -221,7 +235,7 @@ func handle_camera_input(event: InputEvent, free_left: bool, alt_cam := true) ->
 			target += ax[1] * event.relative.y * k
 		else:
 			yaw -= event.relative.x * 0.006
-			pitch = clampf(pitch + event.relative.y * 0.006, 0.1, 1.45)
+			pitch = clampf(pitch + event.relative.y * 0.006, -0.15 if free_cam else 0.1, 1.45)
 		_update_cam()
 		return true
 	return false
@@ -346,6 +360,25 @@ func _object_pick_boxes() -> Array:
 	return out
 
 
+## Peça do móvel `i` que o mouse acerta primeiro (índice em Models.parts), ou -1.
+func pick_part(i: int) -> int:
+	var mp := get_viewport().get_mouse_position()
+	var o := cam.project_ray_origin(mp)
+	var dir := cam.project_ray_normal(mp)
+	var best := -1
+	var best_t := INF
+	for pb in _pick_objects:
+		if pb[0] != i:
+			continue
+		for k in pb[3].size():
+			var inv: Transform3D = pb[3][k]
+			var t := _ray_box(inv * o, inv.basis * dir, Vector3(-0.5, -0.5, -0.5), Vector3(0.5, 0.5, 0.5))
+			if t >= 0.0 and t < best_t:
+				best_t = t
+				best = k
+	return best
+
+
 ## Parede (do andar ativo) atingida pelo raio do mouse: {"edge", "side", "t"}, ou edge =
 ## NO_EDGE. O lado é o que está virado para a câmera: pinta-se a face que você está vendo.
 func pick_wall() -> Dictionary:
@@ -468,6 +501,9 @@ func _process(dt: float) -> void:
 	if _sky != null:
 		_sky.position = cam.position
 	_animate_environment(dt)
+	_animate_pops(dt)
+	if _falling != null:
+		_place_falling()
 	_lamp_timer -= dt
 	if _lamp_timer <= 0.0 and target.distance_to(_lamp_target) > 0.5:
 		_lamp_timer = 0.25
@@ -504,6 +540,9 @@ func rebuild() -> void:
 	_clear_lists()
 	if surroundings and _scen_geo == null:
 		_build_surroundings()
+		if season != "verao":
+			for it in _opaque:
+				it[1] = _season_scenery(it[1])
 		_scen_geo = Node3D.new()
 		add_child(_scen_geo)
 		_scen_geo.add_child(_make_multimesh(_opaque, "opaque"))
@@ -516,6 +555,7 @@ func rebuild() -> void:
 		_scen_lamps = _lamps.duplicate()
 		_clear_lists()
 		_build_clouds()
+		set_time(time_of_day) # as nuvens novas pegam a cor da hora e do tempo
 
 	# andares: do porão até o que está sendo editado (os de cima ficam escondidos, como
 	# no The Sims). Cada andar é montado no lugar e depois sobe (ou desce, o porão) até a
@@ -539,9 +579,11 @@ func rebuild() -> void:
 			data.paint, data.paint_low, data.trims, data.found if lv == 0 else {}, _cut]
 		_section("walls%d" % lv, wall_key, dy, _build_walls)
 		_object_sections(lv, dy)
+		if lv >= 0:
+			_ceiling_section(lv, lv == top, dy)
 		data.use_level(prev)
 	WALL_H = BuildData.WALL_HEIGHTS[data.build_h] # prévias do cursor: a altura escolhida no botão
-	if show_roofs and (wall_mode == WallMode.UP or _cut_disabled()): # recortado/baixo: telhado sai, senão tampa
+	if show_roofs and not ceil_tool and (wall_mode == WallMode.UP or _cut_disabled()): # recortado/baixo: telhado sai, senão tampa
 		var tops := data.roofs.map(func(r): return data.level_top(int(r["level"])))
 		_section("roofs", [data.roofs, _roof_eaves_all(), tops, top], data.base_h, _build_roofs.bind(top))
 
@@ -554,6 +596,8 @@ func rebuild() -> void:
 		if on:
 			for l in sec["lamps"]:
 				_lamps.append([l[0] + sec["node"].position] + l.slice(1))
+	if _falling != null:
+		_update_cover()
 	_lamp_target = Vector3(INF, 0, 0) # escolhe de novo quais luzes acendem
 	_update_lamps()
 	if not _framed:
@@ -564,7 +608,7 @@ func rebuild() -> void:
 
 
 func _clear_lists() -> void:
-	for list in [_opaque, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes]:
+	for list in [_opaque, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes, _glow_tint]:
 		list.clear()
 
 
@@ -590,6 +634,8 @@ func _section(id: String, inputs: Array, y: float, build: Callable) -> void:
 		for pair in [[_opaque, "opaque"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
 			if not pair[0].is_empty():
 				node.add_child(_make_multimesh(pair[0], pair[1]))
+		for k in _glow_tint:
+			node.add_child(_make_multimesh(_glow_tint[k], "glow:" + k))
 		for k in _surf:
 			node.add_child(_make_multimesh(_surf[k], k))
 		for k in _tris:
@@ -618,12 +664,14 @@ func _objects_key() -> Array:
 		if Catalog.mount(o["type"]) == "wall":
 			if _object_hidden(o):
 				hidden.append(i)
+		elif Catalog.mount(o["type"]) == "ceiling": # acompanha o teto da célula
+			heights.append(object_xf(o["type"], o["pos"], o["rot"]).origin.y)
 		elif data.level == 0:
 			var r := BuildData.object_rect(o["type"], o["pos"], o["rot"])
 			heights.append(data.terrain_at((Vector2(r.position) + Vector2(r.size) / 2.0) / BuildData.SUB) - data.base_h)
 	var ground := [data.found, data.lakes, data.base_h] if data.level == 0 else [data.floors]
 	var low := _building_top and wall_mode != WallMode.UP and not _cut_disabled() # colunas abaixadas
-	return [data.objects, hidden, heights, ground, data.plat, data.wall_height(data.level), low]
+	return [data.objects, _pops.map(func(p): return p["o"]), hidden, heights, ground, data.plat, data.wall_height(data.level), low]
 
 
 ## Móveis do andar ativo, em blocos pelo lugar onde estão. O hash de cada bloco é o próprio
@@ -700,21 +748,21 @@ func _marks() -> Dictionary:
 
 ## Sobe dy tudo o que foi adicionado depois de `m` (um andar inteiro).
 func _shift_since(m: Dictionary, dy: float) -> void:
-	var up := Vector3(0, dy, 0)
+	_turn_since(m, Transform3D(Basis.IDENTITY, Vector3(0, dy, 0)))
+
+
+## Aplica `xf` em tudo o que foi adicionado depois de `m`.
+func _turn_since(m: Dictionary, xf: Transform3D) -> void:
 	for pair in [[_opaque, "opaque"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
-		var list: Array = pair[0]
-		for i in range(m[pair[1]], list.size()):
-			list[i][0] = Transform3D(list[i][0].basis, list[i][0].origin + up)
+		for i in range(m[pair[1]], pair[0].size()):
+			pair[0][i][0] = xf * pair[0][i][0]
 	for i in range(m["lamps"], _lamps.size()):
-		_lamps[i][0] += up
-	for k in _tris:
-		var list3: Array = _tris[k]
-		for i in range(m["tris"].get(k, 0), list3.size()):
-			list3[i][0] = Transform3D(list3[i][0].basis, list3[i][0].origin + up)
-	for k in _surf:
-		var list2: Array = _surf[k]
-		for i in range(m["surf"].get(k, 0), list2.size()):
-			list2[i][0] = Transform3D(list2[i][0].basis, list2[i][0].origin + up)
+		_lamps[i][0] = xf * _lamps[i][0]
+	for pair in [[_tris, "tris"], [_surf, "surf"]]:
+		for k in pair[0]:
+			var list: Array = pair[0][k]
+			for i in range(m[pair[1]].get(k, 0), list.size()):
+				list[i][0] = xf * list[i][0]
 
 
 ## Piso do andar de cima: cada célula com piso vira uma laje (piso em cima, teto embaixo).
@@ -757,6 +805,83 @@ func _pool_tank(c: Vector2i, f: String) -> void:
 		_box(mid + Vector3.UP * (POOL_TANK_H + 0.1) / 2.0, size, POOL_RIM)
 
 
+## O teto dos cômodos é uma folha virada para BAIXO: a câmera de cima enxerga através dele, e
+## ele só aparece para quem olha de dentro (câmera baixa e modo foto). Com as paredes
+## recortadas ou baixas, o do andar ativo some junto com elas.
+func _ceiling_section(lv: int, is_top: bool, dy: float) -> void:
+	if is_top and wall_mode != WallMode.UP and not _cut_disabled():
+		return
+	var up: Dictionary = data.level_data(lv + 1) if lv < BuildData.MAX_LEVEL else {}
+	var see := ceil_tool and is_top
+	_section("ceil%d" % lv, [data.hwalls, data.vwalls, data.dwalls, data.awalls, data.ceils, up.get("floors"), up.get("tfloors"),
+		data.stair_cells(lv), data.wall_height(lv), data.found if lv == 0 else {}, see], dy, _build_ceiling.bind(see))
+
+
+func _build_ceiling(see: bool) -> void:
+	var groups := {} # teto -> vértices
+	var cells := data.ceil_cells()
+	var wh := data.wall_height(data.level)
+	for c: Vector2i in cells:
+		var y := data.ceil_y(c, wh)
+		var four: Array = cells[c]
+		var p := [Vector3(c.x, y, c.y), Vector3(c.x + 1, y, c.y), Vector3(c.x + 1, y, c.y + 1), Vector3(c.x, y, c.y + 1)]
+		if four[0] != "" and four.count(four[0]) == 4:
+			_ceil_verts(groups, four[0]).append_array([p[0], p[1], p[2], p[0], p[2], p[3]]) # horário visto de cima
+			continue
+		for t in 4:
+			if four[t] != "":
+				_ceil_verts(groups, four[t]).append_array([p[t], p[(t + 1) % 4], Vector3(c.x + 0.5, y, c.y + 0.5)])
+	for id in groups:
+		var verts := PackedVector3Array(groups[id])
+		var norms := PackedVector3Array()
+		norms.resize(verts.size())
+		norms.fill(Vector3.DOWN)
+		if not see: # frente = sentido horário para quem olha: vira os triângulos para baixo
+			for i in range(0, verts.size(), 3):
+				var keep := verts[i + 1]
+				verts[i + 1] = verts[i + 2]
+				verts[i + 2] = keep
+		var arr: Array = []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = verts
+		arr[Mesh.ARRAY_NORMAL] = norms
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # senão a casa sem telhado escureceria
+		mi.material_override = _ceil_material(id, see)
+		_meshes.append(mi)
+
+
+func _ceil_verts(groups: Dictionary, id: String) -> Array:
+	if not groups.has(id):
+		groups[id] = []
+	return groups[id]
+
+
+func _ceil_material(id: String, see: bool) -> Material:
+	var def: Dictionary = Catalog.CEILINGS[id]
+	if def["family"] == "forro" and not see: # as mesmas tábuas do piso de madeira
+		return SurfaceTex.material("floor", Catalog.surface_id("madeira", def["variant"]))
+	var key := "ceil/%s/%s" % [id, see]
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(Color.html(def["color"]), 0.72 if see else 1.0)
+		m.roughness = 0.95
+		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		if not see: # de baixo só chega a luz ambiente: de dia clareia um pouco (ver set_time)
+			m.emission_enabled = true
+			m.emission = m.albedo_color
+			m.emission_energy_multiplier = CEIL_GLOW * (1.0 - lamp_level)
+		if see:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_mats[key] = m
+	return _mats[key]
+
+
 ## Telhados: em cima das paredes do andar a que pertencem (só os dos andares visíveis).
 func _build_roofs(top: int) -> void:
 	for r in data.roofs:
@@ -764,8 +889,8 @@ func _build_roofs(top: int) -> void:
 			continue
 		var b := RoofMesh.build(r, data.roof_eaves(r))
 		var up := Transform3D(Basis.IDENTITY, Vector3(0, data.level_top(int(r["level"])), 0))
-		for it in b["boxes"]:
-			_opaque.append([up * it[0], it[1]])
+		for it in b["boxes"]: # cumeeira e laje também ganham neve
+			_opaque.append([up * it[0], (it[1] as Color).lerp(Color("e6ecf2"), 0.7) if season == "inverno" else it[1]])
 		if b["kinds"].is_empty():
 			continue
 		var mi := MeshInstance3D.new()
@@ -774,7 +899,7 @@ func _build_roofs(top: int) -> void:
 		for i in b["kinds"].size():
 			var mat: Material
 			match b["kinds"][i]:
-				"tile": mat = SurfaceTex.roof_material(r["tex"], r["color"])
+				"tile": mat = SurfaceTex.roof_material(r["tex"], r["color"], 0.85 if season == "inverno" else 0.0)
 				"trim": mat = _plain(RoofMesh.trim_color(r))
 				_: mat = _plain(WALL_COL)
 			mi.set_surface_override_material(i, mat)
@@ -845,7 +970,7 @@ func pick_roof_edge() -> Dictionary:
 
 ## Células do andar ativo que ficam dentro de casa (cercadas por paredes).
 func inside_cells() -> Dictionary:
-	var ext := _exterior_tris()
+	var ext := data.outside_mask()
 	var out := {}
 	for y in data.rows:
 		for x in data.cols:
@@ -900,7 +1025,7 @@ func _material(kind: String) -> Material:
 		# piso com textura (desenho da família + cores da variação), presa ao mundo:
 		# tiles vizinhos continuam o desenho sem emenda
 		var parts := kind.split("/")
-		_mats[kind] = SurfaceTex.material(parts[0], parts[1])
+		_mats[kind] = SurfaceTex.material(parts[0], parts[1], season)
 		return _mats[kind]
 	if kind.begins_with("paint/"):
 		_mats[kind] = SurfaceTex.wall_material(kind.substr(6))
@@ -915,6 +1040,10 @@ func _material(kind: String) -> Material:
 	mat.roughness = 0.9
 	# sem brilho especular: evita ruído no cálculo de luz de algumas placas de vídeo
 	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	if kind.begins_with("glow:"): # "glow:cor:força"
+		mat.emission_enabled = true
+		mat.emission = Color(kind.get_slice(":", 1))
+		mat.emission_energy_multiplier = lamp_level * 1.3 * float(kind.get_slice(":", 2))
 	match kind:
 		"glass":
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1260,7 +1389,7 @@ static func diag_xf(e: Vector3i) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, a), Vector3(e.x + 0.5, 0, e.y + 0.5))
 
 
-## Parede diagonal: parede, meia parede, muro, cerca ou cerca viva, girada 45°.
+## Parede diagonal (de qualquer tipo): a mesma coisa, girada 45°.
 func _diag_edge(e: Vector3i, raw_id: String) -> void:
 	WALL_H = data.edge_height(e)
 	var id := Catalog.wall_base(raw_id)
@@ -1296,6 +1425,18 @@ func _diag_edge(e: Vector3i, raw_id: String) -> void:
 			_box_in(xf, Vector3(0, 0.42, 0), Vector3(len + 0.3, 0.84, 0.42), HEDGE_COL)
 			_box_in(xf, Vector3(0, 0.88, 0), Vector3(len + 0.18, 0.1, 0.3), HEDGE_COL.lightened(0.08))
 			_box_in(xf, Vector3(0, 0.04, 0), Vector3(len + 0.32, 0.08, 0.46), Color("5b4636"))
+		"gate": # portão no meio, com um pedaço de cerca de cada lado
+			var gm := _marks()
+			_fence_edge(Vector3(-0.5, 0, 0), Vector3.RIGHT, true, true)
+			for sx in [-1.0, 1.0]:
+				_box(Vector3(sx * len / 2.0, FENCE_H / 2.0, 0), Vector3(0.08, FENCE_H, 0.08), WOOD_COL)
+				for yy in [0.35, 0.7]:
+					_box(Vector3(sx * (0.5 + len / 2.0) / 2.0, yy, 0), Vector3(len / 2.0 - 0.5, 0.07, 0.04), WOOD_COL)
+			_turn_since(gm, xf)
+		_: # porta ou janela
+			var m := _marks()
+			_opening(e, raw_id, Vector3(-len / 2.0, 0, 0), Vector3.RIGHT, true, len)
+			_turn_since(m, xf)
 
 
 # ---------- Paredes recortadas / baixas ----------
@@ -1309,7 +1450,7 @@ func set_wall_mode(m: int) -> void:
 
 ## Menu inicial e miniaturas mostram tudo inteiro.
 func _cut_disabled() -> bool:
-	return all_levels or transparent or data == null or roof_tool
+	return all_levels or transparent or data == null or roof_tool or ceil_tool
 
 
 ## De que lado da casa a câmera está: x e y em -1, 0 ou 1 (0 = quase de lado, olhando ao
@@ -1320,34 +1461,10 @@ func _cam_side() -> Vector2i:
 	return Vector2i(0 if absf(sx) < 0.2 else int(signf(sx)), 0 if absf(sz) < 0.2 else int(signf(sz)))
 
 
-## Paredes que fecham um cômodo (cerca, cerca viva, meia parede e muro não fecham:
-## um quintal cercado continua sendo "lado de fora").
-static func _encloses(raw_id: String) -> bool:
-	var b := Catalog.wall_base(raw_id)
-	return b == "wall" or b.begins_with("door") or b.begins_with("window")
-
-
 ## Paredes que podem abaixar (as altas; meia parede e cercas já são baixas).
 static func _lowerable(raw_id: String) -> bool:
 	var b := Catalog.wall_base(raw_id)
-	return _encloses(raw_id) or b == "high_wall"
-
-
-## Triângulos do andar ativo que dão para o lado de fora sem atravessar parede (um byte
-## por triângulo, ver BuildData.flood_mask).
-func _exterior_tris() -> PackedByteArray:
-	var seeds: Array = []
-	for x in data.cols:
-		if not _encloses(data.hwalls[0][x]):
-			seeds.append(Vector3i(x, 0, 0))
-		if not _encloses(data.hwalls[data.rows][x]):
-			seeds.append(Vector3i(x, data.rows - 1, 2))
-	for y in data.rows:
-		if not _encloses(data.vwalls[y][0]):
-			seeds.append(Vector3i(0, y, 3))
-		if not _encloses(data.vwalls[y][data.cols]):
-			seeds.append(Vector3i(data.cols - 1, y, 1))
-	return data.flood_mask(seeds, _encloses, false)
+	return BuildData.encloses(raw_id) or b == "high_wall"
 
 
 ## Decide quais paredes do andar abaixam. Recortado: abaixa a parede quando o lado de LÁ
@@ -1365,7 +1482,7 @@ func _compute_cut(active: bool) -> void:
 	_cut_hash = key
 	_cut = {}
 	_cut_kept = _cut
-	var ext := PackedByteArray() if wall_mode == WallMode.DOWN else _exterior_tris()
+	var ext := PackedByteArray() if wall_mode == WallMode.DOWN else data.outside_mask()
 	var inside := func(t: Vector3i) -> bool:
 		return data.in_bounds(Vector2i(t.x, t.y)) and (ext.is_empty() or ext[(t.y * data.cols + t.x) * 4 + t.z] == 0)
 	var lowers := {} # tipo de parede -> pode abaixar?
@@ -1403,11 +1520,13 @@ func _object_hidden(o: Dictionary) -> bool:
 		return false
 	var r := BuildData.object_rect(o["type"], o["pos"], o["rot"])
 	var c2 := (Vector2(r.position) + Vector2(r.size) / 2.0) / BuildData.SUB
+	if posmod(o["rot"], 90) == 45:
+		return BuildData.wall_span(o["type"], o["pos"], o["rot"]).any(func(e): return _cut.has(e))
 	return _cut.has(BuildData.nearest_edge(c2)["edge"])
 
 
 func _along(e: Vector3i, n: int) -> Vector3i:
-	return e + (Vector3i(n, 0, 0) if e.z == 0 else Vector3i(0, n, 0))
+	return e + [Vector3i(n, 0, 0), Vector3i(0, n, 0), Vector3i(n, n, 0), Vector3i(n, -n, 0)][e.z]
 
 
 ## Tamanho de uma caixa alinhada à aresta: `along` ao longo dela, `thick` na espessura.
@@ -1418,7 +1537,6 @@ func _sz(horiz: bool, along: float, h: float, thick: float) -> Vector3:
 func _edge(e: Vector3i, raw_id: String) -> void:
 	WALL_H = data.edge_height(e)
 	var id := Catalog.wall_base(raw_id)
-	var col := Catalog.wall_color(raw_id)   # cor escolhida (folha da porta / moldura da janela)
 	var horiz := e.z == 0
 	var ax := Vector3.RIGHT if horiz else Vector3.BACK
 	var o := Vector3(e.x, 0, e.y)
@@ -1446,7 +1564,18 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 		_hedge_edge(e, o, ax, horiz)
 		return
 
-	# aberturas: sequências "conexas" viram uma só
+	_opening(e, raw_id, o, ax, horiz)
+
+
+## Porta ou janela da aresta `e`, começando em `o` e seguindo `ax`. Sequências "conexas" viram
+## uma só. Na diagonal é montada deitada na horizontal (ver _diag_edge) com `cell` = o
+## comprimento da parede em cada célula; a porta fica no tamanho normal, com parede dos lados.
+func _opening(e: Vector3i, raw_id: String, o: Vector3, ax: Vector3, horiz: bool, cell := 1.0) -> void:
+	WALL_H = data.edge_height(e)
+	var id := Catalog.wall_base(raw_id)
+	var col := Catalog.wall_color(raw_id)   # cor escolhida (folha da porta / moldura da janela)
+	var t := WALL_T
+	var low := _cut.has(e)
 	var linked := Catalog.wall_links(id)
 	# (no 3D só junta se a altura também for igual)
 	var same := func(o: Vector3i) -> bool: # mesma altura de parede e mesmo ajuste da janela
@@ -1457,8 +1586,18 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 	var n := 1
 	while linked and same.call(_along(e, n)):
 		n += 1
-	var length := float(n)
+	var full := n * cell
+	var length := float(n) if id.begins_with("door") else full
+	var pad := (full - length) / 2.0
 	var perp := Vector3(0, 0, 1) if horiz else Vector3(1, 0, 0) # para fora da parede (lado 1)
+	_opening_trims(e, id, n, o, ax, horiz, cell, length, low)
+	if pad > 0.01: # parede dos dois lados da porta
+		var ph := CUT_H if low else WALL_H
+		for k in [pad / 2.0 - t * 0.15, full - pad / 2.0 + t * 0.15]:
+			_wbox(e, o + ax * k + Vector3.UP * ph / 2.0, _sz(horiz, pad + t * 0.3, ph, t))
+			if low:
+				_box(o + ax * k + Vector3.UP * (ph + 0.02), _sz(horiz, pad + t * 0.3, 0.04, t + 0.05), CAP_COL)
+		o += ax * pad
 
 	if low: # abaixada: janela vira um murinho; porta fica só com os batentes, sem a folha
 		if id.begins_with("door"):
@@ -1531,18 +1670,9 @@ func _edge(e: Vector3i, raw_id: String) -> void:
 					_box(base, sz, col)
 			_box(o + ax * h[0] + leaf_dir * (leaf_len - 0.1) + Vector3.UP * 0.65, Vector3(0.09, 0.05, 0.09), HANDLE_COL) # maçaneta
 	elif id.begins_with("window"):
-		var sill := SILL_H
-		var top := WIN_TOP
-		match id:
-			"window_tall":
-				sill = 0.12
-				top = 1.35
-			"window_slim":
-				sill = 1.0
-				top = 1.35
-		var woff := data.window_offset(e) # 9/0: janela mais alta ou mais baixa
-		sill = maxf(0.04, sill + woff)
-		top = minf(WALL_H - 0.06, top + woff)
+		var span := _window_span(id, data.window_offset(e)) # 9/0: janela mais alta ou mais baixa
+		var sill: float = span[0]
+		var top: float = span[1]
 		_wbox(e, o + ax * length / 2.0 + Vector3.UP * sill / 2.0, _sz(horiz, length, sill, t))
 		_wbox(e, o + ax * length / 2.0 + Vector3.UP * (top + (WALL_H - top) / 2.0), _sz(horiz, length, WALL_H - top, t))
 		var wh := top - sill
@@ -1604,7 +1734,7 @@ func _wbox(e: Vector3i, center: Vector3, size: Vector3) -> void:
 	_box(center, size, WALL_COL)
 	if data == null:
 		return
-	var horiz := e.z == 0
+	var horiz := e.z != 1 # a diagonal é montada na horizontal e girada depois
 	for side in 2:
 		var sgn := -1.0 if side == 0 else 1.0
 		var thick := size.z if horiz else size.x
@@ -1656,10 +1786,73 @@ func _trims_on(e: Vector3i, side: int, xf: Transform3D, len: float, wall_h: floa
 		_box_in(xf, Vector3(0, wall_h - 0.13, sgn * (half_t + 0.012)), Vector3(len, 0.04, 0.024), Color(tr["moldura"]).darkened(0.08))
 
 
+## Acabamentos de uma porta ou janela (as `n` células da sequência a partir de `e`): rodapé,
+## friso e moldura de teto seguem por onde há parede, e a guarnição contorna a abertura.
+func _opening_trims(e: Vector3i, id: String, n: int, o: Vector3, ax: Vector3, horiz: bool, cell: float, length: float, low: bool) -> void:
+	var t := WALL_T
+	var full := n * cell
+	var pad := (full - length) / 2.0
+	var door := id.begins_with("door")
+	var y0 := 0.0
+	var y1 := DOOR_H
+	if not door:
+		var span := _window_span(id, data.window_offset(e))
+		y0 = span[0]
+		y1 = span[1]
+	var hole := Vector2(pad + t / 2.0, full - pad - t / 2.0) # o vão, ao longo da parede
+	var perp := Vector3(0, 0, 1) if horiz else Vector3(1, 0, 0)
+	for side in 2:
+		var out := perp * (-1.0 if side == 0 else 1.0)
+		# peça de a0 até a1 (ao longo da parede), de altura h centrada em y
+		var bar := func(a0: float, a1: float, y: float, h: float, thick: float, c: Color) -> void:
+			if a1 - a0 > 0.005:
+				_box(o + ax * (a0 + a1) / 2.0 + Vector3.UP * y + out * (t / 2.0 + thick / 2.0), _sz(horiz, a1 - a0, h, thick), c)
+		var cased := ""
+		for k in n:
+			var tr := data.get_trims(_along(e, k), side)
+			if tr.is_empty():
+				continue
+			if cased == "":
+				cased = tr.get("guarnicao", "")
+			var a0 := k * cell - (t / 2.0 if k == 0 else 0.0)
+			var a1 := (k + 1) * cell + (t / 2.0 if k == n - 1 else 0.0)
+			var beside := [[a0, minf(a1, hole.x)], [maxf(a0, hole.y), a1]] # só dos lados do vão
+			for name in ["rodape", "friso", "moldura"]:
+				if not tr.has(name) or (low and name != "rodape"):
+					continue
+				var c := Color(tr[name])
+				var y: float = {"rodape": 0.09, "friso": BuildData.PAINT_SPLIT, "moldura": WALL_H - 0.06}[name]
+				var cut: bool = name != "moldura" and (door or (not low and y + 0.03 > y0 and y - 0.03 < y1))
+				for r in beside if cut else [[a0, a1]]:
+					match name:
+						"rodape":
+							bar.call(r[0], r[1], y, 0.18, 0.036, c)
+						"friso":
+							bar.call(r[0], r[1], y, 0.055, 0.036, c)
+						"moldura":
+							bar.call(r[0], r[1], y, 0.1, 0.05, c)
+							bar.call(r[0], r[1], WALL_H - 0.13, 0.04, 0.024, c.darkened(0.08))
+		if cased != "" and not low:
+			var c := Color(cased)
+			var w := 0.085
+			for a in [hole.x - w / 2.0, hole.y + w / 2.0]:
+				bar.call(a - w / 2.0, a + w / 2.0, (y0 + y1) / 2.0, y1 - y0, 0.045, c)
+			bar.call(hole.x - w, hole.y + w, y1 + w / 2.0, w, 0.05, c)
+			if not door: # peitoril, um pouco mais saliente
+				bar.call(hole.x - w - 0.03, hole.y + w + 0.03, y0 - 0.03, 0.06, 0.07, c)
+
+
+## De que altura até que altura vai o vão da janela (já com o ajuste de 9/0).
+func _window_span(id: String, woff: float) -> Array:
+	var sill: float = {"window_tall": 0.12, "window_slim": 1.0}.get(id, SILL_H)
+	var top: float = {"window_tall": 1.35, "window_slim": 1.35}.get(id, WIN_TOP)
+	return [maxf(0.04, sill + woff), minf(WALL_H - 0.06, top + woff)]
+
+
 ## Cerca viva: arbusto podado em bloco, com tufos de alturas diferentes por cima
 ## (sorteados pela posição, então cada trecho fica um pouco diferente) e umas florzinhas.
 func _hedge_edge(e: Vector3i, o: Vector3, ax: Vector3, horiz: bool) -> void:
-	var g := HEDGE_COL
+	var g := SurfaceTex.season_grass(HEDGE_COL, season) if season == "inverno" else _leaf(HEDGE_COL, Vector3(floorf(o.x / 3.0), 0, floorf(o.z / 3.0)))
 	var t := 0.42
 	_box(o + ax * 0.5 + Vector3.UP * 0.42, _sz(horiz, 1.0 + t, 0.84, t), g)              # corpo
 	_box(o + ax * 0.5 + Vector3.UP * 0.88, _sz(horiz, 1.0 + t - 0.12, 0.1, t - 0.12), g.lightened(0.08)) # topo arredondado
@@ -1702,35 +1895,285 @@ func _object_layout() -> Dictionary:
 	for o in data.objects:
 		if _object_hidden(o):
 			continue
-		var xf := object_xf(o["type"], o["pos"], o["rot"], float(o.get("dy", 0.0)))
-		var def: Dictionary = Catalog.OBJECTS[o["type"]]
-		if def.get("stairs", false) or def.get("full_h", false): # escada e coluna esticam até a altura do andar
-			var hh := data.wall_height(data.level)
-			if def.get("full_h", false) and _building_top and wall_mode != WallMode.UP and not _cut_disabled():
-				hh = CUT_H # paredes abaixadas: a coluna do andar ativo abaixa junto (senão tampa a visão)
-			xf.basis = xf.basis * Basis.from_scale(Vector3(1, hh / BuildData.LEVEL_H, 1))
+		if not _pops.is_empty() and _pops.any(func(p): return is_same(p["o"], o)):
+			continue # ainda está "caindo" no lugar: a animação o desenha
+		var xf := _stretched_xf(o, _building_top)
 		var ck := Vector2i(floori(xf.origin.x / CHUNK), floori(xf.origin.z / CHUNK))
 		if not out.has(ck):
 			out[ck] = []
-		out[ck].append([o["type"], int(o.get("var", 0)), xf])
+		out[ck].append([o["type"], int(o.get("var", 0)), xf, BuildData.extra_of(o), _drop_of(o)])
 	return out
+
+
+## Quanto a luminária de teto foi descida (9): o fio estica isso.
+static func _drop_of(o: Dictionary) -> float:
+	return maxf(0.0, -float(o.get("dy", 0.0))) if Catalog.mount(o["type"]) == "ceiling" else 0.0
+
+
+## object_xf, com escadas e colunas esticadas até a altura do andar.
+func _stretched_xf(o: Dictionary, top_level: bool) -> Transform3D:
+	var xf := object_xf(o["type"], o["pos"], o["rot"], float(o.get("dy", 0.0)))
+	var def: Dictionary = Catalog.OBJECTS[o["type"]]
+	if def.get("stairs", false) or def.get("full_h", false):
+		var hh := data.wall_height(data.level)
+		if def.get("full_h", false) and top_level and wall_mode != WallMode.UP and not _cut_disabled():
+			hh = CUT_H # paredes abaixadas: a coluna do andar ativo abaixa junto (senão tampa a visão)
+		xf.basis = xf.basis * Basis.from_scale(Vector3(1, hh / BuildData.LEVEL_H, 1))
+	return xf
+
+
+# ---------- Animação ao colocar ----------
+
+## O móvel `o` (que já está nos dados) cai no lugar com um quique.
+func pop(o: Dictionary) -> void:
+	if transparent or not is_processing() or _object_hidden(o):
+		return
+	var lamps := _lamps.duplicate() # as listas são as da montagem: devolve as luzes depois
+	_clear_lists()
+	_add_parts(o["type"], Transform3D.IDENTITY, Models.hung(o["type"], Models.parts_tint(o["type"], int(o.get("var", 0)), o.get("tint", {})), _drop_of(o)), BuildData.extra_of(o))
+	var node := Node3D.new()
+	for pair in [[_opaque, "opaque"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
+		if not pair[0].is_empty():
+			node.add_child(_make_multimesh(pair[0], pair[1]))
+	for k in _glow_tint:
+		node.add_child(_make_multimesh(_glow_tint[k], "glow:" + k))
+	_clear_lists()
+	_lamps.append_array(lamps)
+	add_child(node)
+	var xf := _stretched_xf(o, true)
+	xf.origin.y += _level_y()
+	_pops.append({"o": o, "node": node, "xf": xf, "t": 0.0})
+	_animate_pops(0.0)
+	mark_dirty()
+
+
+func _animate_pops(dt: float) -> void:
+	for i in range(_pops.size() - 1, -1, -1):
+		var p: Dictionary = _pops[i]
+		p["t"] += dt
+		var k: float = p["t"] / POP_TIME
+		if k >= 1.0 or not data.objects.any(func(o): return is_same(o, p["o"])): # terminou, ou saiu da casa
+			p["node"].queue_free()
+			_pops.remove_at(i)
+			mark_dirty()
+			continue
+		var q := k - 1.0
+		var ease_k := 1.0 + 2.7 * q * q * q + 1.7 * q * q # passa um pouco do ponto e volta
+		var squash := lerpf(0.55, 1.0, ease_k)
+		var wide := lerpf(1.18, 1.0, ease_k)
+		var xf: Transform3D = p["xf"]
+		var up := Vector3.UP * 0.35 * maxf(1.0 - ease_k, 0.0)
+		if Catalog.mount(p["o"]["type"]) in ["wall", "ceiling"]: # quadro e luminária não caem: só crescem
+			up = Vector3.ZERO
+			wide = squash
+		p["node"].transform = Transform3D(xf.basis * Basis.from_scale(Vector3(wide, squash, wide)), xf.origin + up)
+
+
+# ---------- Estações ----------
+
+## Troca a estação e o tempo. Só a estação refaz o desenho (muda as cores de tudo lá fora).
+func set_climate(new_season: String, new_weather: String) -> void:
+	if new_season != season:
+		season = new_season
+		for k in _mats.keys():
+			if k.begins_with("ground/"):
+				_mats.erase(k)
+		for k in _sections:
+			_free_section(_sections[k])
+		_sections.clear()
+		_layouts.clear()
+		var framed := _framed
+		reset_scenery()
+		_framed = framed # a câmera fica onde está
+	if new_weather != weather:
+		weather = new_weather
+		_build_falling()
+	set_time(time_of_day)
+
+
+## Folha na estação: no outono e na primavera cada pé tem a sua cor.
+func _leaf(c: Color, at: Vector3, type := "") -> Color:
+	if season == "verao" or transparent or not SurfaceTex.is_leaf(c):
+		return c
+	var h := absi(int(at.x * 8.0) * 73 + int(at.z * 8.0) * 151)
+	match season:
+		"outono":
+			if type in Catalog.TROPICAL:
+				return c
+			return Color(["d98a32", "c65a2e", "dcae3c", "a8592d"][h % 4]) * clampf(c.v * 1.45, 0.75, 1.1)
+		"primavera":
+			if type in ["arvore", "macieira", "jabuticabeira"] and h % 3 == 0:
+				return Color(["f0a9c4", "f6d3e0"][h % 2]).darkened(clampf(0.6 - c.v, 0.0, 0.3))
+			return c.lerp(Color("86cf57"), 0.3)
+		"inverno":
+			return c.lerp(Color("e6ecf2"), 0.7)
+	return c
+
+
+## Cores do bairro: grama e copas mudam; no inverno os telhados ganham neve. Portas e carros não.
+func _season_scenery(c: Color) -> Color:
+	var hex := c.to_html(false)
+	if hex in Scenery.ROOF_COLORS:
+		return c.lerp(Color("e6ecf2"), 0.75) if season == "inverno" else c
+	if hex in Scenery.DOOR_COLORS or hex in Scenery.CAR_COLORS or hex in Scenery.WALL_COLORS:
+		return c
+	return SurfaceTex.season_grass(c, season)
+
+
+# ---------- Chuva e neve ----------
+
+## As gotas são uma nuvem de caixinhas que o shader faz cair em volta da câmera; o processador
+## não move nenhuma. `cover` marca onde é dentro de casa: ali não cai nada.
+const FALL_SHADER := """
+shader_type spatial;
+render_mode unshaded, skip_vertex_transform, shadows_disabled, cull_disabled, fog_disabled;
+uniform vec3 center;
+uniform float span = 50.0;
+uniform bool snow = false;
+uniform vec4 col : source_color;
+uniform sampler2D cover : filter_nearest, repeat_disable;
+uniform vec2 lot = vec2(1.0);
+varying float fade;
+const float H = 24.0;
+void vertex() {
+	vec3 seed = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	float speed = (snow ? 1.6 : 17.0) * (0.8 + 0.4 * fract(seed.x * 13.7));
+	vec3 p;
+	p.y = mod(seed.y * H - TIME * speed, H) - 1.0;
+	vec2 drift = snow ? vec2(sin(TIME * 0.7 + seed.x * 40.0), cos(TIME * 0.6 + seed.z * 40.0)) * 0.6 : vec2(p.y * 0.07, 0.0);
+	p.xz = center.xz - span * 0.5 + mod(seed.xz * span - center.xz, vec2(span)) + drift;
+	float s = clamp(span / 45.0, 0.6, 2.2);
+	vec3 size = snow ? vec3(0.075) * s : vec3(0.022 * s, 0.6, 0.022 * s);
+	vec2 q = p.xz / lot;
+	if (q.x >= 0.0 && q.y >= 0.0 && q.x < 1.0 && q.y < 1.0 && texture(cover, q).r > 0.5) {
+		size = vec3(0.0);
+	}
+	VERTEX = (VIEW_MATRIX * vec4(p + VERTEX * size, 1.0)).xyz;
+	NORMAL = vec3(0.0, 0.0, 1.0);
+	fade = smoothstep(1.0, 5.0, -VERTEX.z);
+}
+void fragment() {
+	ALBEDO = col.rgb;
+	ALPHA = col.a * fade;
+}
+"""
+
+
+func _build_falling() -> void:
+	if _falling != null:
+		_falling.queue_free()
+		_falling = null
+	if transparent or not weather in ["chuva", "neve"]:
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _unit_box()
+	mm.instance_count = 1800 if weather == "chuva" else 1500
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	for i in mm.instance_count:
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(rng.randf(), rng.randf(), rng.randf())))
+	_falling = MultiMeshInstance3D.new()
+	_falling.multimesh = mm
+	_falling.custom_aabb = AABB(Vector3.ONE * -1000.0, Vector3.ONE * 2000.0) # quem põe no lugar é o shader
+	_falling.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sh := Shader.new()
+	sh.code = FALL_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("snow", weather == "neve")
+	_falling.material_override = m
+	add_child(_falling)
+	_cover_key = 0
+	_place_falling()
+	if data != null:
+		_update_cover()
+
+
+func _place_falling() -> void:
+	var m := _falling.material_override as ShaderMaterial
+	m.set_shader_parameter("center", target)
+	m.set_shader_parameter("span", clampf(dist * 1.9, 24.0, 110.0))
+
+
+## Onde é dentro de casa (em qualquer andar à mostra): não chove na sala quando o telhado está escondido.
+func _update_cover() -> void:
+	var top := BuildData.MAX_LEVEL if all_levels else data.level
+	var key := [data.cols, data.rows, top]
+	for lv in range(0, top + 1):
+		var d := data.level_data(lv)
+		key.append([d["hwalls"], d["vwalls"], d.get("dwalls", []), d.get("awalls", [])])
+	if hash(key) == _cover_key:
+		return
+	_cover_key = hash(key)
+	var img := Image.create(data.cols, data.rows, false, Image.FORMAT_L8)
+	for lv in range(0, top + 1):
+		var prev := data.use_level(lv)
+		for c in inside_cells():
+			img.set_pixel(c.x, c.y, Color.WHITE)
+		data.use_level(prev)
+	var m := _falling.material_override as ShaderMaterial
+	m.set_shader_parameter("cover", ImageTexture.create_from_image(img))
+	m.set_shader_parameter("lot", Vector2(data.cols, data.rows))
+
+
+## O tempo por cima da hora do dia: céu cinza, sol fraco, neblina.
+func _apply_weather(day: float) -> void:
+	var gray: float = {"nublado": 0.8, "chuva": 1.0, "neve": 0.75, "neblina": 0.85}.get(weather, 0.0)
+	env.fog_enabled = weather in ["chuva", "neve", "neblina"]
+	light.shadow_opacity = 1.0 - gray * 0.6
+	if gray > 0.0:
+		var lum := lerpf(0.05, 0.56 if weather == "chuva" else 0.72, day)
+		env.background_color = env.background_color.lerp(Color(lum * 0.94, lum * 0.98, lum * 1.05), gray)
+		env.ambient_light_color = env.ambient_light_color.lerp(Color(0.72, 0.78, 0.88), gray * 0.6 * day)
+		env.ambient_light_energy *= 1.0 + 0.1 * gray * day
+		light.light_energy *= 1.0 - 0.6 * gray
+		moon.light_energy *= 1.0 - 0.5 * gray
+		_sun_disk.visible = _sun_disk.visible and gray < 0.5
+		_moon_disk.visible = _moon_disk.visible and gray < 0.5
+		_stars.visible = _stars.visible and gray < 0.5
+		if _cloud_mat != null:
+			_cloud_mat.albedo_color = _cloud_mat.albedo_color.lerp(Color(lum * 0.85, lum * 0.89, lum * 0.97), gray)
+			_cloud_mat.emission = _cloud_mat.albedo_color
+	env.fog_light_color = env.background_color
+	env.fog_light_energy = 1.0
+	env.fog_sun_scatter = 0.0
+	env.fog_density = {"neblina": 0.016, "neve": 0.005, "chuva": 0.004}.get(weather, 0.0)
+	if _falling != null:
+		var b := lerpf(0.35, 1.0, day)
+		(_falling.material_override as ShaderMaterial).set_shader_parameter("col",
+			Color(b, b, b, 0.95) if weather == "neve" else Color(0.75 * b, 0.84 * b, 0.95 * b, 0.42))
 
 
 func _build_objects(list: Array) -> void:
 	for it in list:
-		_add_parts(it[0], it[2], Models.parts_v(it[0], it[1]))
+		_add_parts(it[0], it[2], Models.hung(it[0], Models.parts_tint(it[0], it[1], it[3].get("tint", {})), it[4]), it[3])
 
 
 ## Peças de um móvel; se ele for uma luz, a peça que acende vai para o grupo "glow"
 ## e a posição dela vira uma lâmpada.
-func _add_parts(type: String, xf: Transform3D, parts: Array) -> void:
+func _add_parts(type: String, xf: Transform3D, parts: Array, extra := {}) -> void:
 	var li: Dictionary = Catalog.OBJECTS[type].get("light", {}) if Catalog.OBJECTS.has(type) else {}
 	var gi: int = li.get("part", -1)
+	var power: float = extra.get("le", 1.0)
+	var tinted: bool = extra.has("lc") or extra.has("le")
+	var leafy := season != "verao" and type in Catalog.SEASON_PLANTS
 	for i in parts.size():
 		var part: Array = parts[i]
 		if i == gi:
-			_glow.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2]])
-			_lamps.append([xf * part[0], Color(li.get("color", "ffd29a")), float(li.get("range", 4.5)), float(li.get("energy", 1.0))])
+			var lit := Color(extra.get("lc", li.get("color", "ffd29a")))
+			var item := [xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2].lerp(lit, 0.55) if extra.has("lc") else part[2]]
+			if power <= 0.0: # apagada: uma peça comum
+				_opaque.append([item[0], (item[1] as Color).darkened(0.25)])
+				continue
+			if tinted:
+				var gk := "%s:%.1f" % [lit.to_html(false), power]
+				if not _glow_tint.has(gk):
+					_glow_tint[gk] = []
+				_glow_tint[gk].append(item)
+			else:
+				_glow.append(item)
+			_lamps.append([xf * part[0], lit, float(li.get("range", 4.5)) * (1.15 if power > 1.0 else 1.0), float(li.get("energy", 1.0)) * power])
 		elif part.size() > 3 and part[3] == "glow": # neon e painéis de luz: acendem à noite
 			_glow.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2]])
 		elif part.size() > 3: # água animada ("water" opaca, "water_glass" transparente)
@@ -1738,7 +2181,7 @@ func _add_parts(type: String, xf: Transform3D, parts: Array) -> void:
 		elif part[2].a < 1.0: # cor transparente: vidro
 			_glass.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2]])
 		else:
-			_box_in(xf, part[0], part[1], part[2])
+			_box_in(xf, part[0], part[1], _leaf(part[2], xf.origin, type) if leafy else part[2])
 
 
 ## Onde o móvel fica no 3D: centro da caixa, na altura certa (chão, tampo ou parede),
@@ -1750,7 +2193,8 @@ func object_xf(type: String, pos: Vector2i, rot: int, dy := 0.0) -> Transform3D:
 	var basis := Basis(Vector3.UP, -deg_to_rad(rot))
 	var origin := Vector3(c2.x, data.elevation_for(type, pos, rot, dy), c2.y)
 	if Catalog.mount(type) == "wall":
-		origin += basis * Vector3(0, 0, WALL_T / 2.0)
+		var fix := BuildData.wall_nudge(type, pos, rot)
+		origin += basis * Vector3(0, 0, WALL_T / 2.0) + Vector3(fix.x, 0, fix.y)
 	return Transform3D(basis, origin)
 
 
@@ -2119,7 +2563,7 @@ func update_cursor(gv: ToolPreview) -> void:
 		_cursor_geo.queue_free()
 		_cursor_geo = null
 	var items: Array = []
-	var acc := Color(0.25, 0.55, 1.0, 0.45)
+	var acc := Color(1.0, 0.62, 0.22, 0.5) # mel: combina com a interface e aparece na grama
 	var bad := Color(0.95, 0.25, 0.2, 0.5)
 	var col := bad if gv.preview_bad else acc
 	if gv.show_grid: # grade fininha sobre o terreno
@@ -2133,7 +2577,11 @@ func update_cursor(gv: ToolPreview) -> void:
 	if gv.hover_object >= 0 and gv.hover_object < data.objects.size():
 		var ob: Dictionary = data.objects[gv.hover_object]
 		var oxf := object_xf(ob["type"], ob["pos"], ob["rot"], float(ob.get("dy", 0.0)))
-		for part in Models.parts_v(ob["type"], int(ob.get("var", 0))):
+		var hp := Models.parts_v(ob["type"], int(ob.get("var", 0)))
+		for pi in hp.size():
+			if not gv.hover_parts.is_empty() and not pi in gv.hover_parts:
+				continue
+			var part: Array = hp[pi]
 			items.append([oxf * Transform3D(Basis.from_scale(part[1] * 1.06 + Vector3.ONE * 0.02), part[0]), hcol])
 	if gv.hover_face.size() == 2 and data.get_wall_edge(gv.hover_face[0]) != "":
 		var he: Vector3i = gv.hover_face[0]
@@ -2145,20 +2593,15 @@ func update_cursor(gv: ToolPreview) -> void:
 			var thin := Vector3(1.0, 1.0, 0.25) if he.z != 1 else Vector3(0.25, 1.0, 1.0)
 			var off := Vector3(0, 0, sg * 0.65) if he.z != 1 else Vector3(sg * 0.65, 0, 0)
 			items.append([bxf * Transform3D(Basis.from_scale(thin), off), Color(gv.hover_color, 0.7)])
-	if gv.brush_radius > 0.0: # pincel do relevo: um anel de pontinhos em cima do terreno
-		for k in 24:
-			var a := TAU * k / 24.0
-			var p2 := gv.brush_center + Vector2(cos(a), sin(a)) * gv.brush_radius
-			items.append([Transform3D(Basis.from_scale(Vector3(0.12, 0.12, 0.12)), Vector3(p2.x, data.terrain_at(p2) - data.base_h + 0.08, p2.y)), Color(1, 1, 1, 0.8)])
 	var hv := gv.hover_vertex
 	if hv.x >= 0 and hv.x <= data.cols and hv.y >= 0 and hv.y <= data.rows:
 		items.append([Transform3D(Basis.from_scale(Vector3(0.14, 0.5, 0.14)), Vector3(hv.x, 0.25, hv.y)), Color(0.25, 0.55, 1.0, 0.9)])
 	if not gv.preview_cells.is_empty() or not gv.preview_tris.is_empty():
 		for c in gv.preview_cells:
-			items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(c.x + 0.5, 0.09, c.y + 0.5)), col])
+			items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(c.x + 0.5, 0.09 + gv.preview_lift, c.y + 0.5)), col])
 		for t in gv.preview_tris: # triângulo: um quadradinho girado no meio dele (aproximado)
 			var ctr: Vector2 = Vector2(t.x, t.y) + [Vector2(0.5, 0.2), Vector2(0.8, 0.5), Vector2(0.5, 0.8), Vector2(0.2, 0.5)][t.z]
-			items.append([Transform3D(Basis(Vector3.UP, PI / 4) * Basis.from_scale(Vector3(0.36, 0.04, 0.36)), Vector3(ctr.x, 0.09, ctr.y)), col])
+			items.append([Transform3D(Basis(Vector3.UP, PI / 4) * Basis.from_scale(Vector3(0.36, 0.04, 0.36)), Vector3(ctr.x, 0.09 + gv.preview_lift, ctr.y)), col])
 	elif gv.preview_rect.size != Vector2i.ZERO:
 		var r := gv.preview_rect
 		items.append([Transform3D(Basis.from_scale(Vector3(r.size.x, 0.05, r.size.y)), Vector3(r.position.x + r.size.x / 2.0, 0.09 + gv.preview_lift, r.position.y + r.size.y / 2.0)), col])
@@ -2177,7 +2620,12 @@ func update_cursor(gv: ToolPreview) -> void:
 		var ok := data.can_place_object(gv.preview_type, gv.preview_pos, gv.preview_rot, gv.preview_dy)
 		var xf := object_xf(gv.preview_type, gv.preview_pos, gv.preview_rot, BuildData.clamp_lift(gv.preview_type, gv.preview_dy))
 		xf.origin.y += 0.02
-		for part in Models.parts(gv.preview_type): # "fantasma" do móvel, azul ou vermelho
+		var drop := _drop_of({"type": gv.preview_type, "dy": BuildData.clamp_lift(gv.preview_type, gv.preview_dy)})
+		if Catalog.mount(gv.preview_type) == "ceiling": # no chão, embaixo dela: ajuda a centralizar
+			var fy := data.cell_lift(Vector2i(floori(xf.origin.x), floori(xf.origin.z))) + 0.08
+			items.append([Transform3D(Basis.from_scale(Vector3(0.5, 0.02, 0.5)), Vector3(xf.origin.x, fy, xf.origin.z)), acc if ok else bad])
+			items.append([Transform3D(Basis.from_scale(Vector3(0.025, maxf(xf.origin.y - fy, 0.01), 0.025)), Vector3(xf.origin.x, (xf.origin.y + fy) / 2.0, xf.origin.z)), Color(1, 1, 1, 0.45)])
+		for part in Models.hung(gv.preview_type, Models.parts(gv.preview_type), drop): # "fantasma" do móvel, mel ou vermelho
 			items.append([xf * Transform3D(Basis.from_scale(part[1] * 1.01), part[0]), acc if ok else bad])
 	elif data.in_bounds(gv.hover) and gv.hover_object < 0 and gv.hover_face.is_empty():
 		var hy := 0.08
@@ -2186,6 +2634,15 @@ func update_cursor(gv: ToolPreview) -> void:
 		elif data.level == 0: # no relevo, a marca acompanha o chão
 			hy += data.terrain_at(Vector2(gv.hover) + Vector2(0.5, 0.5)) - data.base_h
 		items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(gv.hover.x + 0.5, hy, gv.hover.y + 0.5)), acc])
+	for c in gv.preview_strip:
+		items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), Vector3(c.x + 0.5, data.cell_lift(c) + 0.09, c.y + 0.5)), Color(acc, 0.4)])
+	for o in gv.selected: # móveis selecionados
+		var sxf := object_xf(o["type"], o["pos"], o["rot"], float(o.get("dy", 0.0)))
+		_ghost_parts(items, o["type"], int(o.get("var", 0)), sxf, Color(acc, 0.42), gv.selected.size() > 40, 1.05)
+	for g in gv.preview_group: # vários móveis na mão
+		_ghost_parts(items, g[0], g[1], g[2], acc if g[3] else bad, gv.preview_group.size() > 40, 1.01)
+	if not gv.preview_kit.is_empty():
+		_kit_ghost(items, gv, acc if gv.preview_kit_ok else bad)
 	for h in gv.roof_handles: # bordas que dá para puxar (a que vai ser pega, mais forte)
 		var ha: Vector3 = h[0]
 		var hb: Vector3 = h[1]
@@ -2216,6 +2673,38 @@ func update_cursor(gv: ToolPreview) -> void:
 	if ghost != null:
 		ghost.position.y += ly
 		_cursor_geo.add_child(ghost)
+
+
+## Peças de um móvel em fantasma; `rough` = só a caixa em volta (muitos de uma vez).
+func _ghost_parts(items: Array, type: String, v: int, xf: Transform3D, col: Color, rough: bool, k: float) -> void:
+	if rough:
+		var f := Models.footprint(type)
+		var h := Models.height(type)
+		items.append([xf * Transform3D(Basis.from_scale(Vector3(f.size.x, h, f.size.y) * k), Vector3(f.get_center().x, h / 2.0, f.get_center().y)), col])
+		return
+	for part in Models.parts_v(type, v):
+		items.append([xf * Transform3D(Basis.from_scale(part[1] * k + Vector3.ONE * 0.01), part[0]), col])
+
+
+## Cômodo pronto sob o cursor: piso, paredes (baixinhas, para ver dentro) e móveis.
+func _kit_ghost(items: Array, gv: ToolPreview, col: Color) -> void:
+	var at := Vector3(gv.preview_kit_at.x, 0, gv.preview_kit_at.y)
+	for c in gv.preview_kit["cells"]:
+		items.append([Transform3D(Basis.from_scale(Vector3(1, 0.04, 1)), at + Vector3(c[0] + 0.5, 0.09, c[1] + 0.5)), Color(col, 0.35)])
+	for e in gv.preview_kit["edges"]:
+		var wide: bool = Catalog.wall_base(e["id"]).begins_with("door") # vão da porta: só um risco no chão
+		var h := 0.12 if wide else 0.7
+		var p := at + Vector3(e["x"], h / 2.0, e["y"])
+		match int(e["z"]):
+			0: items.append([Transform3D(Basis.from_scale(Vector3(1.0, h, WALL_T)), p + Vector3(0.5, 0, 0)), col])
+			1: items.append([Transform3D(Basis.from_scale(Vector3(WALL_T, h, 1.0)), p + Vector3(0, 0, 0.5)), col])
+			_: items.append([Transform3D(Basis(Vector3.UP, -PI / 4.0 if int(e["z"]) == 2 else PI / 4.0) * Basis.from_scale(Vector3(sqrt(2.0), h, WALL_T)), p + Vector3(0.5, 0, 0.5)), col])
+	for o in gv.preview_kit["objects"]:
+		if Catalog.mount(o["type"]) != "floor":
+			continue
+		var xf := Transform3D(Basis(Vector3.UP, -deg_to_rad(o["rot"])), at + Vector3(o["cx"], 0.1, o["cy"]))
+		for part in Models.parts(o["type"]):
+			items.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), Color(1, 1, 1, 0.4) if gv.preview_kit_ok else col])
 
 
 func _ghost_material(c: Color) -> Material:
@@ -2349,12 +2838,17 @@ func set_time(h: float) -> void:
 	# luzes acesas + sombra do sol geram chuvisco em placas Intel antigas: quando as luzes
 	# acendem o sol já está quase sumindo, então a sombra dele sai
 	light.shadow_enabled = shadows and lamp_level <= 0.0
-	if _mats.has("glow"):
-		(_mats["glow"] as StandardMaterial3D).emission_energy_multiplier = lamp_level * 1.3
+	for k in _mats:
+		if k.begins_with("ceil/") and k.ends_with("false"):
+			(_mats[k] as StandardMaterial3D).emission_energy_multiplier = CEIL_GLOW * (1.0 - lamp_level)
+		if k == "glow" or k.begins_with("glow:"):
+			var f := float(k.get_slice(":", 2)) if ":" in k else 1.0
+			(_mats[k] as StandardMaterial3D).emission_energy_multiplier = lamp_level * 1.3 * f
 	if _cloud_mat != null: # nuvens: brancas de dia, rosadas no pôr do sol, cinza-azuladas à noite
 		_cloud_mat.albedo_color = Color(0.2, 0.23, 0.32).lerp(Color.WHITE, day).lerp(Color(1.0, 0.72, 0.62), low * 0.6)
 		_cloud_mat.emission = _cloud_mat.albedo_color
 		_cloud_mat.emission_energy_multiplier = lerpf(0.15, 0.75, day)
+	_apply_weather(day)
 	_update_lamps()
 
 
@@ -2556,7 +3050,7 @@ func _animate_environment(dt: float) -> void:
 		_bird_timer -= dt
 		if _bird_timer <= 0.0:
 			_bird_timer = _env_rng.randf_range(18.0, 40.0)
-			if lamp_level < 0.5:
+			if lamp_level < 0.5 and not weather in ["chuva", "neve"]:
 				_spawn_birds()
 	var t := Time.get_ticks_msec() / 1000.0
 	for i in range(_birds.size() - 1, -1, -1):

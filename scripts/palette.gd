@@ -1,8 +1,11 @@
 class_name Palette
 extends Control
-## Interface: menu em cascata no canto superior esquerdo + barra inferior com abas
-## (estilo The Sims). Só emite sinais; não mexe nos dados.
-## O visual (cores, cantos, cartões) fica todo em _make_theme().
+## Interface do jogo. Cada canto tem um papel só:
+##   em cima à esquerda: menu e desfazer/refazer   em cima à direita: hora, estação, foto, som, ajuda
+##   esquerda: ferramentas                         direita: andares e o que aparece
+##   embaixo: catálogo (abas > categorias > itens) e, logo acima dele, o cartão do item escolhido
+##   em cima no meio: recados que somem sozinhos
+## Só emite sinais; não mexe nos dados. Cores e formas ficam em UiTheme, desenhos em UiIcons.
 
 signal tool_selected(kind: String, id: String)
 signal tool_deselected()
@@ -13,118 +16,589 @@ signal level_selected(level: int)
 signal roofs_toggled(on: bool)
 signal walls_cycled()
 signal sound_toggled(muted: bool)
-signal wall_height_cycled()
+signal wall_height_picked(i: int)
 signal paint_part_changed(part: String)
+## Pintar móvel / Luzes: cor fora das amostras, escolhida no seletor.
+signal custom_color(hex: String)
+signal light_power(power: float)
+signal climate_changed(season: String, weather: String)
+signal photo_pressed()
+signal kit_delete(id: String)
+signal rotate_pressed()
+## Ferramenta Mover: "item", "room" ou "wall"; e o que fazer com os móveis selecionados.
+signal move_mode_changed(mode: String)
+signal selection_action(what: String)
 ## Ajuste do telhado: "pitch"/"eave" (-1 ou 1), "tex"/"trim" (id), "rot" ou "auto".
 signal roof_option(what: String, value: Variant)
-## Variação de cor escolhida nas amostras (0 = original).
 signal variant_selected(index: int)
 signal action_pressed(action: String)
-## Hora do dia escolhida (0..24), só no 3D.
+## Hora do dia escolhida (0..24).
 signal time_changed(hour: float)
 
-const BAR_HEIGHT := 200
-const MENU_HEIGHT := 32
-const GAP := 10 # distância dos painéis até a borda da tela
+const BAR_HEIGHT := 238 # catálogo aberto
+const BAR_CLOSED := 64  # só a linha das abas
+const GAP := 10         # distância dos painéis até a borda da tela
+const RAIL := 76        # largura das colunas da esquerda e da direita
 
-## Itens do menu em cascata: [id, texto]. "-" é um separador.
+## Menu: [ação, texto, ícone]. "-" é um separador.
 const MENU_ITEMS := [
-	["save", "Salvar como… (Ctrl+S)"], ["load", "Carregar… (Ctrl+O)"], ["-", ""],
-	["undo", "Desfazer (Ctrl+Z)"], ["redo", "Refazer (Ctrl+Y)"], ["rotate", "Girar móvel (R)"],
-	["-", ""], ["clear", "Limpar tudo"], ["-", ""], ["start", "Menu inicial"],
+	["save", "Salvar   Ctrl+S", "save"], ["load", "Minhas casas   Ctrl+O", "folder"], ["-", "", ""],
+	["clear", "Limpar o terreno", "trash"], ["-", "", ""], ["start", "Menu inicial", "home"],
 ]
-
-## Ícone de cada aba e de cada categoria: a miniatura 3D de um item que a representa
-## (aparece junto com as miniaturas dos botões). "tipo:id".
-const TAB_ICONS := {"Estrutura": "wall:door", "Pintura": "paint:tijolo", "Chão": "ground:grama", "Pisos": "floor:madeira",
-	"Móveis": "object:poltrona", "Ferramentas": "move:all"}
-const CAT_ICONS := {
-	"floor/interna": "floor:taco", "floor/externa": "floor:deck",
-	"sala": "object:sofa", "cozinha": "object:fogao", "quarto": "object:cama", "banheiro": "object:banheira",
-	"externa": "object:arvore", "piscina": "object:boia_flamingo", "lazer": "object:fliperama",
-	"jardim": "object:planta", "pets": "object:casinha_cachorro",
-	"bar": "object:jukebox", "restaurante": "object:mesa_redonda", "escola": "object:carteira_escolar", "escritorio": "object:cadeira_escritorio", "garagem": "object:moto",
-}
-
-# ---------- Cores do tema ----------
-const C_BG := Color(0.106, 0.133, 0.192, 0.95)   # fundo dos painéis
-const C_EDGE := Color(1, 1, 1, 0.07)             # contorno fininho dos painéis
-const C_CARD := Color(0.165, 0.204, 0.282)       # cartão de item
-const C_CARD_HOVER := Color(0.215, 0.267, 0.365)
-const C_ACCENT := Color(0.255, 0.6, 1.0)         # azul de destaque
-const C_ACCENT_DARK := Color(0.16, 0.36, 0.66)
-const C_TEXT := Color(0.94, 0.96, 0.99)
-const C_TEXT_DIM := Color(0.62, 0.68, 0.78)
+## Ferramentas da coluna da esquerda: [tipo, nome, texto do botão, dica].
+const TOOLS := [
+	["move", "Mover", "Mover", "Mover móveis, cômodos e paredes (H)"],
+	["pick", "Conta-gotas", "Copiar", "Conta-gotas: pega um item igual ao que você clicar (I)"],
+	["tint", "Pintar móvel", "Pintar", "Pintar partes de um móvel (K)"],
+	["lamp", "Luzes", "Luzes", "Cor e força das luzes (L)"],
+	["erase", "Demolir", "Demolir", "Demolir (J)"],
+]
+const TABS := [["Construir", "build"], ["Pintura", "paint"], ["Chão", "ground"], ["Pisos", "floor"], ["Móveis", "sofa"], ["Cômodos", "rooms"]]
+const HELP := [
+	["Câmera", [["Botão do meio", "girar"], ["Shift + meio", "mover"], ["Roda", "aproximar"], ["W A S D", "andar"], ["Q  E", "girar"], ["Home", "centralizar"]]],
+	["Construir", [["Botão direito", "apagar"], ["R", "girar"], ["9  0", "altura, tamanho"], ["Alt", "colocar livre"], ["Shift + clique", "cômodo inteiro"], ["Esc", "soltar a ferramenta"]]],
+	["Mover", [["Arrastar no vazio", "selecionar vários"], ["Shift + clique", "pôr ou tirar da seleção"], ["Ctrl + arrastar", "copiar"], ["H de novo", "móvel, cômodo ou parede"], ["Delete", "jogar fora"]]],
+	["Ver", [["PgUp  PgDn", "trocar de andar"], ["T", "telhado"], ["P", "paredes"], ["U", "altura das paredes novas"], ["Tab", "esconder o catálogo"], ["F", "modo foto"]]],
+	["Ferramentas", [["H", "mover"], ["I", "conta-gotas"], ["K", "pintar móvel"], ["L", "luzes"], ["J", "demolir"], ["Ctrl+Z", "desfazer"]]],
+]
+const SEASON_ICONS := {"primavera": "flower", "verao": "sun", "outono": "leaf", "inverno": "snow"}
+const WEATHER_ICONS := {"limpo": "sun", "nublado": "cloud", "chuva": "rain", "neve": "snow", "neblina": "fog"}
 
 var _group := ButtonGroup.new()
-
-
-func _init() -> void:
-	_group.allow_unpress = true # permite ficar sem ferramenta selecionada
-var _status: Label
-var _rect_switch: Control # interruptor Individual | Área | Cômodo (piso, chão e demolir)
-var _switch_buttons: Array = [] # um botão por modo, na ordem de PAINT_MODES
-const PAINT_MODES := [["single", "▪ Individual", "Pinta/apaga célula a célula"],
-	["area", "▦ Área", "Arraste de um canto ao outro"],
-	["room", "▣ Cômodo", "Um clique preenche o cômodo inteiro (o espaço fechado por paredes)"]]
-var _tabs: TabContainer
-var _level_pick: OptionButton # andar em edição: porão, térreo, 1º, 2º, 3º
-var _roof_btn: Button
-var _walls_btn: Button # modo das paredes no 3D (altas / recortadas / baixas)
-var _sound_btn: Button
-var _height_btn: Button # altura das paredes do andar ativo
-var _part_panel: PanelContainer # pintura: parede inteira / metade de cima / metade de baixo
 var _muting := false # atualizando os botões por código: não reenvia o sinal
-var _swatch_panel: PanelContainer # amostras de cor do item escolhido (estilo The Sims)
+
+# cartão do item escolhido
+var _opts: PanelContainer
+var _opts_row: HBoxContainer
+var _opts_icon: TextureRect
+var _opts_title: Label
+var _opts_key := ""
+var _variant_label: Label
+var _tip: RichTextLabel
+var _tip_text := ""
 var _swatch_row: HBoxContainer
-var _swatch_title: Label
 var _last_variant := {} # "tipo:id" -> última variação escolhida
-var _paint_modes: Array = [] # modos que a ferramenta atual aceita (vazio = sem interruptor)
-var _in_3d := false
-var _buttons := {}    # "tipo:id" -> botões (um item pode aparecer em mais de uma sub-aba)
+var _rect_switch: Control # interruptor Individual | Área | Cômodo
+var _switch_buttons: Array = [] # um botão por modo, na ordem de PAINT_MODES
+const PAINT_MODES := [["single", "Individual", "Pinta/apaga célula a célula"],
+	["area", "Área", "Arraste de um canto ao outro"],
+	["room", "Cômodo", "Um clique preenche o cômodo inteiro (o espaço fechado por paredes)"]]
+const PAINT_PARTS := [["full", "Parede inteira", "Pinta o lado todo (tira a metade de baixo diferente)"],
+	["top", "Metade de cima", "Pinta só acima do friso"], ["bottom", "Metade de baixo", "Pinta só abaixo do friso (meia parede)"]]
+var _part_panel: Control
+var _height_panel: Control # altura das paredes novas
+var _height_btns: Array = []
+
+# catálogo
+var _bar: PanelContainer
+var _tabs: TabContainer
+var _tab_btns: Array = []
+var _fold_btn: Button
+var _folded := false
+var _buttons := {}    # "tipo:id" -> botões (um item pode aparecer em mais de uma categoria)
 var _requests: Array = [] # [tipo, id] únicos, para gerar as miniaturas
-var _names := {}      # "tipo:id" -> nome (para o título das amostras)
-var _icon_targets := {} # "tipo:id" -> botões de categoria / [abas, índice] que usam essa miniatura
-var _bar: Control    # barra inferior
-var _hint: Control   # dicas de câmera (só no 3D)
-var _time_panel: PanelContainer # relógio: hora do dia (só no 3D)
+var _names := {}      # "tipo:id" -> nome
+
+# cantos da tela
+var _status: Label # recado do topo
+var _toast: PanelContainer
+var _toast_tween: Tween
+var _level_btns := {} # andar -> botão
+var _roof_btn: Button
+var _walls_btn: Button # modo das paredes (altas / recortadas / baixas)
+var _sound_btn: Button
+var _sound_on := true
+var _drag_from := Vector2.INF # onde o arrasto na casa começou
+var _pops: Array = [] # painéis que abrem de um botão: [botão, painel]
+
+# hora, estação e tempo
+var _sky_btn: Button
 var _time_slider: HSlider
 var _time_label: Label
 var _time_play: Button
+var _season := "verao"
+var _weather := "limpo"
+var _season_btns := {}
+var _weather_btns := {}
 
 # ---------- Busca no catálogo ----------
 ## Nomes das cores do filtro (a cor de cada variação cai numa delas, ver _color_class).
 const COLOR_NAMES := ["Branco", "Cinza", "Preto", "Bege", "Marrom", "Vermelho", "Laranja", "Amarelo", "Verde", "Azul", "Roxo", "Rosa"]
 const COLOR_SWATCH := ["f4f1ea", "8d939b", "2b2b2e", "e0cfa8", "7a5230", "c0392b", "e67e22", "f1c40f", "27ae60", "2e86c1", "8e44ad", "e88bb0"]
-const KIND_WORDS := {"wall": "estrutura", "roof": "telhado estrutura", "paint": "pintura parede", "trim": "acabamento pintura parede", "ground": "chao terreno",
-	"floor": "piso", "object": "movel", "move": "ferramenta", "pick": "ferramenta", "erase": "ferramenta", "found": "estrutura casa elevada", "plat": "estrutura desnivel",
-	"terrain": "terreno relevo morro chao altura casa", "lake": "agua lago chao"}
+const KIND_WORDS := {"wall": "estrutura", "roof": "telhado estrutura", "paint": "pintura parede", "ceil": "teto forro pintura", "trim": "acabamento pintura parede", "ground": "chao terreno",
+	"floor": "piso", "object": "movel", "kit": "comodo pronto", "found": "estrutura casa elevada", "plat": "estrutura desnivel",
+	"lake": "agua lago chao"}
 var _items: Array = []       # tudo o que tem cartão: {kind, id, name, text, colors, cats}
 var _item_keys := {}         # "tipo:id" -> true (cada item entra uma vez só)
-var _icons := {}             # "tipo:id" -> miniatura pronta (para os cartões da busca)
+var _icons := {}             # "tipo:id" -> miniatura pronta
 var _search_edit: LineEdit
-var _search_color: OptionButton
+var _search_color := -1      # índice em COLOR_NAMES, -1 = todas
+var _color_btns: Array = []
 var _search_room: OptionButton
 var _search_style: OptionButton
-var _search_tab := -1        # índice da aba (escondida) com os resultados
+var _filter_btn: Button
+var _search_tab := -1        # página com os resultados
 var _search_row: HBoxContainer
+var _search_count: Label
 var _search_cards: Array = [] # [chave, botão] dos cartões da busca (saem de _buttons ao limpar)
 var _tab_before_search := 0
 
 
+func _init() -> void:
+	_group.allow_unpress = true # permite ficar sem ferramenta selecionada
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE # cliques passam para a grade
-	theme = _make_theme()
-	_build_top_menu()
-	_build_swatches() # antes da barra: o primeiro botão já nasce marcado
-	_build_bottom_bar()
-	_build_hint()
-	_build_time_panel()
-	_build_search()
-	_build_part_switch()
-	_build_roof_panel()
+	mouse_filter = Control.MOUSE_FILTER_IGNORE # cliques passam para o terreno
+	theme = UiTheme.build()
+	_build_top_left()
+	_build_top_right()
+	_build_tools()
+	_build_view()
+	_build_options()
+	_build_catalog()
+	_build_filters()
+	_build_toast()
 	set_process(false)
+
+
+# ---------- Peças comuns ----------
+
+## Painel com uma fila dentro; devolve a fila. `preset` prende num canto da tela.
+func _panel(preset: LayoutPreset, at: Vector2, vertical := false, kind := "Pill") -> BoxContainer:
+	var p := PanelContainer.new()
+	p.theme_type_variation = kind
+	add_child(p)
+	p.set_anchors_preset(preset)
+	p.offset_left = at.x
+	p.offset_right = at.x
+	p.offset_top = at.y
+	p.offset_bottom = at.y
+	if p.anchor_left == 1.0:
+		p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	if p.anchor_top == 1.0:
+		p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var box: BoxContainer = VBoxContainer.new() if vertical else HBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	p.add_child(box)
+	return box
+
+
+func _btn(parent: Control, text: String, icon: String, tip: String, kind: String, act := Callable(), size := 20) -> Button:
+	var b := Button.new()
+	b.text = text
+	if icon != "":
+		b.icon = UiIcons.tex(icon, size)
+	b.tooltip_text = tip
+	b.theme_type_variation = kind
+	b.focus_mode = Control.FOCUS_NONE
+	if act.is_valid():
+		b.pressed.connect(act)
+	parent.add_child(b)
+	return b
+
+
+## Interruptor com um escolhido por vez. options = [[valor, texto, dica]]. Devolve [painel, botões].
+func _segment(parent: Control, options: Array, picked: Callable) -> Array:
+	var track := PanelContainer.new()
+	track.theme_type_variation = "SegTrack"
+	parent.add_child(track)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 2)
+	track.add_child(hb)
+	var group := ButtonGroup.new()
+	var out: Array = []
+	for o in options:
+		var b := _btn(hb, o[1], "", o[2], "SegButton")
+		b.toggle_mode = true
+		b.button_group = group
+		b.toggled.connect(func(on): if on and not _muting: picked.call(o[0]))
+		out.append(b)
+	_mark(out, 0)
+	return [track, out]
+
+
+## Marca um botão da lista sem avisar ninguém.
+func _mark(list: Array, i: int) -> void:
+	for k in list.size():
+		list[k].set_pressed_no_signal(k == i)
+
+
+## Liga um botão a um painel que abre e fecha; clicar fora fecha.
+func _popover(b: Button, p: Control) -> void:
+	p.visible = false
+	_pops.append([b, p])
+	b.pressed.connect(func():
+		var show_it := not p.visible
+		_close_pops()
+		p.visible = show_it
+		p.move_to_front())
+
+
+func _close_pops() -> void:
+	for x in _pops:
+		x[1].visible = false
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		for x in _pops:
+			if x[1].visible and not x[1].get_global_rect().has_point(event.position) and not x[0].get_global_rect().has_point(event.position):
+				x[1].visible = false
+		_drag_from = event.position if get_viewport().gui_get_hovered_control() == null else Vector2.INF
+	elif event is InputEventMouseMotion and event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT) != 0:
+		if _opts.visible and _drag_from != Vector2.INF and event.position.distance_to(_drag_from) > 10.0:
+			_opts.visible = false # arrastando na casa: o cartão sai da frente e volta ao soltar
+	elif event is InputEventMouseButton and not event.pressed:
+		_drag_from = Vector2.INF
+		_opts.visible = _group.get_pressed_button() != null
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event.pressed and not event.echo and event.keycode == KEY_TAB and is_visible_in_tree():
+		set_folded(not _folded)
+		get_viewport().set_input_as_handled()
+
+
+func _small(parent: Control, text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.theme_type_variation = "StatusLabel"
+	parent.add_child(l)
+	return l
+
+
+func _heading(parent: Control, text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.theme_type_variation = "TitleLabel"
+	parent.add_child(l)
+	return l
+
+
+# ---------- Em cima à esquerda: menu, desfazer e refazer ----------
+
+func _build_top_left() -> void:
+	var hb := _panel(PRESET_TOP_LEFT, Vector2(GAP, GAP))
+	var mb := MenuButton.new()
+	mb.text = "Menu"
+	mb.icon = UiIcons.tex("menu")
+	mb.flat = false
+	mb.theme_type_variation = "GhostButton"
+	hb.add_child(mb)
+	var popup := mb.get_popup()
+	for i in MENU_ITEMS.size():
+		var it: Array = MENU_ITEMS[i]
+		if it[0] == "-":
+			popup.add_separator()
+		else:
+			popup.add_icon_item(UiIcons.tex(it[2], 18), it[1], i)
+			popup.set_item_icon_modulate(popup.item_count - 1, UiTheme.ACCENT)
+	popup.id_pressed.connect(func(i: int): action_pressed.emit(MENU_ITEMS[i][0]))
+	hb.add_child(VSeparator.new())
+	_btn(hb, "", "undo", "Desfazer (Ctrl+Z)", "RoundButton", func(): action_pressed.emit("undo"))
+	_btn(hb, "", "redo", "Refazer (Ctrl+Y)", "RoundButton", func(): action_pressed.emit("redo"))
+
+
+# ---------- Em cima à direita: hora, estação, tempo, foto, som e ajuda ----------
+
+func _build_top_right() -> void:
+	var hb := _panel(PRESET_TOP_RIGHT, Vector2(-GAP, GAP))
+	_sky_btn = _btn(hb, "", "sun", "Hora do dia, estação e tempo", "GhostButton")
+	_sky_btn.custom_minimum_size.x = 158
+	_sky_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	hb.add_child(VSeparator.new())
+	_btn(hb, "Foto", "camera", "Modo foto (F)", "GhostButton", func(): photo_pressed.emit())
+	_sound_btn = _btn(hb, "", "sound", "Ligar ou desligar os sons (M)", "RoundButton", func(): sound_toggled.emit(_sound_on))
+	var help_btn := _btn(hb, "", "help", "Atalhos e ajuda", "RoundButton")
+	_build_sky()
+	_build_help(help_btn)
+
+
+func _build_sky() -> void:
+	var col := _panel(PRESET_TOP_RIGHT, Vector2(-GAP, 70), true, "PanelContainer")
+	col.add_theme_constant_override("separation", 8)
+	_popover(_sky_btn, col.get_parent())
+	var head := HBoxContainer.new()
+	col.add_child(head)
+	_heading(head, "Hora do dia").size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_time_label = _heading(head, "")
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	col.add_child(hb)
+	_time_slider = HSlider.new()
+	_time_slider.max_value = 24.0
+	_time_slider.step = 0.0
+	_time_slider.focus_mode = Control.FOCUS_NONE # setas/WASD continuam movendo a câmera
+	_time_slider.custom_minimum_size = Vector2(270, 24)
+	_time_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_time_slider.tooltip_text = "Arraste para mudar a posição do sol. À noite as luzes acendem"
+	hb.add_child(_time_slider)
+	_time_play = _btn(hb, "", "play", "Deixar o tempo passar (1 hora a cada 2 segundos)", "RoundButton")
+	_time_play.toggle_mode = true
+	_time_play.toggled.connect(func(on: bool):
+		_time_play.icon = UiIcons.tex("pause" if on else "play")
+		set_process(on))
+	for part in [["Estação", Catalog.SEASONS, SEASON_ICONS, _season_btns], ["Tempo", Catalog.WEATHERS, WEATHER_ICONS, _weather_btns]]:
+		_heading(col, part[0])
+		var grid := GridContainer.new()
+		grid.columns = 2 if part[1].size() == 4 else 3
+		col.add_child(grid)
+		var group := ButtonGroup.new()
+		for it in part[1]:
+			var b := _btn(grid, it[1], part[2][it[0]], "", "ChipButton", Callable(), 18)
+			b.toggle_mode = true
+			b.button_group = group
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.custom_minimum_size.y = 32
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			part[3][it[0]] = b
+			b.pressed.connect(func():
+				if part[3] == _season_btns:
+					_season = it[0]
+				else:
+					_weather = it[0]
+				_show_sky()
+				climate_changed.emit(_season, _weather))
+	_time_slider.value_changed.connect(_on_time_slider)
+	_time_slider.value = 13.0
+
+
+func show_climate(season: String, weather: String) -> void:
+	_season = season
+	_weather = weather
+	_show_sky()
+
+
+func _show_sky() -> void:
+	_mark(_season_btns.values(), _season_btns.keys().find(_season))
+	_mark(_weather_btns.values(), _weather_btns.keys().find(_weather))
+	var h := int(_time_slider.value) % 24
+	var clock := "%02d:%02d" % [h, int(fposmod(_time_slider.value, 1.0) * 60.0)]
+	_time_label.text = clock
+	_sky_btn.text = "%s · %s" % [clock, _season_btns[_season].text]
+	_sky_btn.icon = UiIcons.tex(WEATHER_ICONS[_weather] if _weather != "limpo" else ("sun" if h >= 6 and h < 18 else "moon"))
+
+
+func _on_time_slider(v: float) -> void:
+	_show_sky()
+	time_changed.emit(v)
+
+
+func _process(dt: float) -> void: # tempo passando (botão de tocar)
+	_time_slider.set_value_no_signal(fmod(_time_slider.value + dt * 0.5, 24.0))
+	_on_time_slider(_time_slider.value)
+
+
+## Mostra se o som está ligado.
+func show_sound(on: bool) -> void:
+	_sound_on = on
+	_sound_btn.icon = UiIcons.tex("sound" if on else "mute")
+
+
+func _build_help(b: Button) -> void:
+	var col := _panel(PRESET_TOP_RIGHT, Vector2(-GAP, 70), true, "PanelContainer")
+	_popover(b, col.get_parent())
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 28)
+	grid.add_theme_constant_override("v_separation", 14)
+	col.add_child(grid)
+	for part in HELP:
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 2)
+		grid.add_child(v)
+		_heading(v, part[0])
+		for k in part[1]:
+			var line := HBoxContainer.new()
+			v.add_child(line)
+			var key := Label.new()
+			key.text = k[0]
+			key.custom_minimum_size.x = 122
+			key.add_theme_color_override("font_color", UiTheme.ACCENT.darkened(0.12))
+			line.add_child(key)
+			_small(line, k[1])
+
+
+# ---------- Esquerda: ferramentas ----------
+
+func _build_tools() -> void:
+	var col := _panel(PRESET_TOP_LEFT, Vector2(GAP, 70), true)
+	col.add_theme_constant_override("separation", 2)
+	for t in TOOLS:
+		var b := _btn(col, t[2], t[0], t[3], "RailButton", Callable(), 24)
+		_stack_icon(b)
+		_wire(b, t[0], "all", t[1])
+
+
+func _stack_icon(b: Button) -> void:
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.custom_minimum_size = Vector2(RAIL - 14, 50)
+
+
+# ---------- Direita: andares e o que aparece ----------
+
+func _build_view() -> void:
+	var col := _panel(PRESET_TOP_RIGHT, Vector2(-GAP, 70), true)
+	var l := _small(col, "Andar")
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var track := PanelContainer.new()
+	track.theme_type_variation = "SegTrack"
+	col.add_child(track)
+	var floors := VBoxContainer.new()
+	floors.add_theme_constant_override("separation", 1)
+	track.add_child(floors)
+	var group := ButtonGroup.new()
+	for i in range(BuildData.MAX_LEVEL, BuildData.MIN_EDIT - 1, -1): # o de cima fica em cima
+		var b := _btn(floors, "Térreo" if i == 0 else "%dº" % i, "", BuildData.level_name(i) + "  (PgUp sobe, PgDn desce)", "SegButton")
+		b.toggle_mode = true
+		b.button_group = group
+		b.custom_minimum_size = Vector2(RAIL - 20, 27)
+		for st in ["normal", "hover", "pressed", "hover_pressed"]:
+			var sb: StyleBox = theme.get_stylebox(st, "SegButton").duplicate()
+			sb.content_margin_left = 2
+			sb.content_margin_right = 2
+			b.add_theme_stylebox_override(st, sb)
+		b.toggled.connect(func(on): if on and not _muting: level_selected.emit(i))
+		_level_btns[i] = b
+	_roof_btn = _btn(col, "Telhado", "roof", "Mostrar ou esconder os telhados (T)", "ChipButton", Callable(), 24)
+	_roof_btn.toggle_mode = true
+	_roof_btn.toggled.connect(func(on): if not _muting: roofs_toggled.emit(on))
+	_walls_btn = _btn(col, "Paredes", "walls_1", "", "ChipButton", func(): walls_cycled.emit(), 24)
+	for b in [_roof_btn, _walls_btn]:
+		_stack_icon(b)
+		b.add_theme_font_size_override("font_size", 11)
+		b.add_theme_constant_override("h_separation", 1)
+	show_level(0, true)
+
+
+## Mostra o andar ativo e se o telhado está visível (sem disparar sinais).
+func show_level(level: int, roofs_on: bool) -> void:
+	_muting = true
+	_level_btns[clampi(level, BuildData.MIN_EDIT, BuildData.MAX_LEVEL)].button_pressed = true
+	_roof_btn.button_pressed = roofs_on
+	_muting = false
+
+
+## Mostra no botão o modo das paredes (índice de View3D.WALL_MODE_NAMES).
+func show_walls(mode: int) -> void:
+	_walls_btn.icon = UiIcons.tex("walls_%d" % mode, 24)
+	_walls_btn.tooltip_text = "Paredes: %s. Clique para trocar (P)" % View3D.WALL_MODE_NAMES[mode].to_lower()
+
+
+# ---------- Recados ----------
+
+func _build_toast() -> void:
+	_toast = PanelContainer.new()
+	_toast.theme_type_variation = "Toast"
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.visible = false
+	add_child(_toast)
+	_toast.set_anchors_preset(PRESET_CENTER_TOP)
+	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_status = Label.new()
+	_status.theme_type_variation = "ToastLabel"
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_toast.add_child(_status)
+
+
+## Recado no topo da tela; some sozinho.
+func set_status(text: String) -> void:
+	_status.text = text
+	var f := _status.get_theme_font("font")
+	_status.custom_minimum_size.x = minf(f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 4.0, 500.0)
+	_toast.offset_left = -30 # o meio do espaço livre entre os dois painéis de cima
+	_toast.offset_right = -30
+	_toast.offset_top = GAP + 4
+	_toast.offset_bottom = GAP + 4
+	_toast.visible = true
+	_toast.modulate.a = 1.0
+	if _toast_tween != null:
+		_toast_tween.kill()
+	_toast_tween = create_tween()
+	_toast_tween.tween_interval(2.5 + text.length() * 0.04)
+	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.5)
+	_toast_tween.tween_callback(_toast.hide)
+
+
+# ---------- Cartão do item escolhido ----------
+
+func _build_options() -> void:
+	var col := _panel(PRESET_BOTTOM_LEFT, Vector2(GAP + RAIL + GAP, 0), true, "PanelContainer")
+	col.add_theme_constant_override("separation", 8)
+	_opts = col.get_parent()
+	_opts.visible = false
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	col.add_child(head)
+	_opts_icon = TextureRect.new()
+	_opts_icon.custom_minimum_size = Vector2(34, 34)
+	_opts_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_opts_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	head.add_child(_opts_icon)
+	_opts_title = _heading(head, "")
+	_swatch_row = HBoxContainer.new()
+	_swatch_row.add_theme_constant_override("separation", 6)
+	head.add_child(_swatch_row)
+	_variant_label = _small(head, "")
+	_variant_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn(head, "", "close", "Soltar (Esc)", "RoundButton", clear_selection, 16)
+
+	_opts_row = HBoxContainer.new()
+	_opts_row.add_theme_constant_override("separation", 12)
+	col.add_child(_opts_row)
+	var sw := _segment(_opts_row, PAINT_MODES, func(m): paint_mode_changed.emit(m))
+	_rect_switch = sw[0]
+	_switch_buttons = sw[1]
+	_part_panel = _segment(_opts_row, PAINT_PARTS, func(p): paint_part_changed.emit(p))[0]
+	var hs: Array = []
+	for i in BuildData.WALL_HEIGHT_NAMES.size():
+		hs.append([i, BuildData.WALL_HEIGHT_NAMES[i], "Altura das paredes que você vai construir (U). As prontas não mudam: para mudar uma, trace por cima dela"])
+	_height_panel = _labeled(_opts_row, "Altura")
+	_height_btns = _segment(_height_panel, hs, func(i): wall_height_picked.emit(i))[1]
+	_light_panel = _labeled(_opts_row, "Força")
+	_light_btns = _segment(_light_panel, Catalog.LIGHT_POWERS.map(func(p): return [p[1], p[0], "Força da luz (9 diminui · 0 aumenta)"]), func(p): light_power.emit(p))[1]
+	_mark(_light_btns, 2)
+	_build_kit_panel()
+	_build_move_panel()
+	_build_roof_panel()
+	for c in _opts_row.get_children():
+		c.visible = false
+		c.visibility_changed.connect(_sync_options)
+	_sync_options()
+
+	_tip = RichTextLabel.new()
+	_tip.bbcode_enabled = true
+	_tip.fit_content = true
+	_tip.scroll_active = false
+	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip.custom_minimum_size = Vector2(500, 0)
+	col.add_child(_tip)
+
+
+func _labeled(parent: Control, text: String) -> HBoxContainer:
+	var g := HBoxContainer.new()
+	g.add_theme_constant_override("separation", 6)
+	parent.add_child(g)
+	_small(g, text)
+	return g
+
+
+## A linha de opções só ocupa espaço quando a ferramenta tem alguma.
+func _sync_options() -> void:
+	_opts_row.visible = _opts_row.get_children().any(func(c): return c.visible)
+
+
+## Como usar a ferramenta. O que vem antes do primeiro " · " aparece em destaque.
+func set_tip(text: String) -> void:
+	if text == _tip_text:
+		return
+	_tip_text = text
+	var parts := text.replace("[", "(").split(" · ", true, 1)
+	_tip.text = "[color=#%s][b]%s[/b][/color]%s" % [UiTheme.TEXT.to_html(false), parts[0], (" · " + parts[1]) if parts.size() > 1 else ""]
 
 
 ## Tira a seleção da ferramenta atual.
@@ -137,127 +611,51 @@ func clear_selection() -> void:
 # Ao trocar de botão o antigo desliga antes do novo ligar; só avisa se nada ficou marcado.
 func _check_deselected() -> void:
 	if _group.get_pressed_button() == null:
-		_swatch_panel.hide()
+		_opts.visible = false
 		tool_deselected.emit()
 
 
-func _build_hint() -> void:
-	var pill := PanelContainer.new()
-	pill.theme_type_variation = "Pill"
-	pill.visible = false
-	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(pill)
-	var lbl := Label.new()
-	lbl.text = "Botão do meio (ou Alt+arrastar): girar · Shift+botão do meio: mover · roda: zoom · WASD: andar · Q/E: girar · P: paredes"
-	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", C_TEXT_DIM)
-	pill.add_child(lbl)
-	pill.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	pill.position.y = 54 # abaixo da barra de cima (menu, andares, telhado)
-	_hint = pill
+## Liga o botão de um item ou ferramenta ao resto da interface.
+func _wire(b: Button, kind: String, id: String, name: String) -> void:
+	var key := kind + ":" + id
+	b.toggle_mode = true
+	b.button_group = _group
+	_names[key] = name
+	if not _buttons.has(key):
+		_buttons[key] = []
+	_buttons[key].append(b)
+	b.toggled.connect(func(on):
+		if on:
+			tool_selected.emit(kind, id)
+			_show_item(kind, id)
+		else:
+			_check_deselected.call_deferred())
 
 
-## No 3D a barra de construção continua; só aparecem as dicas de câmera no topo.
-func set_3d_mode(on: bool) -> void:
-	_in_3d = on
-	_update_rect_visibility()
-	_hint.visible = on
-	_time_panel.visible = on
-	_walls_btn.visible = on
-	set_process(on and _time_play.button_pressed)
+func _show_item(kind: String, id: String) -> void:
+	_opts_key = kind + ":" + id
+	_opts_title.text = _names[_opts_key]
+	_opts.visible = true
+	_height_panel.visible = kind == "room" or (kind == "wall" and BuildData.uses_height(id))
+	_show_opts_icon()
+	_show_swatches(kind, id)
 
 
-# ---------- Hora do dia ----------
-
-func _build_time_panel() -> void:
-	_time_panel = PanelContainer.new()
-	_time_panel.theme_type_variation = "Pill"
-	_time_panel.visible = false
-	add_child(_time_panel)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 10)
-	_time_panel.add_child(hb)
-	_time_label = Label.new()
-	_time_label.custom_minimum_size.x = 92
-	_time_label.add_theme_font_size_override("font_size", 15)
-	hb.add_child(_time_label)
-	_time_slider = HSlider.new()
-	_time_slider.min_value = 0.0
-	_time_slider.max_value = 24.0
-	_time_slider.step = 0.0
-	_time_slider.focus_mode = Control.FOCUS_NONE # setas/WASD continuam movendo a câmera
-	_time_slider.custom_minimum_size = Vector2(220, 24)
-	_time_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_time_slider.tooltip_text = "Hora do dia: arraste para mudar a posição do sol (à noite aparece a lua e as luzes acendem)"
-	hb.add_child(_time_slider)
-	_time_play = Button.new()
-	_time_play.text = "▶"
-	_time_play.toggle_mode = true
-	_time_play.focus_mode = Control.FOCUS_NONE
-	_time_play.theme_type_variation = "RoundButton"
-	_time_play.custom_minimum_size = Vector2(32, 32)
-	_time_play.tooltip_text = "Deixar o tempo passar (1 hora a cada 2 segundos)"
-	_time_play.toggled.connect(func(on: bool):
-		_time_play.text = "❚❚" if on else "▶"
-		set_process(on))
-	hb.add_child(_time_play)
-	_time_slider.value_changed.connect(_on_time_slider)
-	_time_slider.value = 13.0
-	_on_time_slider(13.0)
-	_time_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_time_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_time_panel.position = Vector2(1280 - 400 - GAP, 6)
-
-
-func _on_time_slider(v: float) -> void:
-	var h := int(v) % 24
-	var m := int((v - floorf(v)) * 60.0)
-	var icon := "☀" if h >= 6 and h < 18 else "☾"
-	_time_label.text = "%s  %02d:%02d" % [icon, h, m]
-	time_changed.emit(v)
-
-
-func set_time_of_day(h: float) -> void:
-	_time_slider.value = h
-
-
-func _process(dt: float) -> void: # tempo passando (botão ▶)
-	var v := _time_slider.value + dt * 0.5
-	if v >= 24.0:
-		v -= 24.0
-	_time_slider.set_value_no_signal(v)
-	_on_time_slider(v)
+func _show_opts_icon() -> void:
+	var kind := _opts_key.get_slice(":", 0)
+	var drawn := UiIcons.PATHS.has(kind) and not kind in ["ground", "floor", "paint"] # ferramenta: o mesmo desenho do botão dela
+	_opts_icon.texture = UiIcons.tex(kind, 30) if drawn else _icons.get(_opts_key)
+	_opts_icon.modulate = UiTheme.ACCENT if drawn else Color.WHITE
 
 
 # ---------- Amostras de cor (variações) ----------
 
-func _build_swatches() -> void:
-	_swatch_panel = PanelContainer.new()
-	_swatch_panel.theme_type_variation = "Pill"
-	_swatch_panel.visible = false
-	add_child(_swatch_panel)
-	_swatch_panel.position = Vector2(GAP, 720 - BAR_HEIGHT - GAP - 52) # logo acima da barra de baixo
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 10)
-	_swatch_panel.add_child(hb)
-	_swatch_title = Label.new()
-	_swatch_title.add_theme_font_size_override("font_size", 13)
-	_swatch_title.add_theme_color_override("font_color", C_TEXT)
-	hb.add_child(_swatch_title)
-	var sep := VSeparator.new()
-	hb.add_child(sep)
-	_swatch_row = HBoxContainer.new()
-	_swatch_row.add_theme_constant_override("separation", 6)
-	hb.add_child(_swatch_row)
-
-
-## Mostra as variações do item escolhido como bolinhas de cor; some se ele não tiver variações.
+## Variações de cor de um item: [[nome, cor, segunda cor]].
 static func _variants_of(kind: String, id: String) -> Array:
 	match kind:
 		"object":
 			return Catalog.variants(id)
-		"floor", "ground", "paint":
+		"floor", "ground", "paint", "ceil":
 			return Catalog.surface_variants(kind, id)
 		"wall":
 			return Catalog.wall_variants(id)
@@ -265,19 +663,23 @@ static func _variants_of(kind: String, id: String) -> Array:
 			return Catalog.roof_variants(id)
 		"trim":
 			return Catalog.V_TRIM
+		"tint":
+			return Catalog.V_TINT
+		"lamp":
+			return Catalog.V_LIGHT
 	return []
 
 
+## As variações do item escolhido, como bolinhas de cor.
 func _show_swatches(kind: String, id: String) -> void:
 	var vs: Array = _variants_of(kind, id)
 	for c in _swatch_row.get_children():
 		_swatch_row.remove_child(c)
 		c.queue_free()
+	_variant_label.text = ""
 	if vs.size() <= 1:
-		_swatch_panel.hide()
 		return
 	var key := kind + ":" + id
-	_swatch_title.text = str(_names.get(key, "Cores"))
 	var group := ButtonGroup.new()
 	var buttons: Array = []
 	for i in vs.size():
@@ -286,6 +688,7 @@ func _show_swatches(kind: String, id: String) -> void:
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(28, 28)
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.tooltip_text = vs[i][0]
 		var base := Color(vs[i][1])
 		b.add_theme_stylebox_override("normal", _swatch_style(base, false, false))
@@ -308,619 +711,146 @@ func _show_swatches(kind: String, id: String) -> void:
 		b.toggled.connect(func(on):
 			if on:
 				_last_variant[key] = i
+				_variant_label.text = vs[i][0]
 				variant_selected.emit(i))
 		_swatch_row.add_child(b)
 		buttons.append(b)
-	_swatch_panel.show()
-	_swatch_panel.reset_size()
+	if kind in ["tint", "lamp"]: # qualquer outra cor
+		var cp := ColorPickerButton.new()
+		cp.custom_minimum_size = Vector2(44, 28)
+		cp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		cp.focus_mode = Control.FOCUS_NONE
+		cp.tooltip_text = "Escolher outra cor"
+		cp.edit_alpha = false
+		cp.color = Color("59b8b0")
+		for sig in [cp.pressed, cp.color_changed]:
+			sig.connect(func(_c = null):
+				_variant_label.text = "Cor escolhida"
+				custom_color.emit(cp.color.to_html(false)))
+		_swatch_row.add_child(cp)
 	buttons[clampi(_last_variant.get(key, 0), 0, buttons.size() - 1)].button_pressed = true
 
 
-## Bolinha de cor: a escolhida ganha um anel branco com um respiro escuro (fica visível em
-## qualquer cor, até no branco).
+## Bolinha de cor: a escolhida ganha um anel terracota com um respiro claro.
 func _swatch_style(c: Color, selected: bool, hover: bool) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = c
-	sb.set_corner_radius_all(14)
-	sb.anti_aliasing = true
+	var sb := UiTheme.flat(c, 14, 2, UiTheme.EDGE.darkened(0.12) if not hover else UiTheme.ACCENT.lightened(0.2))
 	if selected:
 		sb.set_border_width_all(3)
-		sb.border_color = Color.WHITE
-		sb.shadow_color = Color(C_ACCENT, 0.8)
-		sb.shadow_size = 4
-	else:
-		sb.set_border_width_all(2 if hover else 1)
-		sb.border_color = Color(1, 1, 1, 0.6) if hover else Color(0, 0, 0, 0.45)
+		sb.border_color = UiTheme.CARD
+		sb.shadow_color = UiTheme.ACCENT
+		sb.shadow_size = 3
 	return sb
 
 
-## Itens que precisam de miniatura: lista de [tipo, id].
-func icon_requests() -> Array:
-	return _requests
-
-
-## Coloca a miniatura em todos os botões desse item (a faixa de cor some).
-func set_icon(kind: String, id: String, tex: Texture2D) -> void:
-	_icons[kind + ":" + id] = tex
-	for b: Button in _buttons.get(kind + ":" + id, []):
-		b.icon = tex
-		b.get_child(0).hide()
-	for target in _icon_targets.get(kind + ":" + id, []):
-		if target is Button:
-			target.icon = tex
-		else:
-			target[0].set_tab_icon(target[1], tex)
-			_fit_status.call_deferred(target[0]) # o ícone alarga a aba
-
-
-func _add_icon_target(key: String, target: Variant) -> void:
-	if not _icon_targets.has(key):
-		_icon_targets[key] = []
-	_icon_targets[key].append(target)
-
-
-## Interruptor de modos: Individual (célula a célula) | Área (retângulo) | Cômodo (preenche).
-func _make_switch() -> HBoxContainer:
-	var box := HBoxContainer.new()
-	box.add_theme_constant_override("separation", 0)
-	box.visible = false
-	var group := ButtonGroup.new()
-	for i in PAINT_MODES.size():
-		var m: Array = PAINT_MODES[i]
-		var b := Button.new()
-		b.text = m[1]
-		b.tooltip_text = m[2]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(96, 0)
-		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		b.add_theme_color_override("font_color", C_TEXT_DIM)
-		b.add_theme_color_override("font_pressed_color", Color.WHITE)
-		b.add_theme_color_override("font_hover_pressed_color", Color.WHITE)
-		b.toggled.connect(func(on): if on: paint_mode_changed.emit(m[0]))
-		box.add_child(b)
-		_switch_buttons.append(b)
-	_switch_buttons[0].button_pressed = true # começa em "Individual"
-	return box
-
-
-## Arredonda só as pontas do interruptor (os botões visíveis mudam conforme a ferramenta).
-func _style_switch() -> void:
-	var vis: Array = _switch_buttons.filter(func(b): return b.visible)
-	for k in vis.size():
-		var side := 0 if k == 0 else (1 if k == vis.size() - 1 else 2)
-		var b: Button = vis[k]
-		b.add_theme_stylebox_override("normal", _seg_style(side, false, false))
-		b.add_theme_stylebox_override("hover", _seg_style(side, false, true))
-		b.add_theme_stylebox_override("pressed", _seg_style(side, true, false))
-		b.add_theme_stylebox_override("hover_pressed", _seg_style(side, true, true))
-
-
-## Visual de cada metade do interruptor (cantos arredondados só nas pontas).
-func _seg_style(side: int, active: bool, hover: bool) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	if active:
-		sb.bg_color = C_ACCENT if not hover else C_ACCENT.lightened(0.1)
-	else:
-		sb.bg_color = C_CARD if not hover else C_CARD_HOVER
-	var r := 13
-	if side == 0:
-		sb.corner_radius_top_left = r
-		sb.corner_radius_bottom_left = r
-	elif side == 1:
-		sb.corner_radius_top_right = r
-		sb.corner_radius_bottom_right = r
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
-	sb.anti_aliasing = true
-	return sb
-
-
-## Mostra nos botões o andar ativo e se o telhado está visível (sem disparar sinais).
-func show_level(level: int, roofs_on: bool) -> void:
-	_muting = true
-	_level_pick.select(clampi(level, BuildData.MIN_LEVEL, BuildData.MAX_LEVEL) - BuildData.MIN_LEVEL)
-	_roof_btn.button_pressed = roofs_on
-	_muting = false
-
-
-## Mostra no botão a altura das paredes novas (índice de BuildData.WALL_HEIGHTS).
-func show_wall_height(i: int) -> void:
-	_height_btn.text = "Altura: " + BuildData.WALL_HEIGHT_NAMES[i]
-
-
-## Mostra no botão se o som está ligado (sem disparar o sinal).
-func show_sound(on: bool) -> void:
-	_muting = true
-	_sound_btn.button_pressed = on
-	_sound_btn.text = "Som" if on else "Som: mudo"
-	_muting = false
-
-
-## Mostra no botão o modo das paredes (índice de View3D.WALL_MODE_NAMES).
-func show_walls(mode: int) -> void:
-	_walls_btn.text = "Paredes: " + View3D.WALL_MODE_NAMES[mode]
-
+# ---------- Opções de cada ferramenta ----------
 
 ## Quais modos o interruptor mostra (ex.: ["single", "area"]); vazio esconde.
 ## Se o modo marcado não existir na ferramenta nova, volta para "Individual".
 func set_paint_modes(modes: Array) -> void:
-	_paint_modes = modes
+	_rect_switch.visible = not modes.is_empty()
+	var lost := false
 	for i in PAINT_MODES.size():
 		_switch_buttons[i].visible = PAINT_MODES[i][0] in modes
-	_style_switch()
-	var cur := -1
-	for i in _switch_buttons.size():
-		if _switch_buttons[i].button_pressed:
-			cur = i
-	if cur < 0 or not _switch_buttons[cur].visible:
+		lost = lost or (_switch_buttons[i].button_pressed and not _switch_buttons[i].visible)
+	if lost:
 		_switch_buttons[0].button_pressed = true
-	_update_rect_visibility()
 
 
-func _update_rect_visibility() -> void:
-	_rect_switch.visible = not _paint_modes.is_empty()
-
-
-## Escolhe uma ferramenta pelo código (conta-gotas, atalhos): abre a aba e a categoria
-## do botão, marca a cor e seleciona.
-func select_tool(kind: String, id: String, variant := 0) -> void:
-	var key := kind + ":" + id
-	var list: Array = _buttons.get(key, [])
-	if list.is_empty():
-		return
-	var b: Button = list[0]
-	_last_variant[key] = variant
-	if b.has_meta("tab"):
-		_tabs.current_tab = b.get_meta("tab")
-	if b.has_meta("cat"):
-		(b.get_meta("cat") as Button).button_pressed = true
-	if b.button_pressed:
-		b.button_pressed = false # solta e marca de novo para avisar a ferramenta e as cores
-	b.button_pressed = true
-	var scroll := b.get_parent().get_parent() as ScrollContainer
-	if scroll != null:
-		scroll.ensure_control_visible.call_deferred(b)
-
-
-func set_status(text: String) -> void:
-	_status.text = text
-	_status.tooltip_text = text
-	if _tabs != null:
-		_fit_status(_tabs)
-
-
-# ---------- Menu superior esquerdo ----------
-
-func _build_top_menu() -> void:
-	var bar := PanelContainer.new()
-	bar.theme_type_variation = "Pill"
-	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	bar.position = Vector2(GAP, 6)
-	add_child(bar)
-	var mb := MenuButton.new()
-	mb.text = "☰  Menu"
-	mb.flat = false
-	var hb := HBoxContainer.new()
-	bar.add_child(hb)
-	hb.add_child(mb)
-	hb.add_theme_constant_override("separation", 12)
-	# andares: Térreo | 1º andar, e o botão de mostrar o telhado
-	_level_pick = OptionButton.new()
-	_level_pick.focus_mode = Control.FOCUS_NONE
-	_level_pick.tooltip_text = "Andar que você está editando (PgUp sobe, PgDn desce)"
-	for i in range(BuildData.MIN_LEVEL, BuildData.MAX_LEVEL + 1):
-		_level_pick.add_item(BuildData.level_name(i))
-	_level_pick.select(-BuildData.MIN_LEVEL) # térreo
-	_level_pick.item_selected.connect(func(k: int): if not _muting: level_selected.emit(k + BuildData.MIN_LEVEL))
-	hb.add_child(_level_pick)
-	_height_btn = Button.new()
-	_height_btn.tooltip_text = "Altura das paredes que você vai construir: baixas, médias ou altas (U).\nAs que já existem não mudam; para mudar uma, trace por cima dela."
-	_height_btn.focus_mode = Control.FOCUS_NONE
-	_height_btn.pressed.connect(func(): wall_height_cycled.emit())
-	hb.add_child(_height_btn)
-	show_wall_height(1)
-	_roof_btn = Button.new()
-	_roof_btn.text = "Telhado"
-	_roof_btn.tooltip_text = "Mostrar ou esconder os telhados (T)"
-	_roof_btn.toggle_mode = true
-	_roof_btn.button_pressed = true
-	_roof_btn.focus_mode = Control.FOCUS_NONE
-	_roof_btn.toggled.connect(func(on): if not _muting: roofs_toggled.emit(on))
-	hb.add_child(_roof_btn)
-	_walls_btn = Button.new()
-	_walls_btn.tooltip_text = "Paredes no 3D: altas, recortadas ou baixas (P)"
-	_walls_btn.focus_mode = Control.FOCUS_NONE
-	_walls_btn.visible = false # só faz sentido no 3D
-	_walls_btn.pressed.connect(func(): walls_cycled.emit())
-	hb.add_child(_walls_btn)
-	_sound_btn = Button.new()
-	_sound_btn.text = "Som"
-	_sound_btn.tooltip_text = "Ligar ou desligar os sons (M)"
-	_sound_btn.toggle_mode = true
-	_sound_btn.button_pressed = true
-	_sound_btn.focus_mode = Control.FOCUS_NONE
-	_sound_btn.toggled.connect(func(on): if not _muting: sound_toggled.emit(not on))
-	hb.add_child(_sound_btn)
-	_rect_switch = _make_switch()
-	hb.add_child(_rect_switch)
-	var popup := mb.get_popup()
-	for i in MENU_ITEMS.size():
-		var it: Array = MENU_ITEMS[i]
-		if it[0] == "-":
-			popup.add_separator()
-		else:
-			popup.add_item(it[1], i)
-	popup.id_pressed.connect(func(i: int): action_pressed.emit(MENU_ITEMS[i][0]))
-
-
-# ---------- Barra inferior com abas ----------
-
-func _build_bottom_bar() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	panel.offset_top = -BAR_HEIGHT
-	panel.offset_left = GAP
-	panel.offset_right = -GAP
-	panel.offset_bottom = -GAP
-	add_child(panel)
-	_bar = panel
-
-	var inner := Control.new() # sem layout automático: a linha de status fica por cima, à direita
-	panel.add_child(inner)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 0)
-	inner.add_child(col)
-	col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
-	var tabs := TabContainer.new()
-	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col.add_child(tabs)
-
-	# dica/aviso: fica no canto direito, na mesma linha das abas
-	_status = Label.new()
-	_status.theme_type_variation = "StatusLabel"
-	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_status.clip_text = true
-	_status.mouse_filter = Control.MOUSE_FILTER_PASS # mostra a dica inteira ao passar o mouse
-	inner.add_child(_status)
-	inner.resized.connect(func(): _fit_status(tabs))
-
-	_tab(tabs, "Estrutura", [
-		["wall", "wall", "Parede", "4a4f5a"],
-		["room", "wall", "Cômodo", "4a4f5a"],
-		["wall", "door", "Porta", "8a5a2b"],
-		["wall", "door_panel", "Porta almofadada", "6b4a2b"],
-		["wall", "door_glass", "Porta de vidro", "2b2b2e"],
-		["wall", "door_modern", "Porta moderna", "3a3d44"],
-		["wall", "door_barn", "Porta de celeiro", "a8473a"],
-		["wall", "door_arch", "Porta em arco", "8a5a2b"],
-		["wall", "door_linked", "Porta conexa", "8a5a2b"],
-		["wall", "door_opening", "Passagem", "c9c1b3"],
-		["wall", "door_archway", "Arco", "c9c1b3"],
-		["wall", "window", "Janela", "8fd3ff"],
-		["wall", "window_colonial", "Janela colonial", "8fd3ff"],
-		["wall", "window_shutters", "Janela com venezianas", "3d6b4a"],
-		["wall", "window_round", "Janela redonda", "8fd3ff"],
-		["wall", "window_tall", "Porta-janela", "8fd3ff"],
-		["wall", "window_slim", "Janela basculante", "8fd3ff"],
-		["wall", "window_linked", "Janela conexa", "8fd3ff"],
-		["object", "escada", "Escada", "a8794a"],
-		["object", "escada_l", "Escada em L", "a8794a"],
-		["object", "escada_u", "Escada em U", "a8794a"],
-		["object", "escada_larga", "Escada larga", "e8dcc4"],
-		["object", "escada_moderna", "Escada moderna", "c9a574"],
-		["object", "escada_caracol", "Escada caracol", "8d939b"],
-		["object", "coluna", "Coluna quadrada", "f2efe8"],
-		["object", "coluna_redonda", "Coluna redonda", "f2efe8"],
-		["object", "coluna_classica", "Coluna clássica", "f4f1ea"],
-		["object", "coluna_madeira", "Pilar de madeira", "8a5a2b"],
-		["roof", "roof_gable", "Telhado duas águas", "a8473a"],
-		["roof", "roof_gable_side", "Duas águas (de lado)", "a8473a"],
-		["roof", "roof_hip", "Telhado quatro águas", "6b5545"],
-		["roof", "roof_shed", "Meia água", "c06a45"],
-		["roof", "roof_mansard", "Mansarda", "4f5560"],
-		["roof", "roof_curved", "Telhado curvo", "3d5a6b"],
-		["roof", "roof_flat", "Laje", "d6d6d2"],
-		["found", "all", "Fundação", "9a9187"],
-		["plat", "all", "Plataforma", "b9ad9c"],
-		["wall", "half_wall", "Meia parede", "8b909a"],
-		["wall", "high_wall", "Muro alto", "33363d"],
-		["wall", "fence", "Cerca", "a07a4a"],
-		["wall", "gate", "Portão", "c9a46b"],
-		["wall", "hedge", "Cerca viva", "4f8f45"],
-	], true)
-
-	var paints := [] # pinturas de parede: um botão por família, as cores nas amostras
-	for f in Catalog.PAINT_FAMILIES:
-		paints.append(["paint", f["id"], f["name"], f["variants"][0][1]])
-	for t in Catalog.TRIMS: # acabamentos: rodapé, friso e moldura (as cores vêm nas amostras)
-		paints.append(["trim", t, Catalog.TRIMS[t], Catalog.V_TRIM[0][1]])
-	_tab(tabs, "Pintura", paints)
-
-	var grounds := [] # um botão por família; as variações ficam nas amostras de cor
-	for f in Catalog.GROUND_FAMILIES:
-		grounds.append(["ground", f["id"], f["name"], f["variants"][0][1]])
-	grounds.append_array([["terrain", "raise", "Elevar terreno", "7fb468"], ["terrain", "lower", "Aprofundar terreno", "5b4636"],
-		["terrain", "flatten", "Nivelar terreno", "a9a193"], ["terrain", "smooth", "Suavizar terreno", "86bb6d"], ["terrain", "base", "Altura da casa", "c9a77c"], ["lake", "all", "Lago", "4f9ac0"]])
-	_tab(tabs, "Chão", grounds)
-
-	var floors := {}
-	for f in Catalog.FLOOR_FAMILIES:
-		if not floors.has(f["cat"]):
-			floors[f["cat"]] = []
-		floors[f["cat"]].append(["floor", f["id"], f["name"], f["variants"][0][1]])
-	_nested_tab(tabs, "Pisos", Catalog.FLOOR_CATEGORIES, floors)
-
-	var objs := {}
-	for id in Catalog.OBJECTS:
-		var o: Dictionary = Catalog.OBJECTS[id]
-		for cat in o["cats"]:
-			if not objs.has(cat):
-				objs[cat] = []
-			objs[cat].append(["object", id, o["name"], o["color"]])
-	_nested_tab(tabs, "Móveis", Catalog.OBJECT_CATEGORIES, objs)
-
-	_tab(tabs, "Ferramentas", [
-		["move", "all", "Mover (H)", "4f86d9"],
-		["pick", "all", "Conta-gotas (I)", "e0a030"],
-		["erase", "all", "Demolir (J)", "d94f4f"],
-	])
-	_tabs = tabs
-	var res := ScrollContainer.new() # resultados da busca: aba escondida, aparece ao buscar
-	res.name = "Busca"
-	res.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tabs.add_child(res)
-	_search_row = HBoxContainer.new()
-	_search_row.add_theme_constant_override("separation", 8)
-	res.add_child(_search_row)
-	_search_tab = tabs.get_tab_count() - 1
-	tabs.set_tab_hidden(_search_tab, true)
-	for i in tabs.get_tab_count(): # cada cartão sabe em que aba está (para o conta-gotas)
-		for card in tabs.get_tab_control(i).find_children("*", "Button", true, false):
-			if card.theme_type_variation == "ItemCard":
-				card.set_meta("tab", i)
-
-	for i in tabs.get_tab_count():
-		var t := tabs.get_tab_title(i)
-		if TAB_ICONS.has(t):
-			_add_icon_target(TAB_ICONS[t], [tabs, i])
-	# o texto de status ocupa o espaço que sobra à direita das abas
-	tabs.get_tab_bar().resized.connect(func(): _fit_status(tabs))
-	tabs.resized.connect(func(): _fit_status(tabs))
-	_fit_status.call_deferred(tabs)
-
-
-## Encaixa a linha de status à direita das abas (mesma altura).
-func _fit_status(tabs: TabContainer) -> void:
-	var bar := tabs.get_tab_bar()
-	var tabs_w := 0.0
-	for i in bar.tab_count:
-		tabs_w = maxf(tabs_w, bar.get_tab_rect(i).end.x)
-	var inner := _status.get_parent() as Control
-	_status.position = Vector2(tabs_w + 24.0, 0.0)
-	_status.size = Vector2(maxf(0.0, inner.size.x - tabs_w - 24.0), bar.size.y)
-
-
-## Aba com as categorias numa lista vertical à esquerda e os itens ao lado.
-## items_by_cat: {id da categoria: [itens]}.
-func _nested_tab(tabs: TabContainer, title: String, categories: Array, items_by_cat: Dictionary) -> void:
-	var box := HBoxContainer.new()
-	box.name = title
-	box.add_theme_constant_override("separation", 10)
-	tabs.add_child(box)
-
-	var side := PanelContainer.new()
-	side.theme_type_variation = "SideList"
-	side.custom_minimum_size = Vector2(158, 0)
-	box.add_child(side)
-	var list_scroll := ScrollContainer.new()
-	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	side.add_child(list_scroll)
-	var list := VBoxContainer.new()
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 2)
-	list_scroll.add_child(list)
-
-	var pages := VBoxContainer.new() # só a página da categoria escolhida fica visível
-	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_child(pages)
-
-	var cat_group := ButtonGroup.new()
-	for i in categories.size():
-		var c: Array = categories[i]
-		var items: Array = items_by_cat.get(c[0], [])
-		var page_before := pages.get_child_count()
-		_tab(pages, c[1], items)
-		var page: Control = pages.get_child(page_before)
-		page.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		page.visible = i == 0
-		var b := Button.new()
-		b.theme_type_variation = "CategoryButton"
-		b.text = c[1]
-		var rep: String = CAT_ICONS.get(("floor/" if title == "Pisos" else "") + c[0], "")
-		if rep != "":
-			_add_icon_target(rep, b)
-		b.toggle_mode = true
-		b.button_group = cat_group
-		b.focus_mode = Control.FOCUS_NONE
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size = Vector2(0, 28)
-		var count := Label.new() # quantos itens tem na categoria
-		count.theme_type_variation = "CountLabel"
-		count.text = str(items.size())
-		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		b.add_child(count)
-		count.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-		count.offset_left = -34
-		count.offset_right = -8
-		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		b.toggled.connect(func(on): page.visible = on)
-		for card in page.find_children("*", "Button", true, false):
-			card.set_meta("cat", b)
-		list.add_child(b)
-		if i == 0:
-			b.button_pressed = true
-
-
-func _tab(tabs: Control, title: String, items: Array, select_first := false) -> void:
-	var scroll := ScrollContainer.new()
-	scroll.name = title
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tabs.add_child(scroll)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	scroll.add_child(row)
-	for i in items.size():
-		var it: Array = items[i]
-		_remember_item(it)
-		var b := _make_card(it)
-		row.add_child(b)
-		if select_first and i == 0:
-			b.button_pressed = true
-
-
-## Cartão de um item da barra (miniatura em cima, nome embaixo). it = [tipo, id, nome, cor].
-func _make_card(it: Array) -> Button:
-	var b := Button.new()
-	b.theme_type_variation = "ItemCard"
-	b.text = it[2]
-	b.tooltip_text = it[2]
-	b.toggle_mode = true
-	b.button_group = _group
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(92, 118)
-	b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP # ícone em cima, nome embaixo
-	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	b.expand_icon = false
-	var sw := Panel.new() # faixa de cor (some quando a miniatura fica pronta)
-	var ss := StyleBoxFlat.new()
-	ss.bg_color = Color.html(it[3])
-	ss.set_corner_radius_all(3)
-	sw.add_theme_stylebox_override("panel", ss)
-	sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sw.anchor_right = 1.0
-	sw.offset_left = 14
-	sw.offset_right = -14
-	sw.offset_top = 22
-	sw.offset_bottom = 52
-	b.add_child(sw)
-	var key: String = it[0] + ":" + it[1]
-	_names[key] = it[2]
-	if not _buttons.has(key):
-		_buttons[key] = []
-		_requests.append([it[0], it[1]])
-	_buttons[key].append(b)
-	b.toggled.connect(func(on):
-		if on:
-			tool_selected.emit(it[0], it[1])
-			_show_swatches(it[0], it[1])
-		else:
-			_check_deselected.call_deferred())
-	return b
-
-
-# ---------- Pintura: parede inteira ou meia parede ----------
-
-const PAINT_PARTS := [["full", "Parede inteira", "Pinta o lado todo (tira a metade de baixo diferente)"],
-	["top", "Metade de cima", "Pinta só acima do friso"], ["bottom", "Metade de baixo", "Pinta só abaixo do friso (meia parede)"]]
-
-
-## Pílula logo acima das cores, só com a ferramenta de pintura.
-func _build_part_switch() -> void:
-	_part_panel = PanelContainer.new()
-	_part_panel.theme_type_variation = "Pill"
-	_part_panel.visible = false
-	add_child(_part_panel)
-	_part_panel.position = Vector2(GAP, 720 - BAR_HEIGHT - GAP - 52 - 46)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 0)
-	_part_panel.add_child(hb)
-	var group := ButtonGroup.new()
-	for i in PAINT_PARTS.size():
-		var pp: Array = PAINT_PARTS[i]
-		var b := Button.new()
-		b.text = pp[1]
-		b.tooltip_text = pp[2]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		var side := 0 if i == 0 else (1 if i == PAINT_PARTS.size() - 1 else 2)
-		b.add_theme_stylebox_override("normal", _seg_style(side, false, false))
-		b.add_theme_stylebox_override("hover", _seg_style(side, false, true))
-		b.add_theme_stylebox_override("pressed", _seg_style(side, true, false))
-		b.add_theme_stylebox_override("hover_pressed", _seg_style(side, true, true))
-		b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		b.add_theme_color_override("font_color", C_TEXT_DIM)
-		b.add_theme_color_override("font_pressed_color", Color.WHITE)
-		b.add_theme_color_override("font_hover_pressed_color", Color.WHITE)
-		b.toggled.connect(func(on): if on: paint_part_changed.emit(pp[0]))
-		hb.add_child(b)
-		if i == 0:
-			b.button_pressed = true
+## Mostra a altura das paredes novas (índice de BuildData.WALL_HEIGHTS).
+func show_wall_height(i: int) -> void:
+	_mark(_height_btns, i)
 
 
 func show_part_switch(on: bool) -> void:
 	_part_panel.visible = on
-	_part_panel.reset_size()
 
 
-# ---------- Telhado: telha, inclinação, beiral e acabamento ----------
+var _light_panel: Control
+var _light_btns: Array = []
 
-var _roof_panel: PanelContainer
+
+func show_light_panel(on: bool) -> void:
+	_light_panel.visible = on
+
+
+## Passo na intensidade (teclas 9/0).
+func step_light(dir: int) -> void:
+	for i in _light_btns.size():
+		if _light_btns[i].button_pressed:
+			_light_btns[clampi(i + dir, 0, _light_btns.size() - 1)].button_pressed = true
+			return
+
+
+var _kit_row: HBoxContainer
+var _kit_panel: Control
+var _kit_del: Button
+var _kit_id := ""
+
+
+func _build_kit_panel() -> void:
+	_kit_panel = HBoxContainer.new()
+	_opts_row.add_child(_kit_panel)
+	_btn(_kit_panel, "Girar", "rotate", "Vira o cômodo um quarto de volta (R)", "Button", func(): rotate_pressed.emit(), 16)
+	_kit_del = _btn(_kit_panel, "Apagar do catálogo", "trash", "Não mexe nas casas em que ele já foi usado", "Button", func(): kit_delete.emit(_kit_id), 16)
+
+
+## Opções do cômodo pronto escolhido ("" esconde).
+func show_kit_panel(id: String) -> void:
+	_kit_id = id
+	_kit_panel.visible = id != ""
+	_kit_del.visible = RoomKit.is_mine(id)
+
+
+const MOVE_MODES := [["item", "Móveis", "Arraste um móvel, ou selecione vários"],
+	["room", "Cômodo", "Leva o cômodo inteiro, com tudo o que tem dentro"],
+	["wall", "Parede", "Empurra ou puxa uma parede para mudar o tamanho do cômodo"]]
+var _move_panel: Control
+var _move_btns: Array = []
+var _sel_panel: Control
+var _sel_label: Label
+
+
+func _build_move_panel() -> void:
+	var seg := _segment(_opts_row, MOVE_MODES, func(m): move_mode_changed.emit(m))
+	_move_panel = seg[0]
+	_move_btns = seg[1]
+	_sel_panel = HBoxContainer.new()
+	_opts_row.add_child(_sel_panel)
+	_sel_label = _small(_sel_panel, "")
+	for a in [["turn", "Girar", "rotate", "Gira todos juntos (R)"], ["copy", "Duplicar", "copy", "Pega uma cópia de todos: clique onde ela vai ficar"], ["delete", "Jogar fora", "trash", "Delete"]]:
+		_btn(_sel_panel, a[1], a[2], a[3], "Button", func(): selection_action.emit(a[0]), 16)
+
+
+func show_move_panel(on: bool, mode := "item") -> void:
+	_move_panel.visible = on
+	_mark(_move_btns, ["item", "room", "wall"].find(mode))
+
+
+## Botões para os móveis selecionados (menos de 2 = esconde).
+func show_selection(n: int) -> void:
+	_sel_panel.visible = n > 1
+	_sel_label.text = "%d móveis" % n
+
+
+var _roof_panel: Control
 var _roof_parts := {} # "tex", "pitch", "eave", "trim", "rot" -> controles
 
 
 func _build_roof_panel() -> void:
-	_roof_panel = PanelContainer.new()
-	_roof_panel.theme_type_variation = "Pill"
-	_roof_panel.visible = false
-	add_child(_roof_panel)
-	_roof_panel.position = Vector2(GAP, 720 - BAR_HEIGHT - GAP - 52 - 50)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 14)
-	_roof_panel.add_child(hb)
-	_roof_choice(hb, "tex", "Telha", Catalog.ROOF_TEX)
-	_roof_stepper(hb, "pitch", "Inclinação", "Inclinação do telhado (9 diminui · 0 aumenta)")
-	_roof_stepper(hb, "eave", "Beiral", "Quanto o telhado passa da parede")
-	_roof_choice(hb, "trim", "Borda", Catalog.ROOF_TRIMS)
-	_roof_parts["rot"] = _roof_button(hb, "Girar (R)", "Vira o telhado para outro lado", func(): roof_option.emit("rot", 1))
-	_roof_button(hb, "Cobrir a casa", "Telhado automático: cobre tudo o que ainda está sem telhado neste andar", func(): roof_option.emit("auto", 1))
+	_roof_panel = HBoxContainer.new()
+	_roof_panel.add_theme_constant_override("separation", 12)
+	_opts_row.add_child(_roof_panel)
+	_roof_choice("tex", "Telha", Catalog.ROOF_TEX)
+	_roof_stepper("pitch", "Inclinação", "Inclinação do telhado (9 diminui · 0 aumenta)")
+	_roof_stepper("eave", "Beiral", "Quanto o telhado passa da parede")
+	_roof_choice("trim", "Borda", Catalog.ROOF_TRIMS)
+	_roof_parts["rot"] = _btn(_roof_panel, "Girar", "rotate", "Vira o telhado para outro lado (R)", "Button", func(): roof_option.emit("rot", 1), 16)
+	_btn(_roof_panel, "Cobrir a casa", "roof", "Telhado automático: cobre tudo o que ainda está sem telhado neste andar", "AccentButton", func(): roof_option.emit("auto", 1), 16)
 
 
-func _roof_button(parent: Control, text: String, tip: String, act: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.tooltip_text = tip
-	b.focus_mode = Control.FOCUS_NONE
-	b.pressed.connect(act)
-	parent.add_child(b)
-	return b
-
-
-func _roof_group(parent: Control, key: String, text: String) -> HBoxContainer:
-	var g := HBoxContainer.new()
-	g.add_theme_constant_override("separation", 5)
-	parent.add_child(g)
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", 13)
-	l.add_theme_color_override("font_color", C_TEXT_DIM)
-	g.add_child(l)
+func _roof_choice(key: String, text: String, list: Array) -> void:
+	var g := _labeled(_roof_panel, text)
 	_roof_parts[key + "_box"] = g
-	return g
-
-
-func _roof_choice(parent: Control, key: String, text: String, list: Array) -> void:
-	var g := _roof_group(parent, key, text)
 	var o := OptionButton.new()
 	o.focus_mode = Control.FOCUS_NONE
 	for it in list:
@@ -930,14 +860,16 @@ func _roof_choice(parent: Control, key: String, text: String, list: Array) -> vo
 	_roof_parts[key] = o
 
 
-func _roof_stepper(parent: Control, key: String, text: String, tip: String) -> void:
-	var g := _roof_group(parent, key, text)
-	_roof_button(g, "−", tip, func(): roof_option.emit(key, -1))
+func _roof_stepper(key: String, text: String, tip: String) -> void:
+	var g := _labeled(_roof_panel, text)
+	g.add_theme_constant_override("separation", 2)
+	_roof_parts[key + "_box"] = g
+	_btn(g, "", "minus", tip, "RoundButton", func(): roof_option.emit(key, -1), 14)
 	var v := Label.new()
-	v.custom_minimum_size = Vector2(34, 0)
+	v.custom_minimum_size = Vector2(32, 0)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	g.add_child(v)
-	_roof_button(g, "+", tip, func(): roof_option.emit(key, 1))
+	_btn(g, "", "plus", tip, "RoundButton", func(): roof_option.emit(key, 1), 14)
 	_roof_parts[key] = v
 
 
@@ -956,25 +888,348 @@ func show_roof_panel(style: String, opts: Dictionary) -> void:
 				_roof_parts[k[0]].select(i)
 	_roof_parts["pitch"].text = "%d°" % opts["pitch"]
 	_roof_parts["eave"].text = String.num(opts["eave"], 1).replace(".", ",")
-	_roof_panel.reset_size()
+
+
+# ---------- Catálogo ----------
+
+func _build_catalog() -> void:
+	_bar = PanelContainer.new()
+	add_child(_bar)
+	_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_bar.offset_left = GAP
+	_bar.offset_right = -GAP
+	_bar.offset_bottom = -GAP
+	UiTheme.stitch(_bar)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	_bar.add_child(col)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 4)
+	col.add_child(head)
+	var group := ButtonGroup.new()
+	group.allow_unpress = true # na busca nenhuma aba fica marcada
+	for i in TABS.size():
+		var b := _btn(head, TABS[i][0], TABS[i][1], "", "TabButton")
+		b.toggle_mode = true
+		b.button_group = group
+		b.pressed.connect(func():
+			_tab_before_search = i
+			clear_search()
+			_open_tab(i)
+			set_folded(false))
+		_tab_btns.append(b)
+	var gap := Control.new()
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(gap)
+	_build_search(head)
+	_fold_btn = _btn(head, "", "down", "Esconder ou mostrar o catálogo (Tab)", "RoundButton", func(): set_folded(not _folded))
+
+	_tabs = TabContainer.new()
+	_tabs.tabs_visible = false
+	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(_tabs)
+
+	_page([["paredes", "Paredes"], ["portas", "Portas"], ["janelas", "Janelas"], ["telhados", "Telhados"], ["escadas", "Escadas"],
+		["colunas", "Colunas"], ["base", "Base da casa"], ["cercas", "Muros e cercas"]], {
+		"paredes": [
+			["wall", "wall", "Parede", "4a4f5a"],
+			["room", "wall", "Cômodo", "4a4f5a"],
+			["wall", "half_wall", "Meia parede", "8b909a"],
+		],
+		"portas": [
+			["wall", "door", "Porta", "8a5a2b"],
+			["wall", "door_panel", "Porta almofadada", "6b4a2b"],
+			["wall", "door_glass", "Porta de vidro", "2b2b2e"],
+			["wall", "door_modern", "Porta moderna", "3a3d44"],
+			["wall", "door_barn", "Porta de celeiro", "a8473a"],
+			["wall", "door_arch", "Porta em arco", "8a5a2b"],
+			["wall", "door_linked", "Porta conexa", "8a5a2b"],
+			["wall", "door_opening", "Passagem", "c9c1b3"],
+			["wall", "door_archway", "Arco", "c9c1b3"],
+		],
+		"janelas": [
+			["wall", "window", "Janela", "8fd3ff"],
+			["wall", "window_colonial", "Janela colonial", "8fd3ff"],
+			["wall", "window_shutters", "Janela com venezianas", "3d6b4a"],
+			["wall", "window_round", "Janela redonda", "8fd3ff"],
+			["wall", "window_tall", "Porta-janela", "8fd3ff"],
+			["wall", "window_slim", "Janela basculante", "8fd3ff"],
+			["wall", "window_linked", "Janela conexa", "8fd3ff"],
+		],
+		"telhados": [
+			["roof", "roof_gable", "Telhado duas águas", "a8473a"],
+			["roof", "roof_gable_side", "Duas águas (de lado)", "a8473a"],
+			["roof", "roof_hip", "Telhado quatro águas", "6b5545"],
+			["roof", "roof_shed", "Meia água", "c06a45"],
+			["roof", "roof_mansard", "Mansarda", "4f5560"],
+			["roof", "roof_curved", "Telhado curvo", "3d5a6b"],
+			["roof", "roof_flat", "Laje", "d6d6d2"],
+		],
+		"escadas": [
+			["object", "escada", "Escada", "a8794a"],
+			["object", "escada_l", "Escada em L", "a8794a"],
+			["object", "escada_u", "Escada em U", "a8794a"],
+			["object", "escada_larga", "Escada larga", "e8dcc4"],
+			["object", "escada_moderna", "Escada moderna", "c9a574"],
+			["object", "escada_caracol", "Escada caracol", "8d939b"],
+		],
+		"colunas": [
+			["object", "coluna", "Coluna quadrada", "f2efe8"],
+			["object", "coluna_redonda", "Coluna redonda", "f2efe8"],
+			["object", "coluna_classica", "Coluna clássica", "f4f1ea"],
+			["object", "coluna_madeira", "Pilar de madeira", "8a5a2b"],
+		],
+		"base": [
+			["found", "all", "Fundação", "9a9187"],
+			["plat", "all", "Plataforma", "b9ad9c"],
+		],
+		"cercas": [
+			["wall", "high_wall", "Muro alto", "33363d"],
+			["wall", "fence", "Cerca", "a07a4a"],
+			["wall", "gate", "Portão", "c9a46b"],
+			["wall", "hedge", "Cerca viva", "4f8f45"],
+		],
+	})
+
+	var paints := [] # um cartão por família, as cores aparecem ao escolher
+	for f in Catalog.PAINT_FAMILIES:
+		paints.append(["paint", f["id"], f["name"], f["variants"][0][1]])
+	var trims := []
+	for t in Catalog.TRIMS:
+		trims.append(["trim", t, Catalog.TRIMS[t], Catalog.V_TRIM[0][1]])
+	var ceils := []
+	for f in Catalog.CEIL_FAMILIES:
+		ceils.append(["ceil", f["id"], f["name"], f["variants"][0][1]])
+	_page([["tinta", "Tintas e revestimentos"], ["acabamento", "Acabamentos"], ["teto", "Teto"]], {"tinta": paints, "acabamento": trims, "teto": ceils})
+
+	var grounds := []
+	for f in Catalog.GROUND_FAMILIES:
+		grounds.append(["ground", f["id"], f["name"], f["variants"][0][1]])
+	_page([["chao", "Cobertura do terreno"], ["agua", "Água"]], {"chao": grounds,
+		"agua": [["lake", "all", "Lago", "4f9ac0"]]})
+
+	var floors := {}
+	for f in Catalog.FLOOR_FAMILIES:
+		if not floors.has(f["cat"]):
+			floors[f["cat"]] = []
+		floors[f["cat"]].append(["floor", f["id"], f["name"], f["variants"][0][1]])
+	_page(Catalog.FLOOR_CATEGORIES, floors)
+
+	var objs := {}
+	for id in Catalog.OBJECTS:
+		var o: Dictionary = Catalog.OBJECTS[id]
+		for cat in o["cats"]:
+			if not objs.has(cat):
+				objs[cat] = []
+			objs[cat].append(["object", id, o["name"], o["color"]])
+	_page(Catalog.OBJECT_CATEGORIES, objs)
+
+	var kits := _page([], {})
+	var top := kits.get_child(0) as HBoxContainer
+	var keep := _btn(top, "Guardar um cômodo meu", "plus", "Copia um cômodo da sua casa para usar de novo", "SmallButton", Callable(), 16)
+	_wire(keep, "keep", "all", "Guardar cômodo")
+	_small(top, "Cômodos inteiros, já mobiliados. Os que você guardar aparecem aqui.")
+	_kit_row = _card_row(kits, _kit_items())
+
+	var res := _page([], {}) # resultados da busca
+	_search_tab = _tabs.get_tab_count() - 1
+	_search_count = _small(res.get_child(0), "")
+	_btn(res.get_child(0), "Limpar a busca", "close", "", "ChipButton", clear_search, 14)
+	_search_row = _card_row(res, [])
+
+	for i in _tabs.get_tab_count(): # cada cartão sabe em que aba está (para o conta-gotas)
+		for b in _tabs.get_tab_control(i).find_children("*", "Button", true, false):
+			if b.button_group == _group:
+				b.set_meta("tab", i)
+	_open_tab(0)
+	set_folded(false)
+
+
+## Página de uma aba: a linha das categorias em cima e os itens embaixo.
+## items_by_cat: {id da categoria: [itens]}.
+func _page(categories: Array, items_by_cat: Dictionary) -> VBoxContainer:
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", 6)
+	_tabs.add_child(page)
+	var chips := HBoxContainer.new()
+	chips.add_theme_constant_override("separation", 2)
+	chips.custom_minimum_size.y = 28
+	page.add_child(chips)
+	var group := ButtonGroup.new()
+	for i in categories.size():
+		var c: Array = categories[i]
+		var row := _card_row(page, items_by_cat.get(c[0], []))
+		var scroll := row.get_parent() as Control
+		scroll.visible = i == 0
+		var b := _btn(chips, c[1], "", "", "ChipButton")
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = i == 0
+		b.toggled.connect(func(on): scroll.visible = on)
+		for card in row.get_children():
+			card.set_meta("cat", b)
+	return page
+
+
+## Fila de cartões que rola de lado (a roda do mouse também rola).
+func _card_row(parent: Control, items: Array) -> HBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	scroll.add_child(row)
+	for it in items:
+		_remember_item(it)
+		row.add_child(_make_card(it))
+	return row
+
+
+## Cartão de um item (miniatura em cima, nome embaixo). it = [tipo, id, nome, cor].
+func _make_card(it: Array) -> Button:
+	var b := Button.new()
+	b.theme_type_variation = "ItemCard"
+	b.text = it[2]
+	b.tooltip_text = it[2]
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(92, 122)
+	b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var sw := Panel.new() # mancha de cor (some quando a miniatura fica pronta)
+	sw.add_theme_stylebox_override("panel", UiTheme.flat(Color.html(it[3]), 10))
+	sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw.anchor_right = 1.0
+	sw.offset_left = 22
+	sw.offset_right = -22
+	sw.offset_top = 10
+	sw.offset_bottom = 44
+	b.add_child(sw)
+	var key: String = it[0] + ":" + it[1]
+	if not _buttons.has(key):
+		_requests.append([it[0], it[1]])
+	_wire(b, it[0], it[1], it[2])
+	return b
+
+
+func _open_tab(i: int) -> void:
+	_tabs.current_tab = i
+	_mark(_tab_btns, i)
+
+
+## Recolhe o catálogo: sobra só a linha das abas, e a casa ganha espaço.
+func set_folded(on: bool) -> void:
+	_folded = on
+	_tabs.visible = not on
+	_fold_btn.icon = UiIcons.tex("up" if on else "down")
+	var h := BAR_CLOSED if on else BAR_HEIGHT
+	_bar.offset_top = -GAP - h
+	for p in [[_opts, 8], [_filter_panel, 8]]:
+		if p[0] != null:
+			p[0].offset_top = -GAP - h - p[1]
+			p[0].offset_bottom = p[0].offset_top
+
+
+## Itens que precisam de miniatura: lista de [tipo, id].
+func icon_requests() -> Array:
+	return _requests
+
+
+## Coloca a miniatura em todos os cartões desse item.
+func set_icon(kind: String, id: String, tex: Texture2D) -> void:
+	var key := kind + ":" + id
+	_icons[key] = tex
+	for b: Button in _buttons.get(key, []):
+		_put_icon(b, tex)
+	if key == _opts_key:
+		_show_opts_icon()
+
+
+func _put_icon(card: Button, tex: Texture2D) -> void:
+	card.icon = tex
+	card.get_child(0).hide() # a mancha de cor
+
+
+## Escolhe uma ferramenta pelo código (conta-gotas, atalhos): abre a aba e a categoria
+## do botão, marca a cor e seleciona.
+func select_tool(kind: String, id: String, variant := 0) -> void:
+	var key := kind + ":" + id
+	var list: Array = _buttons.get(key, [])
+	if list.is_empty():
+		return
+	var b: Button = list[0]
+	_last_variant[key] = variant
+	if b.has_meta("tab"):
+		_open_tab(b.get_meta("tab"))
+	if b.has_meta("cat"):
+		(b.get_meta("cat") as Button).button_pressed = true
+	if b.button_pressed:
+		b.button_pressed = false # solta e marca de novo para avisar a ferramenta e as cores
+	b.button_pressed = true
+	var scroll := b.get_parent().get_parent() as ScrollContainer
+	if scroll != null:
+		scroll.ensure_control_visible.call_deferred(b)
+
+
+# ---------- Cômodos prontos ----------
+
+func _kit_items() -> Array:
+	return RoomKit.list().map(func(k): return ["kit", k[0], k[1], "a8794a" if RoomKit.is_mine(k[0]) else "8d939b"])
+
+
+## Refaz a aba depois de guardar ou apagar um. Retorna as miniaturas que faltam.
+func refresh_kits() -> Array:
+	clear_search()
+	var tab: int = _kit_row.get_child(0).get_meta("tab")
+	for b in _kit_row.get_children():
+		if b.button_pressed:
+			b.button_pressed = false
+		_kit_row.remove_child(b)
+		b.queue_free()
+	for key in _buttons.keys():
+		if key.begins_with("kit:"):
+			_buttons.erase(key)
+			_item_keys.erase(key)
+	_items = _items.filter(func(it): return it["kind"] != "kit")
+	_requests = _requests.filter(func(r): return r[0] != "kit")
+	var need: Array = []
+	for it in _kit_items():
+		_remember_item(it)
+		var b := _make_card(it)
+		b.set_meta("tab", tab)
+		_kit_row.add_child(b)
+		var key: String = "kit:" + it[1]
+		if _icons.has(key):
+			_put_icon(b, _icons[key])
+		else:
+			need.append(["kit", it[1]])
+	return need
+
+
+## Miniatura velha (o cômodo foi guardado de novo com o mesmo nome).
+func forget_icon(kind: String, id: String) -> void:
+	_icons.erase(kind + ":" + id)
 
 
 # ---------- Busca ----------
 
-## Caixa de busca + filtros de cor e cômodo, logo acima da barra, no canto direito.
-func _build_search() -> void:
-	var pill := PanelContainer.new()
-	pill.theme_type_variation = "Pill"
-	add_child(pill)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
-	pill.add_child(hb)
+var _filter_panel: PanelContainer
+
+
+func _build_search(head: Control) -> void:
 	_search_edit = LineEdit.new()
 	_search_edit.placeholder_text = "Buscar no catálogo…"
+	_search_edit.right_icon = UiTheme.tinted("search", 16, UiTheme.TEXT_DIM)
 	_search_edit.clear_button_enabled = true
-	_search_edit.custom_minimum_size = Vector2(190, 0)
+	_search_edit.custom_minimum_size = Vector2(210, 0)
 	_search_edit.text_changed.connect(func(_t): _refresh_search())
 	_search_edit.text_submitted.connect(func(_t): _search_edit.release_focus())
+	_search_edit.focus_entered.connect(func(): set_folded(false))
 	_search_edit.gui_input.connect(func(ev):
 		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE:
 			if _search_edit.text != "":
@@ -982,45 +1237,62 @@ func _build_search() -> void:
 				_refresh_search()
 			_search_edit.release_focus()
 			_search_edit.accept_event())
-	hb.add_child(_search_edit)
-	_search_color = OptionButton.new()
-	_search_color.focus_mode = Control.FOCUS_NONE
-	_search_color.tooltip_text = "Mostrar só itens que tenham essa cor"
-	_search_color.add_item("Todas as cores")
+	head.add_child(_search_edit)
+	_filter_btn = _btn(head, "Filtros", "filter", "Procurar por cor, cômodo ou estilo", "GhostButton")
+
+
+## Filtros da busca: abrem em cima do botão.
+func _build_filters() -> void:
+	var col := _panel(PRESET_BOTTOM_RIGHT, Vector2(-GAP, 0), true, "PanelContainer")
+	col.add_theme_constant_override("separation", 8)
+	_filter_panel = col.get_parent()
+	_popover(_filter_btn, _filter_panel)
+	_heading(col, "Cor")
+	var grid := GridContainer.new()
+	grid.columns = 6
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 8)
+	col.add_child(grid)
+	var group := ButtonGroup.new()
+	group.allow_unpress = true
 	for i in COLOR_NAMES.size():
-		_search_color.add_icon_item(_dot_icon(Color(COLOR_SWATCH[i])), COLOR_NAMES[i])
-	_search_color.item_selected.connect(func(_i): _refresh_search())
-	hb.add_child(_search_color)
-	_search_room = OptionButton.new()
-	_search_room.focus_mode = Control.FOCUS_NONE
-	_search_room.tooltip_text = "Mostrar só móveis desse cômodo"
-	_search_room.add_item("Todos os cômodos")
-	for c in Catalog.OBJECT_CATEGORIES:
-		_search_room.add_item(c[1])
-	_search_room.item_selected.connect(func(_i): _refresh_search())
-	hb.add_child(_search_room)
-	_search_style = OptionButton.new()
-	_search_style.focus_mode = Control.FOCUS_NONE
-	_search_style.tooltip_text = "Mostrar só itens desse estilo"
-	_search_style.add_item("Todos os estilos")
-	for st in Catalog.STYLES:
-		_search_style.add_item(st[1])
-	_search_style.item_selected.connect(func(_i): _refresh_search())
-	hb.add_child(_search_style)
-	pill.reset_size()
-	pill.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	pill.position = Vector2(1280 - GAP - pill.size.x, 720 - BAR_HEIGHT - GAP - 6 - pill.size.y)
+		var b := _btn(grid, "", "", COLOR_NAMES[i], "Button")
+		b.toggle_mode = true
+		b.button_group = group
+		b.custom_minimum_size = Vector2(28, 28)
+		for st in [["normal", false, false], ["hover", false, true], ["pressed", true, false], ["hover_pressed", true, true]]:
+			b.add_theme_stylebox_override(st[0], _swatch_style(Color(COLOR_SWATCH[i]), st[1], st[2]))
+		b.pressed.connect(func():
+			_search_color = i if b.button_pressed else -1
+			_refresh_search())
+		_color_btns.append(b)
+	_heading(col, "Cômodo")
+	_search_room = _filter_list(col, "Todos os cômodos", Catalog.OBJECT_CATEGORIES)
+	_heading(col, "Estilo")
+	_search_style = _filter_list(col, "Todos os estilos", Catalog.STYLES)
+	_btn(col, "Limpar filtros", "close", "", "GhostButton", clear_search, 14)
+	set_folded(_folded) # encaixa o painel acima do catálogo
 
 
-## Bolinha de cor para o menu de cores.
-static func _dot_icon(c: Color) -> Texture2D:
-	var img := Image.create(14, 14, false, Image.FORMAT_RGBA8)
-	for y in 14:
-		for x in 14:
-			var d := Vector2(x - 6.5, y - 6.5).length()
-			if d <= 6.5:
-				img.set_pixel(x, y, Color(0, 0, 0, 0.6) if d > 5.5 else c)
-	return ImageTexture.create_from_image(img)
+func _filter_list(parent: Control, all: String, list: Array) -> OptionButton:
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	o.add_item(all)
+	for it in list:
+		o.add_item(it[1])
+	o.item_selected.connect(func(_i): _refresh_search())
+	parent.add_child(o)
+	return o
+
+
+func clear_search() -> void:
+	_search_edit.clear()
+	_search_color = -1
+	for b in _color_btns:
+		b.set_pressed_no_signal(false)
+	_search_room.select(0)
+	_search_style.select(0)
+	_refresh_search()
 
 
 ## Minúsculas e sem acento ("Fogão" -> "fogao"), para a busca não depender disso.
@@ -1073,7 +1345,7 @@ func _remember_item(it: Array) -> void:
 				words.append(c[1])
 	var classes: Array = []
 	var vs := _variants_of(it[0], it[1])
-	if vs.is_empty() and not it[0] in ["move", "pick", "erase"]: # ferramentas não têm cor
+	if vs.is_empty():
 		classes.append(_color_class(Color.html(it[3])))
 	for v in vs:
 		classes.append(_color_class(Color(v[1])))
@@ -1099,13 +1371,14 @@ func _refresh_search() -> void:
 		_search_row.remove_child(c)
 		c.queue_free()
 	var words := _norm(_search_edit.text).split(" ", false)
-	var color := _search_color.selected - 1 # -1 = todas
+	var color := _search_color
 	var room := _search_room.selected - 1
 	var style := _search_style.selected - 1
+	var active := int(color >= 0) + int(room >= 0) + int(style >= 0)
+	_filter_btn.text = "Filtros (%d)" % active if active > 0 else "Filtros"
 	if words.is_empty() and color < 0 and room < 0 and style < 0:
 		if _tabs.current_tab == _search_tab:
-			_tabs.current_tab = _tab_before_search
-		_tabs.set_tab_hidden(_search_tab, true)
+			_open_tab(_tab_before_search)
 		return
 	if _tabs.current_tab != _search_tab:
 		_tab_before_search = _tabs.current_tab
@@ -1130,190 +1403,10 @@ func _refresh_search() -> void:
 		var b := _make_card([item["kind"], item["id"], item["name"], item["color"]])
 		_search_cards.append([key, b]) # _make_card já pôs o botão em _buttons
 		if _icons.has(key):
-			b.icon = _icons[key]
-			b.get_child(0).hide()
+			_put_icon(b, _icons[key])
 		_search_row.add_child(b)
 		found += 1
-	if found == 0:
-		var l := Label.new()
-		l.text = "Nada encontrado. Tente outra palavra ou tire um filtro."
-		l.add_theme_color_override("font_color", C_TEXT_DIM)
-		_search_row.add_child(l)
-	_tabs.set_tab_title(_search_tab, "Busca (%d)" % found)
-	_tabs.set_tab_hidden(_search_tab, false)
-	_tabs.current_tab = _search_tab
-
-
-# ---------- Tema ----------
-
-static func _flat(bg: Color, radius := 10, border := 0, border_col := Color.TRANSPARENT, margin := 8.0) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.set_corner_radius_all(radius)
-	sb.set_border_width_all(border)
-	sb.border_color = border_col
-	sb.set_content_margin_all(margin)
-	sb.anti_aliasing = true
-	return sb
-
-
-static func _margins(sb: StyleBox, h: float, v: float) -> StyleBox:
-	sb.content_margin_left = h
-	sb.content_margin_right = h
-	sb.content_margin_top = v
-	sb.content_margin_bottom = v
-	return sb
-
-
-func _make_theme() -> Theme:
-	var t := Theme.new()
-	t.default_font_size = 13
-
-	# painéis (barra de baixo): cartão escuro com sombra suave
-	var panel := _flat(C_BG, 16, 1, C_EDGE, 10)
-	panel.shadow_color = Color(0, 0, 0, 0.32)
-	panel.shadow_size = 12
-	panel.shadow_offset = Vector2(0, 4)
-	t.set_stylebox("panel", "PanelContainer", panel)
-	# "pílulas" flutuantes (menu, amostras, relógio, dicas)
-	t.set_type_variation("Pill", "PanelContainer")
-	var pill: StyleBoxFlat = panel.duplicate()
-	pill.set_corner_radius_all(18)
-	_margins(pill, 12, 6)
-	t.set_stylebox("panel", "Pill", pill)
-	# lista de categorias
-	t.set_type_variation("SideList", "PanelContainer")
-	t.set_stylebox("panel", "SideList", _flat(Color(0, 0, 0, 0.18), 12, 0, Color.TRANSPARENT, 5))
-
-	t.set_color("font_color", "Label", C_TEXT)
-	t.set_type_variation("StatusLabel", "Label")
-	t.set_color("font_color", "StatusLabel", C_TEXT_DIM)
-	t.set_font_size("font_size", "StatusLabel", 12)
-	t.set_type_variation("CountLabel", "Label")
-	t.set_color("font_color", "CountLabel", Color(C_TEXT_DIM, 0.75))
-	t.set_font_size("font_size", "CountLabel", 11)
-
-	# botões comuns
-	for type in ["Button", "MenuButton"]:
-		t.set_stylebox("normal", type, _margins(_flat(C_CARD, 12, 0), 12, 5))
-		t.set_stylebox("hover", type, _margins(_flat(C_CARD_HOVER, 12, 0), 12, 5))
-		t.set_stylebox("pressed", type, _margins(_flat(C_ACCENT, 12, 0), 12, 5))
-		t.set_stylebox("hover_pressed", type, _margins(_flat(C_ACCENT.lightened(0.1), 12, 0), 12, 5))
-		t.set_stylebox("disabled", type, _margins(_flat(Color(C_CARD, 0.5), 12, 0), 12, 5))
-		t.set_stylebox("focus", type, StyleBoxEmpty.new())
-		t.set_color("font_color", type, C_TEXT)
-		t.set_color("font_hover_color", type, Color.WHITE)
-		t.set_color("font_pressed_color", type, Color.WHITE)
-		t.set_color("font_hover_pressed_color", type, Color.WHITE)
-		t.set_color("font_focus_color", type, C_TEXT)
-	t.set_type_variation("RoundButton", "Button")
-	for st in ["normal", "hover", "pressed", "hover_pressed"]:
-		var base: Color = {"normal": C_CARD, "hover": C_CARD_HOVER, "pressed": C_ACCENT, "hover_pressed": C_ACCENT.lightened(0.1)}[st]
-		t.set_stylebox(st, "RoundButton", _flat(base, 16, 0, Color.TRANSPARENT, 4))
-
-	# botão principal (azul) das janelas de salvar/carregar e do menu inicial
-	t.set_type_variation("AccentButton", "Button")
-	t.set_stylebox("normal", "AccentButton", _margins(_flat(C_ACCENT, 12, 0), 16, 6))
-	t.set_stylebox("hover", "AccentButton", _margins(_flat(C_ACCENT.lightened(0.12), 12, 0), 16, 6))
-	t.set_stylebox("pressed", "AccentButton", _margins(_flat(C_ACCENT_DARK, 12, 0), 16, 6))
-	t.set_stylebox("disabled", "AccentButton", _margins(_flat(Color(C_ACCENT, 0.35), 12, 0), 16, 6))
-	t.set_color("font_disabled_color", "AccentButton", Color(1, 1, 1, 0.5))
-	t.set_color("font_disabled_color", "Button", Color(1, 1, 1, 0.35))
-	# campo de texto
-	t.set_stylebox("normal", "LineEdit", _margins(_flat(Color(0, 0, 0, 0.25), 10, 1, C_EDGE), 12, 6))
-	t.set_stylebox("focus", "LineEdit", _margins(_flat(Color(0, 0, 0, 0.25), 10, 2, C_ACCENT), 12, 6))
-	t.set_color("font_color", "LineEdit", C_TEXT)
-	t.set_color("font_placeholder_color", "LineEdit", C_TEXT_DIM)
-	t.set_color("caret_color", "LineEdit", C_ACCENT)
-	t.set_font_size("font_size", "LineEdit", 15)
-
-	# cartão de item: ícone em cima, nome embaixo; o escolhido fica azul com brilho
-	t.set_type_variation("ItemCard", "Button")
-	t.set_stylebox("normal", "ItemCard", _flat(C_CARD, 12, 1, Color(1, 1, 1, 0.05), 6))
-	t.set_stylebox("hover", "ItemCard", _flat(C_CARD_HOVER, 12, 1, Color(C_ACCENT, 0.55), 6))
-	var sel := _flat(C_ACCENT_DARK, 12, 2, C_ACCENT, 6)
-	sel.shadow_color = Color(C_ACCENT, 0.45)
-	sel.shadow_size = 6
-	t.set_stylebox("pressed", "ItemCard", sel)
-	var sel_h: StyleBoxFlat = sel.duplicate()
-	sel_h.bg_color = C_ACCENT_DARK.lightened(0.08)
-	t.set_stylebox("hover_pressed", "ItemCard", sel_h)
-	t.set_font_size("font_size", "ItemCard", 11)
-	t.set_constant("icon_max_width", "ItemCard", 58)
-	t.set_constant("h_separation", "ItemCard", 2)
-	t.set_color("font_color", "ItemCard", Color(C_TEXT, 0.85))
-
-	# categorias: discretas; a escolhida ganha fundo azul e um traço na esquerda
-	t.set_type_variation("CategoryButton", "Button")
-	t.set_stylebox("normal", "CategoryButton", _margins(_flat(Color.TRANSPARENT, 8, 0), 10, 4))
-	t.set_stylebox("hover", "CategoryButton", _margins(_flat(Color(1, 1, 1, 0.06), 8, 0), 10, 4))
-	var cat_sel := _margins(_flat(Color(C_ACCENT, 0.22), 8, 0), 10, 4) as StyleBoxFlat
-	cat_sel.border_width_left = 3
-	cat_sel.border_color = C_ACCENT
-	t.set_stylebox("pressed", "CategoryButton", cat_sel)
-	t.set_stylebox("hover_pressed", "CategoryButton", cat_sel)
-	t.set_color("font_color", "CategoryButton", C_TEXT_DIM)
-	t.set_color("font_pressed_color", "CategoryButton", Color.WHITE)
-	t.set_color("font_hover_pressed_color", "CategoryButton", Color.WHITE)
-	t.set_font_size("font_size", "CategoryButton", 13)
-	t.set_constant("icon_max_width", "CategoryButton", 22)
-	t.set_constant("h_separation", "CategoryButton", 8)
-
-	# abas em formato de pílula
-	var empty := StyleBoxEmpty.new()
-	empty.content_margin_top = 8
-	t.set_stylebox("panel", "TabContainer", empty)
-	t.set_stylebox("tabbar_background", "TabContainer", StyleBoxEmpty.new())
-	t.set_stylebox("tab_unselected", "TabContainer", _margins(_flat(Color.TRANSPARENT, 14, 0), 14, 5))
-	t.set_stylebox("tab_hovered", "TabContainer", _margins(_flat(C_CARD, 14, 0), 14, 5))
-	t.set_stylebox("tab_selected", "TabContainer", _margins(_flat(C_ACCENT, 14, 0), 14, 5))
-	t.set_stylebox("tab_focus", "TabContainer", StyleBoxEmpty.new())
-	t.set_color("font_unselected_color", "TabContainer", C_TEXT_DIM)
-	t.set_color("font_hovered_color", "TabContainer", C_TEXT)
-	t.set_color("font_selected_color", "TabContainer", Color.WHITE)
-	t.set_font_size("font_size", "TabContainer", 14)
-	t.set_constant("side_margin", "TabContainer", 0)
-	t.set_constant("icon_max_width", "TabContainer", 22)
-	t.set_constant("icon_separation", "TabContainer", 6)
-
-	# barras de rolagem finas
-	for sb_type in ["HScrollBar", "VScrollBar"]:
-		var track := _flat(Color(1, 1, 1, 0.05), 4, 0, Color.TRANSPARENT, 0)
-		_margins(track, 2, 2)
-		t.set_stylebox("scroll", sb_type, track)
-		t.set_stylebox("scroll_focus", sb_type, track)
-		t.set_stylebox("grabber", sb_type, _flat(Color(1, 1, 1, 0.22), 4, 0, Color.TRANSPARENT, 3))
-		t.set_stylebox("grabber_highlight", sb_type, _flat(Color(C_ACCENT, 0.8), 4, 0, Color.TRANSPARENT, 3))
-		t.set_stylebox("grabber_pressed", sb_type, _flat(C_ACCENT, 4, 0, Color.TRANSPARENT, 3))
-
-	# menu em cascata
-	t.set_stylebox("panel", "PopupMenu", _flat(Color(0.12, 0.15, 0.21, 0.98), 12, 1, C_EDGE, 6))
-	t.set_stylebox("hover", "PopupMenu", _margins(_flat(Color(C_ACCENT, 0.3), 8, 0), 8, 4))
-	var line := StyleBoxLine.new()
-	line.color = Color(1, 1, 1, 0.08)
-	line.thickness = 1
-	t.set_stylebox("separator", "PopupMenu", line)
-	t.set_color("font_color", "PopupMenu", C_TEXT)
-	t.set_color("font_hover_color", "PopupMenu", Color.WHITE)
-	t.set_constant("v_separation", "PopupMenu", 10)
-	t.set_constant("item_start_padding", "PopupMenu", 10)
-
-	# dicas ao passar o mouse
-	t.set_stylebox("panel", "TooltipPanel", _flat(Color(0.08, 0.1, 0.15, 0.97), 8, 1, Color(C_ACCENT, 0.4), 8))
-	t.set_color("font_color", "TooltipLabel", C_TEXT)
-
-	# controle da hora
-	var slider := _flat(Color(1, 1, 1, 0.14), 3, 0, Color.TRANSPARENT, 0)
-	slider.content_margin_top = 3
-	slider.content_margin_bottom = 3
-	t.set_stylebox("slider", "HSlider", slider)
-	var fill := _flat(C_ACCENT, 3, 0, Color.TRANSPARENT, 0)
-	t.set_stylebox("grabber_area", "HSlider", fill)
-	t.set_stylebox("grabber_area_highlight", "HSlider", fill)
-
-	var vline := StyleBoxLine.new()
-	vline.color = Color(1, 1, 1, 0.12)
-	vline.thickness = 1
-	vline.vertical = true
-	t.set_stylebox("separator", "VSeparator", vline)
-	return t
+	_search_count.text = "Nada encontrado. Tente outra palavra ou tire um filtro." if found == 0 \
+		else ("1 item encontrado" if found == 1 else "%d itens encontrados" % found)
+	_open_tab(_search_tab)
+	set_folded(false)

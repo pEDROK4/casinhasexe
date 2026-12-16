@@ -65,12 +65,16 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP # bloqueia o jogo atrás
 	visible = false
 	var dim := ColorRect.new()
-	dim.color = Color(0.03, 0.05, 0.09, 0.55)
+	dim.color = Color(UiTheme.TEXT.darkened(0.5), 0.5)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 
 	var panel := PanelContainer.new()
 	add_child(panel)
+	var sb: StyleBoxFlat = theme.get_stylebox("panel", "PanelContainer").duplicate()
+	sb.set_content_margin_all(22)
+	panel.add_theme_stylebox_override("panel", sb)
+	UiTheme.stitch(panel)
 	panel.custom_minimum_size = Vector2(820, 560)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	panel.offset_left = -410
@@ -84,11 +88,12 @@ func _ready() -> void:
 	var head := HBoxContainer.new()
 	col.add_child(head)
 	_title = Label.new()
-	_title.add_theme_font_size_override("font_size", 22)
+	_title.theme_type_variation = "TitleLabel"
+	_title.add_theme_font_size_override("font_size", 24)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(_title)
 	var close := Button.new()
-	close.text = "✕"
+	close.icon = UiIcons.tex("close", 18)
 	close.theme_type_variation = "RoundButton"
 	close.custom_minimum_size = Vector2(34, 34)
 	close.focus_mode = Control.FOCUS_NONE
@@ -125,7 +130,7 @@ func _ready() -> void:
 
 	_msg = Label.new()
 	_msg.theme_type_variation = "StatusLabel"
-	_msg.add_theme_color_override("font_color", Color("ffcf6e"))
+	_msg.add_theme_color_override("font_color", UiTheme.ACCENT.darkened(0.1))
 	col.add_child(_msg)
 
 	var foot := HBoxContainer.new()
@@ -143,6 +148,7 @@ func _ready() -> void:
 	foot.add_child(_spacer)
 	_delete_btn = Button.new()
 	_delete_btn.text = "Excluir"
+	_delete_btn.icon = UiIcons.tex("trash", 18)
 	_delete_btn.focus_mode = Control.FOCUS_NONE
 	_delete_btn.custom_minimum_size = Vector2(110, 38)
 	_delete_btn.pressed.connect(_on_delete)
@@ -168,12 +174,12 @@ func open(m: String, suggested_name := "") -> void:
 	_msg.text = ""
 	_selected = ""
 	var saving := mode == "save"
-	_title.text = "Salvar casa" if saving else "Carregar casa"
+	_title.text = "Salvar casa" if saving else "Minhas casas"
 	_path_label.text = "Pasta: " + save_dir()
 	_name_edit.visible = saving
 	_spacer.visible = not saving
 	_name_edit.text = suggested_name
-	_main_btn.text = "Salvar" if saving else "Carregar"
+	_main_btn.text = "Salvar" if saving else "Abrir"
 	_delete_btn.visible = true
 	_refresh()
 	visible = true
@@ -228,6 +234,10 @@ func _refresh() -> void:
 			var img := Image.load_from_file(s["thumb"])
 			if img != null and not img.is_empty():
 				tr.texture = ImageTexture.create_from_image(img)
+		else: # salva sem foto
+			tr.texture = UiIcons.tex("home", 48)
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.modulate = UiTheme.EDGE
 		v.add_child(tr)
 		var nm := Label.new()
 		nm.text = s["name"]

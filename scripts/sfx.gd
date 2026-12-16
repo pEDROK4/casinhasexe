@@ -47,8 +47,32 @@ func play(name: String) -> void:
 	p.play()
 
 
+var _loop: AudioStreamPlayer # som de fundo (chuva)
+
+
+## Som contínuo de fundo: "chuva" ou "" (nada).
+func ambient(name: String) -> void:
+	if name == "":
+		if _loop != null:
+			_loop.stop()
+		return
+	if _loop == null:
+		_loop = AudioStreamPlayer.new()
+		_loop.volume_db = -22.0
+		add_child(_loop)
+		var w := _make(3.0, func(_t: float, s: Dictionary) -> float: return _noise(s, 0.25) * 0.8)
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_end = w.data.size() / 2
+		_loop.stream = w
+	_loop.stream_paused = muted
+	if not _loop.playing:
+		_loop.play()
+
+
 func set_muted(on: bool) -> void:
 	muted = on
+	if _loop != null:
+		_loop.stream_paused = on
 	var cfg := ConfigFile.new()
 	cfg.load(SETTINGS) # tudo bem se ainda não existir
 	cfg.set_value("audio", "muted", on)
@@ -82,6 +106,9 @@ func _build() -> void:
 	# pegar móvel (Mover): sobe
 	_streams["lift"] = _make(0.08, func(t: float, s: Dictionary) -> float:
 		return _tone(s, lerpf(300.0, 620.0, t / 0.08)) * sin(PI * t / 0.08) * 0.35)
+	# foto: dois cliques do obturador
+	_streams["photo"] = _make(0.16, func(t: float, s: Dictionary) -> float:
+		return _noise(s, 0.7) * (exp(-t * 160.0) + (exp(-(t - 0.08) * 130.0) if t > 0.08 else 0.0)) * 0.6)
 	# girar: cliquezinho
 	_streams["rotate"] = _make(0.035, func(t: float, s: Dictionary) -> float:
 		return _tone(s, 1400.0) * exp(-t * 120.0) * 0.35)

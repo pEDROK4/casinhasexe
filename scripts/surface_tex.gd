@@ -75,11 +75,13 @@ render_mode specular_disabled, cull_disabled;
 uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 base_col : source_color;
 uniform vec4 line_col : source_color;
+uniform float snow = 0.0;
 void fragment() {
 	vec2 m = texture(mask, UV * 0.25).rg;
 	vec3 c = mix(base_col.rgb, line_col.rgb, m.g);
 	float k = (m.r - 0.5) * 2.0;
-	ALBEDO = k > 0.0 ? mix(c, vec3(1.0), k) : c * (1.0 + k);
+	c = k > 0.0 ? mix(c, vec3(1.0), k) : c * (1.0 + k);
+	ALBEDO = mix(c, vec3(0.89, 0.92, 0.96), snow * (0.75 + 0.25 * m.r));
 	ROUGHNESS = 0.9;
 }
 """
@@ -87,8 +89,8 @@ static var _roof_shader: Shader
 
 
 ## Material da telha `tex` (Catalog.ROOF_TEX) na cor dada.
-static func roof_material(tex: String, color: String) -> ShaderMaterial:
-	var key := "roof/%s/%s" % [tex, color]
+static func roof_material(tex: String, color: String, snow := 0.0) -> ShaderMaterial:
+	var key := "roof/%s/%s/%.1f" % [tex, color, snow]
 	if not _mats.has(key):
 		if _roof_shader == null:
 			_roof_shader = Shader.new()
@@ -99,6 +101,7 @@ static func roof_material(tex: String, color: String) -> ShaderMaterial:
 		mat.set_shader_parameter("mask", get_mask(tex))
 		mat.set_shader_parameter("base_col", base)
 		mat.set_shader_parameter("line_col", base.darkened(0.45))
+		mat.set_shader_parameter("snow", snow)
 		_mats[key] = mat
 	return _mats[key]
 
@@ -121,8 +124,9 @@ static func wall_material(id: String) -> ShaderMaterial:
 
 
 ## Material do piso/chão `id` (kind "floor" ou "ground"): o desenho da família + as cores da variação.
-static func material(kind: String, id: String) -> ShaderMaterial:
-	var key := kind + "/" + id
+## `season` muda a cor da grama (ver season_grass).
+static func material(kind: String, id: String, season := "verao") -> ShaderMaterial:
+	var key := kind + "/" + id + ("/" + season if kind == "ground" else "")
 	if not _mats.has(key):
 		if _shader == null:
 			_shader = Shader.new()
@@ -130,6 +134,9 @@ static func material(kind: String, id: String) -> ShaderMaterial:
 		var def: Dictionary = (Catalog.FLOORS if kind == "floor" else Catalog.GROUNDS)[id]
 		var base := Color.html(def["color"])
 		var line: Color = Color.html(def["line"]) if String(def["line"]) != "" else base.darkened(0.3)
+		if kind == "ground":
+			base = season_grass(base, season)
+			line = season_grass(line, season)
 		var mat := ShaderMaterial.new()
 		mat.shader = _shader
 		mat.set_shader_parameter("mask", get_mask(def["family"]))
@@ -137,6 +144,21 @@ static func material(kind: String, id: String) -> ShaderMaterial:
 		mat.set_shader_parameter("line_col", line)
 		_mats[key] = mat
 	return _mats[key]
+
+
+static func is_leaf(c: Color) -> bool:
+	return c.h > 0.15 and c.h < 0.45 and c.s > 0.22
+
+
+## Grama (e qualquer verde rasteiro) na estação do ano.
+static func season_grass(c: Color, season: String) -> Color:
+	if not is_leaf(c):
+		return c
+	match season:
+		"primavera": return c.lerp(Color("74b04e"), 0.45)
+		"outono": return c.lerp(Color("9c7f42"), 0.6)
+		"inverno": return c.lerp(Color("e3e9f0"), 0.88)
+	return c
 
 
 ## Máscara do desenho de uma família: R = claro/escuro (0,5 = cor pura), G = quanto vira "cor do desenho".

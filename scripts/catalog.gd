@@ -26,7 +26,7 @@ const GROUND_FAMILIES := [
 const FLOOR_CATEGORIES := [["interna", "Área interna"], ["externa", "Área externa"]]
 const OBJECT_CATEGORIES := [
 	["sala", "Sala"], ["cozinha", "Cozinha"], ["quarto", "Quarto"],
-	["banheiro", "Banheiro"], ["externa", "Área externa"], ["piscina", "Piscina"],
+	["banheiro", "Banheiro"], ["teto", "Luzes de teto"], ["externa", "Área externa"], ["piscina", "Piscina"],
 	["lazer", "Lazer"], ["jardim", "Jardim"], ["pets", "Pets"],
 	["bar", "Bar"], ["restaurante", "Restaurante"], ["escola", "Escola"], ["escritorio", "Escritório"], ["garagem", "Garagem"],
 ]
@@ -99,9 +99,20 @@ const PAINT_FAMILIES := [
 ]
 
 ## Tabelas id -> definição (geradas a partir das famílias).
+## Teto (aba Pintura). Todo cômodo fechado já tem o liso branco; "aberto" deixa sem teto.
+const CEIL_FAMILIES := [
+	{"id": "liso", "name": "Teto liso", "pattern": "", "variants": [
+		["Branco", "ece8e0", ""], ["Creme", "f1e2c0", ""], ["Cinza", "a9adb2", ""], ["Grafite", "4a4e55", ""], ["Azul-céu", "a9d3ea", ""],
+		["Azul-noite", "2c3a5c", ""], ["Verde-água", "a9d8c6", ""], ["Rosa", "eebfc8", ""], ["Lilás", "c6b6e2", ""], ["Terracota", "c57a56", ""]]},
+	{"id": "forro", "name": "Forro de madeira", "pattern": "", "variants": [
+		["Clara", "c89a63", ""], ["Mel", "d4a373", ""], ["Nogueira", "8a5a3a", ""], ["Escura", "5c3b26", ""], ["Acinzentada", "a89f94", ""], ["Ipê", "9a5b3c", ""]]},
+	{"id": "aberto", "name": "Sem teto", "pattern": "", "variants": [["Céu aberto", "bfe3f5", ""]]},
+]
+
 static var GROUNDS := _expand(GROUND_FAMILIES)
 static var FLOORS := _expand(FLOOR_FAMILIES)
 static var PAINTS := _expand(PAINT_FAMILIES)
+static var CEILINGS := _expand(CEIL_FAMILIES)
 
 
 static func _expand(families: Array) -> Dictionary:
@@ -122,7 +133,7 @@ static func surface_id(family: String, variant: int) -> String:
 
 ## Variações de uma família de piso ("floor") ou chão ("ground"): [[nome, cor, ""], ...].
 static func surface_variants(kind: String, family: String) -> Array:
-	var fams: Array = {"floor": FLOOR_FAMILIES, "ground": GROUND_FAMILIES, "paint": PAINT_FAMILIES}.get(kind, [])
+	var fams: Array = {"floor": FLOOR_FAMILIES, "ground": GROUND_FAMILIES, "paint": PAINT_FAMILIES, "ceil": CEIL_FAMILIES}.get(kind, [])
 	for f in fams:
 		if f["id"] == family:
 			return f["variants"].map(func(v): return [v[0], v[1], ""])
@@ -184,10 +195,14 @@ const V_ELETRO := [
 	["Creme", "f1e4c4", ""], ["Inox", "cfd6dd", ""]]
 const V_CUPULA := [
 	["Branca", "f4f6f8", ""], ["Preta", "2b2b2e", ""], ["Laranja", "e67e22", ""], ["Verde", "7cb342", ""], ["Azul", "5f7fa6", ""]]
+const V_PENDENTE := [
+	["Branco", "f4f1ea", ""], ["Preto", "2b2b2e", ""], ["Verde", "5f8f6a", ""], ["Azul", "4f6f99", ""], ["Cobre", "b87348", ""], ["Amarelo", "e8c14a", ""]]
+const V_METAL_TETO := [["Dourado", "d4b24a", ""], ["Preto", "2b2b2e", ""], ["Prata", "c7ccd2", ""], ["Cobre", "b87348", ""], ["Branco", "f4f1ea", ""]]
+const V_PAPEL := [["Vermelha", "d9574a", ""], ["Rosa", "f0b3c0", ""], ["Azul", "9cc3dd", ""], ["Verde", "b5d3a0", ""]]
 const V_FELTRO := [
 	["Azul", "2f5d9a", ""], ["Vermelho", "8e2a2a", ""], ["Roxo", "5e35b1", ""], ["Preto", "2b2b2e", ""], ["Cinza", "7d8590", ""]]
 ## Acabamentos de parede (aba Pintura): rodapé embaixo, friso no meio, moldura em cima.
-const TRIMS := {"rodape": "Rodapé", "friso": "Friso", "moldura": "Moldura de teto"}
+const TRIMS := {"rodape": "Rodapé", "friso": "Friso", "moldura": "Moldura de teto", "guarnicao": "Guarnição"}
 const V_TRIM := [["Branco", "f4f1ea", ""], ["Madeira clara", "c9a574", ""], ["Madeira escura", "5c3b26", ""],
 	["Preto", "2b2b2e", ""], ["Cinza", "8d939b", ""], ["Dourado", "d4b24a", ""], ["Verde", "3d6b4a", ""], ["Azul", "2e4a6b", ""]]
 const V_COLUNA := [["Bege", "e8dcc4", ""], ["Cinza", "8d939b", ""], ["Concreto", "b3ada3", ""], ["Preta", "2b2b2e", ""], ["Terracota", "c98b6a", ""]]
@@ -284,6 +299,22 @@ const OBJECTS := {
 	"notebook": {"name": "Notebook", "tag": "NOTE", "size_q": Vector2i(2, 2), "color": "9aa3ad", "mount": "surface", "cats": ["quarto", "escritorio", "escola"]},
 	"cooktop": {"name": "Cooktop", "tag": "COOK", "size_q": Vector2i(3, 2), "color": "1c1c1e", "mount": "surface", "on": ["balcao", "pia", "ilha", "bancada_gourmet", "bancada_gourmet_dupla", "churrasqueira_grande"], "cats": ["cozinha", "externa"]},
 	"micro_ondas": {"name": "Micro-ondas", "tag": "MICR", "size_q": Vector2i(3, 2), "color": "eef1f4", "mount": "surface", "variants": V_ELETRO, "cats": ["cozinha"]},
+	# --- presos no teto (mount "ceiling"). "hang" = altura em que o fio encontra a base do teto: 9/0
+	# desce a luminária e o fio estica a partir dali (sem "hang" ela fica colada no teto) ---
+	"plafon": {"name": "Plafon", "tag": "PLAF", "size_q": Vector2i(2, 2), "color": "fff4dc", "mount": "ceiling", "cats": ["teto", "quarto", "banheiro", "cozinha"], "light": {"part": 0, "range": 5.5, "energy": 1.0}},
+	"spot_teto": {"name": "Spot embutido", "tag": "SPOT", "size_q": Vector2i(1, 1), "color": "fff4dc", "mount": "ceiling", "cats": ["teto", "banheiro", "cozinha"], "light": {"part": 0, "range": 3.5, "energy": 0.8}},
+	"trilho_spots": {"name": "Trilho com spots", "tag": "TRIL", "size_q": Vector2i(6, 1), "color": "2b2b2e", "mount": "ceiling", "variants": V_METAL_TETO, "cats": ["teto", "sala", "escritorio"], "light": {"part": 0, "range": 5.0, "energy": 1.0}},
+	"painel_led": {"name": "Painel de LED", "tag": "LED", "size_q": Vector2i(4, 2), "color": "f7fbff", "mount": "ceiling", "cats": ["teto", "cozinha", "escritorio", "escola", "garagem"], "light": {"part": 0, "range": 6.0, "energy": 1.1, "color": "f0f4ff"}},
+	"lampada_fio": {"name": "Lâmpada no fio", "tag": "LFIO", "size_q": Vector2i(1, 1), "color": "2b2b2e", "mount": "ceiling", "hang": 0.4, "cats": ["teto", "garagem", "bar"], "light": {"part": 0, "range": 4.5, "energy": 0.9, "color": "ffc27a"}},
+	"pendente": {"name": "Pendente", "tag": "PEND", "size_q": Vector2i(2, 2), "color": "e67e22", "mount": "ceiling", "hang": 0.52, "variants": V_PENDENTE, "cats": ["teto", "sala", "cozinha", "restaurante"], "light": {"part": 0, "range": 5.0, "energy": 1.0}},
+	"pendente_trio": {"name": "Pendente triplo", "tag": "PEN3", "size_q": Vector2i(6, 2), "color": "2b2b2e", "mount": "ceiling", "hang": 0.5, "hang_x": [-0.5, 0.0, 0.5], "variants": V_PENDENTE, "cats": ["teto", "cozinha", "bar", "restaurante"], "light": {"part": 0, "range": 5.5, "energy": 1.1}},
+	"pendente_palha": {"name": "Pendente de palha", "tag": "PALH", "size_q": Vector2i(3, 3), "color": "c9a574", "mount": "ceiling", "hang": 0.56, "variants": V_MADEIRA, "cats": ["teto", "sala", "externa", "restaurante"], "light": {"part": 0, "range": 5.0, "energy": 1.0, "color": "ffc98a"}},
+	"lanterna_papel": {"name": "Lanterna de papel", "tag": "LPAP", "size_q": Vector2i(3, 3), "color": "fbf4e4", "mount": "ceiling", "hang": 0.62, "variants": V_PAPEL, "cats": ["teto", "quarto", "sala"], "light": {"part": 0, "range": 5.0, "energy": 1.0}},
+	"lustre": {"name": "Lustre clássico", "tag": "LUST", "size_q": Vector2i(4, 4), "color": "d4b24a", "mount": "ceiling", "hang": 0.66, "variants": V_METAL_TETO, "cats": ["teto", "sala", "restaurante"], "light": {"part": 0, "range": 6.5, "energy": 1.2}},
+	"lustre_moderno": {"name": "Lustre em anéis", "tag": "LMOD", "size_q": Vector2i(4, 4), "color": "2b2b2e", "mount": "ceiling", "hang": 0.6, "variants": V_METAL_TETO, "cats": ["teto", "sala", "quarto"], "light": {"part": 0, "range": 6.0, "energy": 1.1, "color": "ffe6c0"}},
+	"lustre_roda": {"name": "Lustre de roda", "tag": "LROD", "size_q": Vector2i(5, 5), "color": "7a5230", "mount": "ceiling", "hang": 0.58, "variants": V_MADEIRA, "cats": ["teto", "sala", "bar", "restaurante"], "light": {"part": 0, "range": 6.0, "energy": 1.1, "color": "ffb765"}},
+	"ventilador_teto": {"name": "Ventilador de teto com luz", "tag": "VENT", "size_q": Vector2i(6, 6), "color": "a8794a", "mount": "ceiling", "hang": 0.34, "variants": V_MADEIRA, "cats": ["teto", "quarto", "sala"], "light": {"part": 0, "range": 5.5, "energy": 1.0}},
+	"globo_discoteca": {"name": "Globo de discoteca", "tag": "GLOB", "size_q": Vector2i(2, 2), "color": "cfd6dd", "mount": "ceiling", "hang": 0.46, "cats": ["teto", "bar", "lazer"], "light": {"part": 0, "range": 6.0, "energy": 1.1, "color": "ff6fbf"}},
 	# --- presos na parede (mount "wall"; y = altura da base, em tiles) ---
 	"arandela": {"name": "Arandela", "tag": "ARAN", "size_q": Vector2i(2, 1), "color": "f4e3b1", "mount": "wall", "y": 1.05, "cats": ["sala", "quarto", "banheiro"], "light": {"part": 2, "range": 4.0, "energy": 0.8}},
 	"armario_parede": {"name": "Armário de parede", "tag": "ARMP", "size_q": Vector2i(4, 2), "color": "d9d4c7", "mount": "wall", "y": 1.0, "cats": ["cozinha"]},
@@ -477,6 +508,20 @@ const OBJECTS := {
 ## O id é o do móvel, porta/janela, telhado, família de piso/chão ou pintura.
 const STYLES := [["moderno", "Moderno"], ["classico", "Clássico"], ["rustico", "Rústico"], ["industrial", "Industrial"], ["tropical", "Tropical"], ["infantil", "Infantil"], ["retro", "Retrô"]]
 const ITEM_STYLES := {
+	"plafon": ["moderno"],
+	"spot_teto": ["moderno"],
+	"trilho_spots": ["moderno", "industrial"],
+	"painel_led": ["moderno"],
+	"lampada_fio": ["industrial"],
+	"pendente": ["moderno", "retro"],
+	"pendente_trio": ["moderno", "industrial"],
+	"pendente_palha": ["rustico", "tropical"],
+	"lanterna_papel": ["infantil"],
+	"lustre": ["classico"],
+	"lustre_moderno": ["moderno"],
+	"lustre_roda": ["rustico"],
+	"ventilador_teto": ["tropical", "classico"],
+	"globo_discoteca": ["retro"],
 	"escada_l": ["classico"],
 	"escada_u": ["classico"],
 	"escada_larga": ["classico"],
@@ -718,9 +763,28 @@ static func size_tiles(type: String) -> Vector2:
 	return Vector2(d["size"])
 
 
-## Camada do móvel: "floor", "wall" ou "surface".
+## Camada do móvel: "floor", "rug", "wall", "surface" ou "ceiling".
 static func mount(type: String) -> String:
 	return OBJECTS[type].get("mount", "floor")
+
+
+## Cores da ferramenta Pintar móvel (além de qualquer outra, no seletor).
+const V_TINT := [["Branco", "f4f1ea", ""], ["Cinza", "8d939b", ""], ["Preto", "2b2b2e", ""], ["Madeira clara", "c9a574", ""], ["Madeira escura", "6b4a2b", ""],
+	["Vermelho", "b5382f", ""], ["Laranja", "dd7f35", ""], ["Amarelo", "e8c14a", ""], ["Verde", "4f8f5b", ""], ["Azul", "3f74ad", ""], ["Roxo", "7d5aa6", ""], ["Rosa", "e39ab4", ""]]
+## Cores das luzes; a primeira devolve a cor de fábrica do objeto.
+const V_LIGHT := [["Original", "ffd29a", ""], ["Quente", "ffb765", ""], ["Neutra", "fff0d8", ""], ["Fria", "cfe4ff", ""], ["Vermelha", "ff4a3d", ""],
+	["Laranja", "ff8a2a", ""], ["Verde", "58e07a", ""], ["Azul", "4a8cff", ""], ["Roxa", "a86bff", ""], ["Rosa", "ff6fbf", ""]]
+const LIGHT_POWERS := [["Apagada", 0.0], ["Fraca", 0.5], ["Normal", 1.0], ["Forte", 1.7]]
+const SEASONS := [["verao", "Verão"], ["outono", "Outono"], ["inverno", "Inverno"], ["primavera", "Primavera"]]
+const WEATHERS := [["limpo", "Céu limpo"], ["nublado", "Nublado"], ["chuva", "Chuva"], ["neve", "Neve"], ["neblina", "Neblina"]]
+## Plantas que mudam com a estação (as tropicais só ganham neve, não ficam amarelas).
+const SEASON_PLANTS := ["arvore", "arbusto", "laranjeira", "macieira", "mangueira", "limoeiro", "jabuticabeira", "hera", "buganvilia",
+	"morangueiro", "tomateiro", "pimenteira", "abacaxizeiro", "bananeira", "coqueiro"]
+const TROPICAL := ["abacaxizeiro", "bananeira", "coqueiro"]
+
+
+static func is_light(type: String) -> bool:
+	return OBJECTS[type].has("light")
 
 
 ## Telhados (ferramenta de arrastar um retângulo). Cor escolhida nas amostras.

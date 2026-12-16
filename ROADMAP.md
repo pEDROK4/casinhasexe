@@ -30,26 +30,27 @@ construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 
 ## Prioridade 2: ferramentas de construção
 - [x] Paredes diagonais (parede, meia parede, muro, cerca e cerca viva; arraste a ~45°)
-- [ ] Portas e janelas na diagonal
-- [ ] Quadros e itens de parede na diagonal
+- [x] Portas e janelas na diagonal
+- [x] Quadros e itens de parede na diagonal
 - [x] Pisos em triângulo (meia célula na diagonal; Alt = só um triângulo; cômodo preenche certinho)
 - [x] Altura de cada parede (baixa, média, alta): botão "Altura" ou U escolhe a das paredes novas; traçar por cima muda uma pronta
-- [ ] Empurrar/puxar paredes para redimensionar o cômodo
-- [ ] Mover o cômodo inteiro com tudo dentro
+- [x] Empurrar/puxar paredes para redimensionar o cômodo (Mover > Parede)
+- [x] Mover o cômodo inteiro com tudo dentro (Mover > Cômodo; Ctrl copia)
 - [x] Destaque do que a ferramenta vai pegar (móvel, parede, lado da parede) e escolha precisa entre móveis encostados
-- [ ] Selecionar vários móveis (caixa de seleção, Shift+clique)
+- [x] Selecionar vários móveis (caixa de seleção, Shift+clique)
 - [x] Ajustar altura de móveis, quadros e janelas (9 desce, 0 sobe, Shift = passo maior)
 - [x] Colunas (quadrada, redonda, clássica, pilar de madeira; encaixam nos cantos da grade)
 - [x] Rodapé, friso e moldura de teto (aba Pintura) e pintura em meia parede (cima/baixo)
-- [ ] Acabamentos (rodapé/friso/moldura) também em volta de portas e janelas
+- [x] Guarnição em volta de portas e janelas (aba Pintura)
 
 ## Prioridade 3: estrutura
 - [x] Fundação (casa elevada 0,5; degraus automáticos nas portas da borda)
-- [x] Mais andares (térreo + 3) e porão
+- [x] Mais andares (térreo + 3)
 - [x] Escadas em L, U, caracol, larga e moderna (sem corrimão)
 - [x] Plataformas (0,15 a 0,9; altura com 9/0)
 - [x] Arcos e passagens sem porta
-- [ ] Teto visível no 3D com cor própria (a câmera sempre olha de cima: decidir como mostrar)
+- [x] Teto no 3D com cor própria (aparece de dentro; de cima, só com a ferramenta Teto)
+- [x] Luzes de teto (14 modelos; as de fio descem com 9)
 
 ## Prioridade 4: telhados
 - [x] Inclinação ajustável
@@ -60,26 +61,23 @@ construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 - [x] Puxar bordas para combinar telhados
 
 ## Prioridade 5: terreno e área externa
-- [x] Elevar/aprofundar/nivelar/suavizar terreno (pincel, 9/0 muda o tamanho; paredes, fundação e piscina ficam no plano)
-- [x] Piscinas em andar alto e no porão (tanque elevado); formato livre por célula
+- [x] Piscinas em andar alto (tanque elevado); formato livre por célula
 - [x] Lagos (o fundo é cavado sozinho; boias podem ir no lago)
-- [x] Caminhos que seguem o terreno (pisos e móveis acompanham o relevo)
 - [x] Lotes de tamanhos diferentes (20×15, 30×20, 40×28, 50×40; o save abre no tamanho dele)
-- [x] Pincel age segurando o botão; força com Alt+9/0; altura sob o cursor no status
-- [x] Nivelar na altura do clique (botão direito: altura da casa); borda do lote no nível da rua
-- [x] Altura da casa (a casa inteira sobe/desce; construir em morro faz transição suave)
-- [x] Lagos com nível próprio (9/0 em cima do lago); cavar ao lado alaga, subir o fundo seca
-- [x] Refazer só os blocos do terreno em que o pincel encosta (o 3D é montado em seções)
-- [ ] Rampa entre dois pontos, curvas de nível no 3D
+- [x] Lagos com nível próprio (9/0 em cima do lago)
+
+### Guardado para depois
+Saíram da tela porque ainda não estavam boas. Casas antigas que usam continuam abrindo.
+- [ ] Relevo do terreno (elevar, cavar, nivelar, altura da casa)
+- [ ] Porão
 
 ## Prioridade 6: conforto e acabamento
-- [ ] Cômodos prontos (salvar e reutilizar)
-- [ ] Ferramenta de design (cores por parte do móvel)
-- [ ] Cor e intensidade das luzes
-- [ ] Valor da casa / orçamento
-- [ ] Animação ao colocar objetos
-- [ ] Modo foto
-- [ ] Clima e estações
+- [x] Cômodos prontos (salvar e reutilizar)
+- [x] Ferramenta de design (cores por parte do móvel)
+- [x] Cor e intensidade das luzes
+- [x] Animação ao colocar objetos
+- [x] Modo foto
+- [x] Clima e estações
 
 ## 💕 Extra: presente
 - [ ] Tela inicial com mensagem
