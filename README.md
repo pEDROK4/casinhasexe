@@ -73,6 +73,9 @@ O cartão da ferramenta tem três modos; apertar H de novo passa para o próximo
 - `scripts/palette.gd`    interface: catálogo, ferramentas e painéis
 - `scripts/ui_theme.gd`   cores, letras e formas da interface (mude o visual aqui)
 - `scripts/ui_icons.gd`   ícones da interface
+- `scripts/surface_tex.gd` materiais de pisos, paredes e telhas (cor do catálogo + imagem)
+- `textures/`             imagens das texturas, com relevo (créditos em `textures/CREDITOS.txt`)
+- `tools/make_textures.py` refaz as texturas a partir dos materiais originais (não é preciso para jogar)
 - `fonts/`                Nunito e Fredoka (licença livre OFL)
 - `scripts/history.gd`    desfazer/refazer
 - `scripts/main.gd`       liga tudo e trata o mouse/teclado

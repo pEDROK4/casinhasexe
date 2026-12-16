@@ -8,7 +8,7 @@ const DEFAULT_GROUND := "grama"
 
 ## Chão e pisos vêm em FAMÍLIAS: cada família é 1 botão e as variações aparecem como
 ## amostras de cor. A variação 0 usa o id da família (os saves antigos continuam iguais);
-## as outras viram "familia:N". pattern = desenho no 2D. Variação: [nome, cor, cor do desenho].
+## as outras viram "familia:N". A imagem em textures/ tem o nome da família. Variação: [nome, cor, cor do desenho].
 const GROUND_FAMILIES := [
 	{"id": "grama", "name": "Grama", "pattern": "grass", "variants": [
 		["Verde", "8bc272", "7aaf62"], ["Escura", "6fa55a", "5e914c"], ["Seca", "b5b56a", "a0a05a"], ["Pisada", "9cb86e", "8aa45f"]]},
@@ -74,7 +74,7 @@ const FLOOR_FAMILIES := [
 ]
 
 ## Pinturas e revestimentos de parede (aba Pintura). Mesmo esquema de famílias e variações;
-## pattern = desenho da textura (gerado em SurfaceTex). Cada LADO da parede tem a sua.
+## pattern = imagem em textures/ (ver SurfaceTex). Cada LADO da parede tem a sua.
 const PAINT_FAMILIES := [
 	{"id": "tinta", "name": "Tinta lisa", "pattern": "w_plain", "variants": [
 		["Branco gelo", "f2efe8", "dedad2"], ["Areia", "e8dcc4", "d2c6ae"], ["Cinza claro", "d6d6d2", "c0c0bc"], ["Azul bebê", "cfe0e8", "b8cad2"],

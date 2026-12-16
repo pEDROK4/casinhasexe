@@ -1742,8 +1742,31 @@ func _wbox(e: Vector3i, center: Vector3, size: Vector3) -> void:
 		# meia parede: a parte de baixo pode ter outra pintura (cada trecho pinta o pedaço dele)
 		for seg in _paint_segments(e, side, center.y - size.y / 2.0, center.y + size.y / 2.0):
 			var h: float = seg[2] - seg[1]
-			var s2 := Vector3(size.x, h, 0.008) if horiz else Vector3(0.008, h, size.z)
-			_surf_box("paint/" + seg[0], Vector3(center.x, (seg[1] + seg[2]) / 2.0, center.z) + off, s2)
+			var ends := _paint_ends(e, side, seg, center.x if horiz else center.z, size.x if horiz else size.z)
+			var mid := (ends.x + ends.y) / 2.0
+			var s2 := Vector3(ends.y - ends.x, h, 0.008) if horiz else Vector3(0.008, h, ends.y - ends.x)
+			_surf_box("paint/" + seg[0], Vector3(mid if horiz else center.x, (seg[1] + seg[2]) / 2.0, center.z if horiz else mid) + off, s2)
+
+
+## De onde até onde vai a pintura `seg` numa caixa de parede (centro `c`, comprimento `len`). A caixa
+## passa um pouco da célula para fechar os cantos; se a vizinha em linha tem outra pintura, esta para
+## na divisa, senão as duas disputariam a mesma faixa.
+func _paint_ends(e: Vector3i, side: int, seg: Array, c: float, len: float) -> Vector2:
+	var out := Vector2(c - len / 2.0, c + len / 2.0)
+	if e.z > 1:
+		return out
+	var dir := Vector3i(1, 0, 0) if e.z == 0 else Vector3i(0, 1, 0)
+	var from := float(e.x if e.z == 0 else e.y)
+	if out.x < from and _other_paint(e - dir, side, seg):
+		out.x = from
+	if out.y > from + 1.0 and out.y < from + 1.0 + WALL_T and _other_paint(e + dir, side, seg):
+		out.y = from + 1.0
+	return out
+
+
+func _other_paint(e: Vector3i, side: int, seg: Array) -> bool:
+	var there := _paint_segments(e, side, seg[1], seg[2])
+	return not there.is_empty() and there[0][0] != seg[0]
 
 
 ## Trechos pintados de um lado entre as alturas y0 e y1: [[pintura, de, até], ...].

@@ -2294,7 +2294,3 @@ func _demo_house() -> void:
 	data.place_object("planta", Vector2i(5, 4) * BuildData.SUB, 0)
 	data.place_object("cama", Vector2i(11, 5) * BuildData.SUB, 0)
 	data.place_object("vaso", Vector2i(12, 8) * BuildData.SUB, 0)
-
-
-func _exit_tree() -> void:
-	SurfaceTex.finish()

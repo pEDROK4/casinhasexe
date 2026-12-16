@@ -1,0 +1,10 @@
+Texturas feitas a partir de materiais do ambientCG (https://ambientcg.com), de Lennart Demes,
+em domínio público: licença CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+
+Materiais usados:
+Bricks101, Carpet012, Clay002, Concrete034, Concrete036, Concrete047A, Fabric061, Grass005,
+Ground048, Ground080, Ground093C, Marble012, Plaster001, Rock023, Rocks006, Rocks022,
+RoofingTiles012A, RoofingTiles014A, ThatchedRoof001A, Tiles093, Travertine009, Wood048,
+Wood049, Wood058
+
+A montagem está em tools/make_textures.py.

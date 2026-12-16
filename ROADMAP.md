@@ -19,7 +19,7 @@ construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 ## Prioridade 1: o essencial para "parecer Sims"
 - [x] Paredes baixas / recorte no 3D (modos alto, recortado, baixo): tecla P ou End
 - [ ] Modelos 3D reais (`.glb`) no lugar das caixas, com as caixas como reserva
-- [ ] Texturas de verdade para pisos, paredes e telhados
+- [x] Texturas de verdade para pisos, paredes e telhados (fotos CC0, com relevo e brilho)
 - [x] Rotação: R = 45° (já existia), Alt+R = 15°, Shift inverte o sentido
 - [x] Colocação livre com Alt (móveis podem se sobrepor)
 - [x] Posição mais fina: Alt anda de 1/16 em 1/16 de tile (saves antigos continuam abrindo)
