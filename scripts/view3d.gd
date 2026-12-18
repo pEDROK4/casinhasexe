@@ -78,6 +78,7 @@ var _pick_objects_ok := false
 var _pick_walls_ok := false
 var _opaque: Array = [] # [Transform3D, Color]
 var _soft: Array = []   # caixas de móvel: iguais, com as quinas arredondadas
+var _sway: Array = []   # plantas do entorno dos cenários (malha própria): balançam com o vento
 var _glass: Array = []
 var _framed := false
 var _dirty := false
@@ -148,6 +149,9 @@ var _moon_disk: MeshInstance3D
 var _stars: MultiMeshInstance3D
 var _lamp_pool: Array = []
 var _lamp_timer := 0.0
+var _scen_ridges := false # o cenário aberto tem serras (névoa mais longe)
+var _relief_tex: ImageTexture # relevo do cenário aberto (alturas, 1 texel por tile)
+var _relief_area := Vector4() # origem x, z e tamanho em tiles do relevo, para os shaders
 var _lamp_target := Vector3(INF, 0, 0)
 
 
@@ -223,8 +227,7 @@ func _update_cam() -> void:
 		target.x = clampf(target.x, town.position.x + 10.0, town.end.x - 10.0)
 		target.z = clampf(target.z, town.position.y + 10.0, town.end.y - 10.0)
 	if env != null: # a névoa de distância começa depois do que a câmera está olhando
-		env.fog_depth_begin = dist + 60.0
-		env.fog_depth_end = dist + 290.0
+		_fog_range()
 	var off := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * dist
 	cam.position = target + off
 	cam.look_at(target, Vector3.UP)
@@ -242,6 +245,14 @@ func _ground_axes() -> Array:
 
 
 ## Câmera do 3D. Retorna true se o evento era de câmera (aí as ferramentas não o recebem).
+## Zoom máximo (afastando). Nos cenários ele é curto: de mais longe a câmera via, por cima, o fim
+## da mata e o descampado até as serras. Lote grande pode afastar um pouco mais, até 70.
+func max_zoom() -> float:
+	if data == null or not Scenarios.fixed(data.scenario):
+		return 170.0
+	return clampf(maxf(data.cols, data.rows) * 1.6, 60.0, 70.0)
+
+
 ## Botão do meio arrastando = girar (com Shift = mover); Alt+esquerdo também gira (touchpad);
 ## sem ferramenta selecionada (free_left), o esquerdo sozinho gira. Roda = zoom.
 ## alt_cam = false: Alt fica para a colocação livre de móveis (o botão do meio continua girando).
@@ -249,7 +260,7 @@ func handle_camera_input(event: InputEvent, free_left: bool, alt_cam := true) ->
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
-				dist = maxf(1.5 if free_cam else 4.0, dist * 0.9) if event.button_index == MOUSE_BUTTON_WHEEL_UP else minf(120.0 if Scenarios.fixed(data.scenario) else 170.0, dist / 0.9)
+				dist = maxf(1.5 if free_cam else 4.0, dist * 0.9) if event.button_index == MOUSE_BUTTON_WHEEL_UP else minf(max_zoom(), dist / 0.9)
 				_update_cam()
 			return true
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
@@ -527,6 +538,7 @@ func reset_scenery() -> void:
 	if _scen_geo != null:
 		_scen_geo.queue_free()
 		_scen_geo = null
+	_scen_ridges = false
 	for cl in _clouds:
 		cl[0].queue_free()
 	_clouds.clear()
@@ -558,6 +570,9 @@ func _process(dt: float) -> void:
 		_sky.position = cam.position
 	_animate_environment(dt)
 	_animate_pops(dt)
+	for l in _live: # revoada: os pássaros dão voltas devagar
+		if l[0] == "aves":
+			(l[1] as Node3D).rotate_y(l[1].get_meta("speed") * dt)
 	if _falling != null:
 		_place_falling()
 	_lamp_timer -= dt
@@ -603,12 +618,14 @@ func rebuild() -> void:
 		_smoke.clear() # chaminés do bairro anterior não podem soltar fumaça no cenário
 		_build_surroundings()
 		if season != "verao":
-			for it in _opaque + _soft:
+			for it in _opaque + _soft + _sway:
 				it[1] = _season_scenery(it[1])
 		_scen_geo = Node3D.new()
 		add_child(_scen_geo)
 		_scen_geo.add_child(_make_multimesh(_opaque, "opaque"))
 		_scen_geo.add_child(_make_multimesh(_soft, "soft"))
+		if not _sway.is_empty():
+			_scen_geo.add_child(_make_multimesh(_sway, "sway"))
 		_scen_geo.add_child(_make_multimesh(_glow, "glow"))
 		if not _water.is_empty():
 			_scen_geo.add_child(_make_multimesh(_water, "water"))
@@ -616,10 +633,20 @@ func rebuild() -> void:
 			_scen_geo.add_child(_smoke_puffs(sp))
 		if Scenarios.fixed(data.scenario):
 			var g := ScenarioScenery.generate(data.scenario, data.cols, data.rows)
-			_scen_geo.add_child(_hills_mesh(g["hills"], g["hill_color"]))
+			if not g["hills"].is_empty():
+				_scen_geo.add_child(_hills_mesh(g["hills"], g["hill_color"]))
+			_scen_ridges = not g["ridges"].is_empty()
+			if _scen_ridges:
+				_scen_geo.add_child(_ridges_mesh(g["ridges"]))
+			var gc: Color = g["ground"]
+			gc = _season_scenery(gc) if season != "verao" else gc
+			_relief_tex = null if g["relief"].is_empty() else _relief_texture(g["relief"])
+			if _relief_tex != null:
+				_scen_geo.add_child(_relief_mesh(g["relief"], gc))
 			if not g["blots"].is_empty():
-				var gc: Color = g["ground"]
-				_scen_geo.add_child(_blots_mesh(g["blots"], _season_scenery(gc) if season != "verao" else gc))
+				_scen_geo.add_child(_blots_mesh(g["blots"], gc))
+			if not g["shade"].is_empty():
+				_scen_geo.add_child(_blots_mesh(g["shade"], Color.BLACK, true))
 			for l in g["live"]:
 				var node := _live_fx(l)
 				if node != null:
@@ -684,7 +711,7 @@ func rebuild() -> void:
 
 
 func _clear_lists() -> void:
-	for list in [_opaque, _soft, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes, _glow_tint]:
+	for list in [_opaque, _soft, _sway, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes, _glow_tint]:
 		list.clear()
 
 
@@ -1096,7 +1123,7 @@ func _make_multimesh(items: Array, kind: String) -> Node3D:
 	for k in groups:
 		var list: Array = groups[k].filter(func(it): return it.size() < 3)
 		if list.size() < groups[k].size():
-			var joined := _joined_mesh(groups[k].filter(func(it): return it.size() > 2))
+			var joined := _joined_mesh(groups[k].filter(func(it): return it.size() > 2), kind == "sway")
 			joined.material_override = mat
 			if kind == "glass" or kind.begins_with("water"):
 				joined.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1121,13 +1148,22 @@ func _make_multimesh(items: Array, kind: String) -> Node3D:
 
 
 ## Peças com malha própria ([posição, cor, malha]) numa malha só, com a cor nos vértices.
-func _joined_mesh(list: Array) -> MeshInstance3D:
+## sway = guarda em UV a altura de cada vértice acima do pé da planta (x) e uma fase (y), para o
+## shader do vento.
+func _joined_mesh(list: Array, sway := false) -> MeshInstance3D:
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	var c := PackedColorArray()
+	var uv := PackedVector2Array()
 	for it in list:
 		var xf: Transform3D = it[0]
-		v.append_array(xf * (it[2]["v"] as PackedVector3Array))
+		var wv: PackedVector3Array = xf * (it[2]["v"] as PackedVector3Array)
+		if sway:
+			var base: Vector3 = it[3] if it.size() > 3 else xf.origin
+			var phase := fposmod(base.x * 0.37 + base.z * 0.61, 1.0)
+			for p in wv:
+				uv.append(Vector2(maxf(p.y - base.y, 0.0), phase))
+		v.append_array(wv)
 		# as normais com a inversa transposta: continuam certas se a peça estiver achatada
 		n.append_array(Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO) * (it[2]["n"] as PackedVector3Array))
 		var col := PackedColorArray()
@@ -1139,6 +1175,8 @@ func _joined_mesh(list: Array) -> MeshInstance3D:
 	arr[Mesh.ARRAY_VERTEX] = v
 	arr[Mesh.ARRAY_NORMAL] = n
 	arr[Mesh.ARRAY_COLOR] = c
+	if sway:
+		arr[Mesh.ARRAY_TEX_UV] = uv
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	var mi := MeshInstance3D.new()
@@ -1219,9 +1257,36 @@ void fragment() {
 """
 
 
+## Vento nas plantas do entorno: o deslocamento cresce com a altura acima do pé (UV.x): capim e
+## samambaia mexem uns 3 cm na ponta, a copa de uma árvore alta uns 8 cm. Rajadas lentas que
+## andam pelo mapa (a fase depende do lugar).
+const SWAY_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+void vertex() {
+	float h = UV.x;
+	float amp = 0.035 * smoothstep(0.0, 0.5, h) + 0.012 * max(h - 0.5, 0.0);
+	float t = TIME * 1.2 + VERTEX.x * 0.08 + VERTEX.z * 0.05 + UV.y * 6.283;
+	float gust = 0.65 + 0.35 * sin(TIME * 0.31 + VERTEX.x * 0.02);
+	VERTEX.x += (sin(t) + 0.3 * sin(t * 2.7 + 1.3)) * amp * gust;
+	VERTEX.z += 0.5 * cos(t * 0.8 + 0.7) * amp * gust;
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 0.9;
+}
+"""
+
+
 func _material(kind: String) -> Material:
 	if _mats.has(kind):
 		return _mats[kind]
+	if kind == "sway":
+		var sw := ShaderMaterial.new()
+		sw.shader = Shader.new()
+		sw.shader.code = SWAY_SHADER
+		_mats[kind] = sw
+		return sw
 	if kind == "soft":
 		var soft := ShaderMaterial.new()
 		soft.shader = Shader.new()
@@ -2251,7 +2316,7 @@ func _leaf(c: Color, at: Vector3, type := "") -> Color:
 		"outono":
 			if type in Catalog.TROPICAL:
 				return c
-			return Color(["d98a32", "c65a2e", "dcae3c", "a8592d"][h % 4]) * clampf(c.v * 1.45, 0.75, 1.1)
+			return SurfaceTex.autumn_leaf(at.x, at.z) * clampf(c.v * 1.45, 0.75, 1.1)
 		"primavera":
 			if type in ["arvore", "macieira", "jabuticabeira"] and h % 3 == 0:
 				return Color(["f0a9c4", "f6d3e0"][h % 2]).darkened(clampf(0.6 - c.v, 0.0, 0.3))
@@ -2368,6 +2433,21 @@ func _update_cover() -> void:
 	m.set_shader_parameter("lot", Vector2(data.cols, data.rows))
 
 
+## Onde a névoa de distância começa e termina. Nos cenários com serras ela vai mais longe: as
+## serras já fecham o horizonte, e a névoa só clareia as camadas de trás.
+func _fog_range() -> void:
+	var far := _scen_ridges
+	env.fog_depth_begin = dist + (150.0 if far else 60.0)
+	env.fog_depth_end = dist + (520.0 if far else 290.0)
+
+
+## Luz própria do cenário aberto (ver Scenarios.light); vazio no bairro e nas miniaturas.
+func _scen_light() -> Dictionary:
+	if data == null or not surroundings or transparent:
+		return {}
+	return Scenarios.light(data.scenario)
+
+
 ## O tempo por cima da hora do dia: céu cinza, sol fraco, neblina.
 func _apply_weather(day: float) -> void:
 	var gray: float = {"nublado": 0.8, "chuva": 1.0, "neve": 0.75, "neblina": 0.85}.get(weather, 0.0)
@@ -2376,8 +2456,7 @@ func _apply_weather(day: float) -> void:
 	var thick: bool = weather in ["chuva", "neve", "neblina"]
 	env.fog_enabled = surroundings
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL if thick else Environment.FOG_MODE_DEPTH
-	env.fog_depth_begin = dist + 60.0
-	env.fog_depth_end = dist + 290.0
+	_fog_range()
 	env.fog_depth_curve = 1.6
 	light.shadow_opacity = 0.85 - gray * 0.5
 	if gray > 0.0:
@@ -2394,6 +2473,11 @@ func _apply_weather(day: float) -> void:
 			_cloud_mat.albedo_color = _cloud_mat.albedo_color.lerp(Color(lum * 0.85, lum * 0.89, lum * 0.97), gray)
 			_cloud_mat.emission = _cloud_mat.albedo_color
 	env.fog_light_color = env.background_color
+	var sl := _scen_light()
+	if sl.has("fog") and not thick: # névoa de distância na cor do cenário (pêssego no outono)
+		env.fog_light_color = env.background_color.lerp(Color(sl["fog"]), 0.55 * day) # meio céu, meio pêssego
+		env.ambient_light_color = env.ambient_light_color.lerp(Color(sl["fog"]), day * 0.2)
+	env.fog_sky_affect = 0.2 if sl.has("fog") and not thick else 1.0 # céu fica azul; só a terra some no pêssego
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.0
 	env.fog_density = {"neblina": 0.016, "neve": 0.005, "chuva": 0.004}.get(weather, 1.0)
@@ -2552,17 +2636,30 @@ func _build_surroundings() -> void:
 		_decor(t["type"], Vector3(t["pos"].x, -0.05, t["pos"].y), t["yaw"], t["scale"])
 
 
+## Plantas do entorno que balançam com o vento.
+const SWAY_TYPES := ["arvore", "pinheiro", "macieira", "arbusto", "capim", "samambaia", "juncos", "flores_campo"]
+
+
 ## Entorno de um cenário pronto (ScenarioScenery): chão em volta, manchas, água e itens.
 func _build_scenario(g: Dictionary) -> void:
 	var cols_f := float(data.cols)
 	var rows_f := float(data.rows)
 	var big := 700.0
 	var gc: Color = g["ground"]
-	# moldura de chão em volta do lote (não por baixo dele), como no bairro
-	_box(Vector3(-big / 4.0, -0.55, rows_f / 2.0), Vector3(big / 2.0, 1.0, big), gc)
-	_box(Vector3(cols_f + big / 4.0, -0.55, rows_f / 2.0), Vector3(big / 2.0, 1.0, big), gc)
-	_box(Vector3(cols_f / 2.0, -0.55, -big / 4.0), Vector3(cols_f, 1.0, big / 2.0), gc)
-	_box(Vector3(cols_f / 2.0, -0.55, rows_f + big / 4.0), Vector3(cols_f, 1.0, big / 2.0), gc)
+	# moldura de chão em volta do lote (não por baixo dele), como no bairro; com relevo, a moldura
+	# fica em volta da área do relevo, e o relevo (_relief_mesh) cobre o resto
+	var hole := Rect2(0, 0, cols_f, rows_f)
+	var rf: Dictionary = g["relief"]
+	if not rf.is_empty():
+		hole = Rect2(rf["origin"], Vector2(rf["nx"] - 1, rf["nz"] - 1))
+	var hx := hole.position.x
+	var hz := hole.position.y
+	var hw := hole.size.x
+	var hd := hole.size.y
+	_box(Vector3(hx - big / 4.0, -0.55, hz + hd / 2.0), Vector3(big / 2.0, 1.0, big), gc)
+	_box(Vector3(hx + hw + big / 4.0, -0.55, hz + hd / 2.0), Vector3(big / 2.0, 1.0, big), gc)
+	_box(Vector3(hx + hw / 2.0, -0.55, hz - big / 4.0), Vector3(hw, 1.0, big / 2.0), gc)
+	_box(Vector3(hx + hw / 2.0, -0.55, hz + hd + big / 4.0), Vector3(hw, 1.0, big / 2.0), gc)
 	for pt in g["patches"]:
 		var sz: Vector2 = pt["size"]
 		_opaque.append([Transform3D(Basis(Vector3.UP, pt["yaw"]) * Basis.from_scale(Vector3(sz.x, 0.1, sz.y)), Vector3(pt["pos"].x, pt["y"], pt["pos"].y)), pt["color"]])
@@ -2570,14 +2667,30 @@ func _build_scenario(g: Dictionary) -> void:
 		var sz: Vector2 = w["size"]
 		_water.append([Transform3D(Basis(Vector3.UP, w["yaw"]) * Basis.from_scale(Vector3(sz.x, 0.06, sz.y)), Vector3(w["pos"].x, w["y"], w["pos"].y)), w["color"]])
 	for d in g["decor"]:
-		_decor(d["type"], Vector3(d["pos"].x, d["y"], d["pos"].y), d["yaw"], d["scale"])
+		var y: float = d["y"] if d.get("abs", false) else d["y"] + ScenarioScenery.height_at(g, d["pos"])
+		var swaying: bool = d["type"] in SWAY_TYPES and not d.get("abs", false) # as das serras estão longe demais
+		var mark := _opaque.size()
+		_decor(d["type"], Vector3(d["pos"].x, y, d["pos"].y), d["yaw"], d["scale"], d.get("tilt", Vector2.ZERO))
+		if swaying: # peças com malha própria vão para o grupo que balança (com o pé da planta)
+			var tail: Array = _opaque.slice(mark)
+			_opaque.resize(mark)
+			for it in tail:
+				if it.size() > 2:
+					_sway.append(it + [Vector3(d["pos"].x, y, d["pos"].y)])
+				else:
+					_opaque.append(it)
 	_smoke.append_array(g["smoke"])
+	for w in g["glows"]: # janelas acesas: vidro escuro de dia, luz quente quando escurece
+		var at: Vector3 = w["pos"]
+		_glow.append([Transform3D(Basis(Vector3.UP, w["yaw"]) * Basis.from_scale(w["size"]), at), Color("2b3a4a")])
+		_lamps.append([w["light"], Color("ffc070"), 4.5, 0.9])
 
 
 ## Manchas no chão dos cenários (folhas caídas, musgo, terra batida e folhinhas soltas): polígonos
 ## chatos de borda irregular, todos numa malha só. mix = quanto da cor entra sobre o chão; soft =
 ## três camadas, mais fraca na borda e forte no meio (a mancha "esfuma" no chão).
-func _blots_mesh(blots: Array, ground: Color) -> MeshInstance3D:
+## shade = sombras de contato: cor escura translúcida (alpha) por cima do que já está no chão.
+func _blots_mesh(blots: Array, ground: Color, shade := false) -> MeshInstance3D:
 	var v := PackedVector3Array()
 	var c := PackedColorArray()
 	for i in blots.size():
@@ -2592,7 +2705,8 @@ func _blots_mesh(blots: Array, ground: Color) -> MeshInstance3D:
 				var a := TAU * k / sides
 				var j := 1.0 if sides < 6 else 0.84 + 0.14 * sin(a * 2.0 + i * 1.7 + ly[0] * 3.0) + 0.08 * sin(a * 3.0 + i * 0.9)
 				ring.append(ctr + Vector3(cos(a) * r.x * j, 0.0, sin(a) * r.y * j).rotated(Vector3.UP, b["yaw"]))
-			var col: Color = ground.lerp(b["color"], float(b.get("mix", 1.0)) * float(ly[1]))
+			var col: Color = Color(b["color"], float(b["alpha"]) * float(ly[1])) if shade \
+				else ground.lerp(b["color"], float(b.get("mix", 1.0)) * float(ly[1]))
 			for k in sides:
 				v.append_array([ctr, ring[k], ring[(k + 1) % sides]]) # face para cima
 				c.append_array([col, col, col])
@@ -2606,9 +2720,17 @@ func _blots_mesh(blots: Array, ground: Color) -> MeshInstance3D:
 	arr[Mesh.ARRAY_COLOR] = c
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
+	var mat: Material
+	if _relief_tex != null: # com relevo, as manchas sobem com o chão no shader
+		mat = _relief_material(BLOTS_SHADER_SHADE if shade else BLOTS_SHADER)
+	else:
+		var sm := StandardMaterial3D.new()
+		sm.vertex_color_use_as_albedo = true
+		sm.roughness = 1.0
+		if shade:
+			sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat = sm
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
@@ -2619,10 +2741,13 @@ func _blots_mesh(blots: Array, ground: Color) -> MeshInstance3D:
 ## Elemento vivo de um cenário: partículas leves em volta do terreno.
 func _live_fx(l: Dictionary) -> Node3D:
 	var kind: String = l["kind"]
+	if kind == "aves":
+		return _circling_birds(l)
 	var cfg: Dictionary = {
-		"folhas": {"n": 46, "life": 9.0, "size": Vector2(0.22, 0.16), "grav": -0.35, "vel": 0.5, "cols": ["d98a32", "c65a2e", "dcae3c", "a8592d"], "glow": false, "alpha": false},
+		"folhas": {"n": 46, "life": 9.0, "size": Vector2(0.17, 0.22), "grav": -0.35, "vel": 0.5, "cols": ["d98a32", "c65a2e", "dcae3c", "a8592d"], "glow": false, "alpha": false},
 		"petalas": {"n": 70, "life": 8.0, "size": Vector2(0.12, 0.09), "grav": -0.25, "vel": 0.6, "cols": ["f8bbd0", "f4a6c0", "ffffff"], "glow": false, "alpha": false},
 		"vagalumes": {"n": 60, "life": 7.0, "size": Vector2(0.07, 0.07), "grav": 0.0, "vel": 0.25, "cols": ["fff3a0", "ffe27a"], "glow": true, "alpha": false},
+		"borboletas": {"n": 10, "life": 7.0, "size": Vector2(0.3, 0.22), "grav": 0.0, "vel": 0.45, "cols": ["fff6d8", "f4c430", "e8873a", "ffffff"], "glow": false, "alpha": false},
 		"vapor": {"n": 40, "life": 5.0, "size": Vector2(1.2, 1.2), "grav": 0.25, "vel": 0.15, "cols": ["ffffff"], "glow": false, "alpha": true},
 	}.get(kind, {})
 	if cfg.is_empty():
@@ -2667,7 +2792,22 @@ func _live_fx(l: Dictionary) -> Node3D:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if cfg["glow"] or cfg["alpha"] else BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	if cfg["alpha"]:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	if cfg["glow"]:
+	if kind == "borboletas": # vagam devagar perto do chão, batendo as asas
+		p.gravity = Vector3.ZERO
+		p.damping_min = 0.0
+		p.damping_max = 0.1
+		p.angular_velocity_min = -30.0
+		p.angular_velocity_max = 30.0
+	if kind in ["folhas", "borboletas"]: # folha que vira no ar / asas que batem (o shader achata e desachata a largura)
+		p.scale_amount_min = 0.6 if kind == "folhas" else 0.85
+		p.scale_amount_max = 1.4 if kind == "folhas" else 1.15
+		var sm := ShaderMaterial.new()
+		sm.shader = _leaf_fall_shader()
+		sm.set_shader_parameter("speed", 1.0 if kind == "folhas" else 7.0)
+		var leaf := _leaf_mesh(cfg["size"]) if kind == "folhas" else _butterfly_mesh(cfg["size"])
+		leaf.surface_set_material(0, sm)
+		p.mesh = leaf
+	elif cfg["glow"]:
 		var sphere := SphereMesh.new()
 		sphere.radius = cfg["size"].x
 		sphere.height = cfg["size"].x * 2.0
@@ -2681,8 +2821,135 @@ func _live_fx(l: Dictionary) -> Node3D:
 	return p
 
 
-func _decor(type: String, pos: Vector3, yaw: float, scale: float) -> void:
-	var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * scale), pos)
+## Folha chata em gota (ponta em cima, base embaixo), plano XY, para as partículas.
+static func _leaf_mesh(size: Vector2) -> ArrayMesh:
+	var w := size.x * 0.5
+	var h := size.y * 0.75
+	var ring := [Vector3(0, h, 0), Vector3(w * 0.75, h * 0.35, 0), Vector3(w, -h * 0.15, 0), Vector3(w * 0.55, -h * 0.65, 0),
+		Vector3(0, -h, 0), Vector3(-w * 0.55, -h * 0.65, 0), Vector3(-w, -h * 0.15, 0), Vector3(-w * 0.75, h * 0.35, 0)]
+	var v := PackedVector3Array()
+	for k in ring.size():
+		v.append_array([Vector3(0, -h * 0.1, 0), ring[k], ring[(k + 1) % ring.size()]])
+	var n := PackedVector3Array()
+	n.resize(v.size())
+	n.fill(Vector3(0, 0, 1))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = n
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+
+## Borboleta: duas asas (cada uma um losango) abertas no plano XY, para as partículas.
+static func _butterfly_mesh(size: Vector2) -> ArrayMesh:
+	var w := size.x * 0.5
+	var h := size.y * 0.5
+	var v := PackedVector3Array()
+	for sx in [-1.0, 1.0]:
+		var a := Vector3(0, h * 0.2, 0)
+		var b := Vector3(sx * w, h, 0)
+		var c := Vector3(sx * w * 0.9, -h * 0.2, 0)
+		var d := Vector3(sx * w * 0.5, -h, 0)
+		var e := Vector3(0, -h * 0.4, 0)
+		v.append_array([a, b, c, a, c, e, e, c, d])
+	var n := PackedVector3Array()
+	n.resize(v.size())
+	n.fill(Vector3(0, 0, 1))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = n
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+
+## Revoada (além dos bandos que atravessam o céu): uns pássaros dando voltas lá no alto, cada um num raio e numa altura, batendo as asas
+## de vez em quando e planando no resto. O nó gira inteiro (ver _process).
+func _circling_birds(l: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.position = l["pos"]
+	root.set_meta("speed", 0.16)
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled, specular_disabled;
+uniform float phase = 0.0;
+void vertex() {
+	float flap = sin(TIME * 9.0 + phase) * smoothstep(0.1, 0.5, sin(TIME * 0.6 + phase));
+	VERTEX.y += abs(VERTEX.x) * (flap * 0.9 + 0.15);
+}
+void fragment() {
+	ALBEDO = vec3(0.17, 0.15, 0.14);
+	ROUGHNESS = 1.0;
+}
+"""
+	var v := PackedVector3Array([Vector3(0, 0, -0.22), Vector3(-0.55, 0, 0.05), Vector3(0, 0, 0.12),
+		Vector3(0, 0, -0.22), Vector3(0, 0, 0.12), Vector3(0.55, 0, 0.05),
+		Vector3(0, 0, 0.1), Vector3(-0.1, 0, 0.32), Vector3(0.1, 0, 0.32)]) # asas e rabo; frente em -z
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	var nn := PackedVector3Array()
+	nn.resize(v.size())
+	nn.fill(Vector3.UP)
+	arr[Mesh.ARRAY_NORMAL] = nn
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for k in int(l.get("n", 4)):
+		var b := MeshInstance3D.new()
+		b.mesh = mesh
+		var m := ShaderMaterial.new()
+		m.shader = sh
+		m.set_shader_parameter("phase", rng.randf() * TAU)
+		b.material_override = m
+		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var a: float = TAU * k / float(l.get("n", 4)) + rng.randf_range(-0.3, 0.3)
+		var r := rng.randf_range(9.0, 14.0)
+		b.position = Vector3(cos(a) * r, rng.randf_range(-1.5, 1.5), sin(a) * r)
+		b.rotation.y = -a # de lado para o centro: voa na tangente do círculo
+		b.rotation.z = 0.25 # inclinado para dentro da curva
+		root.add_child(b)
+	return root
+
+
+## Partícula de folha: sempre de frente para a câmera (como o billboard da Godot), girando no
+## plano dela pelo ângulo da partícula, e virando (largura vai e volta) cada uma no seu ritmo.
+static func _leaf_fall_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled, specular_disabled;
+uniform float speed = 1.0;
+varying float flip;
+void vertex() {
+	float ph = float(INSTANCE_ID) * 2.39;
+	flip = cos(TIME * speed * (1.6 + fract(ph) * 1.4) + ph);
+	VERTEX.x *= max(abs(flip), 0.15);
+	mat4 w = mat4(normalize(INV_VIEW_MATRIX[0]), normalize(INV_VIEW_MATRIX[1]), normalize(INV_VIEW_MATRIX[2]), MODEL_MATRIX[3]);
+	float a = INSTANCE_CUSTOM.x;
+	w = w * mat4(vec4(cos(a), -sin(a), 0.0, 0.0), vec4(sin(a), cos(a), 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+	MODELVIEW_MATRIX = VIEW_MATRIX * w * mat4(vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0),
+		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0), vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+	MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);
+}
+void fragment() {
+	ALBEDO = COLOR.rgb * (0.82 + 0.18 * abs(flip)); // de lado ela escurece um pouco
+	ROUGHNESS = 1.0;
+}
+"""
+	return sh
+
+
+func _decor(type: String, pos: Vector3, yaw: float, scale: float, tilt := Vector2.ZERO) -> void:
+	var b := Basis(Vector3.UP, yaw).scaled(Vector3.ONE * scale)
+	if tilt != Vector2.ZERO: # inclinação leve (árvores da mata)
+		b = Basis.from_euler(Vector3(tilt.x, 0.0, tilt.y)) * b
+	var xf := Transform3D(b, pos)
 	_add_parts(type, xf, Models.parts(type))
 
 
@@ -2958,6 +3225,157 @@ func _shop_body(xf: Transform3D, hd: Dictionary) -> void:
 
 
 ## Morros baixos em volta (low-poly, facetados), na cor da grama da estação.
+# ---------- Relevo dos cenários ----------
+
+## Altura do relevo lida da textura (filtro linear = a mesma conta de ScenarioScenery.height_at).
+const RELIEF_GLSL := """
+uniform sampler2D relief : filter_linear, repeat_disable;
+uniform vec4 area; // origem x, z; tamanho x, z (tiles)
+uniform vec2 texels;
+float relief_h(vec2 p) {
+	vec2 uv = ((p - area.xy) + 0.5) / texels;
+	if (any(lessThan(p, area.xy)) || any(greaterThan(p, area.xy + area.zw))) return 0.0;
+	return textureLod(relief, uv, 0.0).r;
+}
+"""
+
+const RELIEF_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+%s
+uniform vec3 ground : source_color;
+uniform vec3 bed : source_color;
+uniform vec4 hole; // o terreno de construir (lá o relevo não desenha)
+varying float h;
+varying vec2 wp;
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	h = relief_h(wp);
+	VERTEX.y += h;
+	float dx = relief_h(wp + vec2(1.0, 0.0)) - relief_h(wp - vec2(1.0, 0.0));
+	float dz = relief_h(wp + vec2(0.0, 1.0)) - relief_h(wp - vec2(0.0, 1.0));
+	NORMAL = normalize(vec3(-dx, 2.0, -dz));
+}
+void fragment() {
+	if (wp.x > hole.x && wp.y > hole.y && wp.x < hole.z && wp.y < hole.w) discard;
+	// leito do riacho cor de terra molhada; topo das colinas um pouco mais claro
+	ALBEDO = mix(ground * (1.0 + clamp(h, 0.0, 4.0) * 0.025), bed, smoothstep(-0.04, -0.3, h));
+	ROUGHNESS = 1.0;
+}
+"""
+
+const BLOTS_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+%s
+void vertex() {
+	VERTEX.y += relief_h((MODEL_MATRIX * vec4(VERTEX, 1.0)).xz);
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 1.0;
+}
+"""
+
+const BLOTS_SHADER_SHADE := """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, shadows_disabled;
+%s
+void vertex() {
+	VERTEX.y += relief_h((MODEL_MATRIX * vec4(VERTEX, 1.0)).xz);
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ALPHA = COLOR.a;
+}
+"""
+
+
+## As alturas do relevo numa textura de meio float (filtro linear funciona em toda placa GLES3).
+func _relief_texture(r: Dictionary) -> ImageTexture:
+	var img := Image.create_from_data(r["nx"], r["nz"], false, Image.FORMAT_RF, (r["h"] as PackedFloat32Array).to_byte_array())
+	img.convert(Image.FORMAT_RH)
+	_relief_area = Vector4(r["origin"].x, r["origin"].y, r["nx"] - 1, r["nz"] - 1)
+	return ImageTexture.create_from_image(img)
+
+
+func _relief_material(code: String) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = Shader.new()
+	sm.shader.code = code % RELIEF_GLSL
+	sm.set_shader_parameter("relief", _relief_tex)
+	sm.set_shader_parameter("area", _relief_area)
+	sm.set_shader_parameter("texels", Vector2(_relief_area.z + 1.0, _relief_area.w + 1.0))
+	return sm
+
+
+## Chão com relevo: um plano subdividido (1 vértice por tile) que o shader levanta; o terreno de
+## construir fica de fora (discard), e a moldura plana de _build_scenario continua depois dele.
+func _relief_mesh(r: Dictionary, ground: Color) -> MeshInstance3D:
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(r["nx"] - 1, r["nz"] - 1)
+	pm.subdivide_width = r["nx"] - 2
+	pm.subdivide_depth = r["nz"] - 2
+	var mat := _relief_material(RELIEF_SHADER)
+	mat.set_shader_parameter("ground", ground)
+	mat.set_shader_parameter("bed", Color("6e5a40"))
+	mat.set_shader_parameter("hole", Vector4(0.02, 0.02, data.cols - 0.02, data.rows - 0.02))
+	var mi := MeshInstance3D.new()
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.position = Vector3(r["origin"].x + (r["nx"] - 1) / 2.0, -0.05, r["origin"].y + (r["nz"] - 1) / 2.0)
+	mi.custom_aabb = AABB(Vector3(-pm.size.x / 2.0, -2.0, -pm.size.y / 2.0), Vector3(pm.size.x, 8.0, pm.size.y))
+	return mi
+
+
+## Serras dos cenários (ScenarioScenery.ridges): cada camada é um anel com encosta de dentro
+## (a que a câmera vê, mais clara em cima), crista irregular e encosta de fora descendo.
+func _ridges_mesh(ridges: Array) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 180
+	for r in ridges:
+		var col: Color = r["color"]
+		var rows: Array = [] # u: pé de dentro, meio, crista, pé de fora
+		for k in n + 1:
+			var a := TAU * k / n
+			var crest := ScenarioScenery.ridge_point(r, a, 1.0)
+			var outside := crest + Vector3(cos(a) * r["depth"] * 0.4, 0.0, sin(a) * r["depth"] * 0.4)
+			outside.y = -1.5
+			rows.append([ScenarioScenery.ridge_point(r, a, 0.0), ScenarioScenery.ridge_point(r, a, 0.55), crest, outside])
+		var tones := [col.darkened(0.12), col, col.lightened(0.1), col.darkened(0.05)]
+		var pal: Array = r.get("palette", [])
+		for k in n:
+			for j in 3:
+				var a0: Vector3 = rows[k][j]
+				var a1: Vector3 = rows[k + 1][j]
+				var b0: Vector3 = rows[k][j + 1]
+				var b1: Vector3 = rows[k + 1][j + 1]
+				# encosta com mata: cada triângulo pega uma cor da paleta (retalhos de copas)
+				for v in [[a0, j, k], [b0, j + 1, k], [a1, j, k + 1], [a1, j, k + 1], [b0, j + 1, k], [b1, j + 1, k + 1]]:
+					st.set_color(tones[v[1]] if pal.is_empty() else _ridge_tone(pal, r["seed"], v[2], v[1]))
+					st.add_vertex(v[0])
+	st.generate_normals()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Cor de um ponto da encosta com mata: manchas largas que passam de uma cor da paleta para a
+## outra ao longo da serra (coluna k), mais escuras no pé (linha j = 0).
+static func _ridge_tone(pal: Array, seed: float, k: int, j: int) -> Color:
+	var x := 0.5 + 0.3 * sin(k * 0.21 + seed) + 0.2 * sin(k * 0.53 + seed * 2.0 + j)
+	var f := clampf(x, 0.0, 0.999) * (pal.size() - 1)
+	var c := Color(pal[int(f)]).lerp(Color(pal[mini(int(f) + 1, pal.size() - 1)]), f - int(f))
+	return c.darkened(0.12 if j == 0 else 0.0)
+
+
 func _hills_mesh(hills: Array, color := Color(0, 0, 0, 0)) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3260,9 +3678,9 @@ static func _sky_dir(h: float, rise: float) -> Vector3:
 
 ## Direção da luz: gira junto com o astro, mas nunca abaixo de 30° de altura
 ## (luz rasante demais deixa a sombra quadriculada).
-static func _light_dir(d: Vector3) -> Vector3:
+static func _light_dir(d: Vector3, drop := 0.0) -> Vector3:
 	var flat := Vector3(d.x, 0.0, d.z).normalized()
-	var alt := maxf(asin(clampf(d.y, -1.0, 1.0)), deg_to_rad(30.0))
+	var alt := maxf(asin(clampf(d.y, -1.0, 1.0)) - deg_to_rad(drop), deg_to_rad(30.0))
 	return flat * cos(alt) + Vector3.UP * sin(alt)
 
 
@@ -3283,6 +3701,7 @@ func set_time(h: float) -> void:
 	if transparent:
 		return # miniaturas: luz fixa
 	var sun_dir := _sky_dir(time_of_day, 6.0)
+	var sl := _scen_light()
 	var moon_dir := _sky_dir(time_of_day, 18.0)
 	var elev := sun_dir.y # >0 de dia
 	var day := smoothstep(-0.12, 0.3, elev)       # 0 noite .. 1 dia pleno
@@ -3293,8 +3712,10 @@ func set_time(h: float) -> void:
 	light.visible = elev > -0.05
 	if light.visible:
 		# a luz nunca fica rasante demais: sol baixo de verdade causa "acne" de sombra (quadriculado)
-		light.basis = Basis.looking_at(-_light_dir(sun_dir), Vector3.UP)
+		light.basis = Basis.looking_at(-_light_dir(sun_dir, float(sl.get("drop", 0.0))), Vector3.UP)
 	light.light_color = Color(1.0, 0.97, 0.92).lerp(Color(1.0, 0.55, 0.28), low)
+	if sl.has("sun"): # cenário com luz própria (a tarde de outono puxa para o âmbar)
+		light.light_color = light.light_color.lerp(Color(sl["sun"]), 0.65 * day * (1.0 - low))
 	light.light_energy = SUN_ENERGY * smoothstep(-0.05, 0.18, elev) * (1.0 + 0.25 * low)
 	fill.visible = fill_on and light.visible and day > 0.0
 	if fill.visible:
@@ -3341,6 +3762,10 @@ func set_time(h: float) -> void:
 	for l in _live: # vagalumes só aparecem quando escurece
 		if l[0] == "vagalumes":
 			l[1].visible = lamp_level > 0.3
+		elif l[0] == "aves": # de noite (ou com os pássaros desligados) somem
+			l[1].visible = lamp_level < 0.5 and show_birds
+		elif l[0] == "borboletas":
+			l[1].visible = lamp_level < 0.5
 
 
 ## Acende as lâmpadas mais perto do centro da câmera (as da casa têm preferência sobre os postes).

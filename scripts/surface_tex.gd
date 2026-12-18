@@ -173,6 +173,15 @@ static func is_leaf(c: Color) -> bool:
 	return c.h > 0.15 and c.h < 0.45 and c.s > 0.22
 
 
+## Cores das copas no outono; cada árvore pega uma pela posição (o tapete de folhas embaixo
+## dela, nos cenários, usa a mesma conta para combinar com a copa).
+const AUTUMN_LEAVES := ["d98a32", "c65a2e", "dcae3c", "a8592d"]
+
+
+static func autumn_leaf(x: float, z: float) -> Color:
+	return Color(AUTUMN_LEAVES[absi(int(x * 8.0) * 73 + int(z * 8.0) * 151) % 4])
+
+
 ## Grama (e qualquer verde rasteiro) na estação do ano.
 static func season_grass(c: Color, season: String) -> Color:
 	if not is_leaf(c):

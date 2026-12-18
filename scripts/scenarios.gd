@@ -11,6 +11,7 @@ const BAIRRO := "bairro"
 ## size = [colunas, linhas]; time = hora em que o cenário abre (o relógio continua livre).
 const LIST := [
 	{"id": "clareira", "name": "Clareira de outono", "size": [30, 20], "ground": "grama", "season": "outono", "weather": "limpo", "time": 15.5, "live": "folhas",
+		"light": {"sun": "ffc58a", "fog": "f2d2b0", "drop": 5.0},
 		"desc": "Grama musgosa no meio de árvores alaranjadas, cogumelos, pedras com musgo e um riacho raso no canto."},
 	{"id": "prado", "name": "Prado de flores", "size": [30, 20], "ground": "grama", "season": "primavera", "weather": "limpo", "time": 10.5, "live": "carpas",
 		"desc": "Campo de margaridas, lavandas e girassóis, cerca rústica e uma pontezinha sobre o lago das carpas."},
@@ -53,6 +54,12 @@ static func find(id: String) -> Dictionary:
 ## Cenário com estação e tempo travados (todos menos o bairro).
 static func fixed(id: String) -> bool:
 	return id != BAIRRO and not find(id).is_empty()
+
+
+## Luz própria do cenário (vazio = a de sempre): sun = cor do sol de dia, fog = cor da névoa
+## de distância (no lugar do azul do céu), drop = graus a menos na altura do sol (sombras longas).
+static func light(id: String) -> Dictionary:
+	return find(id).get("light", {}) if id != BAIRRO else {}
 
 
 ## Já dá para abrir (o entorno dele está pronto)?

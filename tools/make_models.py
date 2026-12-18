@@ -271,7 +271,13 @@ def tag(pieces, kind="", group=""):
     return [(p[0], p[1], p[2], kind or (p[3] if len(p) > 3 else ""), group) for p in pieces]
 
 
+# Cores dos kits trocadas na hora de salvar: o tronco das árvores do Kenney é salmão e, com a
+# luz quente da tarde, parecia rosa. Fica marrom de madeira.
+RECOLOR = {"#d17c57": "#7a5638", "#d7825b": "#80593a"}
+
+
 def save(name, *groups):
+    groups = [[(RECOLOR.get(p[0], p[0]),) + tuple(p[1:]) for p in g] for g in groups]
     parts = {}
     for g in groups:
         for p in g:
@@ -3423,6 +3429,24 @@ def cogumelos():
                 a = k * 2.4
                 p += ball("#ffffff", (x + r * 0.62 * np.cos(a), h * 0.9 + r * 0.5, z + r * 0.62 * np.sin(a)), r * 0.13, 5, 0.5)
     p += pblob("#5f8f4a", (0, 0.01, 0), (0.36, 0.03, 0.3), sides=7)                            # musgo
+    return p
+
+
+@item
+def folhas_secas():
+    """Monte de folhas secas varridas: montinho baixo e folhas soltas por cima e em volta (1 x 1)."""
+    g = np.random.default_rng(7)
+    cols = ["#c65a2e", "#d98a32", "#dcae3c", "#a8592d", "#8f4a2a"]
+    p = pblob("#9a5a2a", (0, 0.11, 0), (0.78, 0.22, 0.66), sides=11)
+    p += pblob("#b8692e", (0.06, 0.17, -0.03), (0.5, 0.18, 0.42), sides=9)
+    for k in range(40):
+        a, r = g.uniform(0, 2 * np.pi), np.sqrt(g.uniform(0, 1))
+        x, z = np.cos(a) * r * 0.36, np.sin(a) * r * 0.3
+        y = 0.13 + 0.09 * (1 - r * r)
+        p += blob(cols[k % 5], (x, y, z), (0.09, 0.012, 0.06), g.uniform(0, 360), g.uniform(-25, 25), 5)
+    for k in range(10):                                                                      # soltas no chão
+        a, r = g.uniform(0, 2 * np.pi), g.uniform(0.36, 0.42)
+        p += blob(cols[k % 5], (np.cos(a) * r, 0.008, np.sin(a) * r), (0.09, 0.012, 0.06), g.uniform(0, 360), 0, 5)
     return p
 
 
