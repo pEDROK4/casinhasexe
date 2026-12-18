@@ -215,6 +215,13 @@ func set_active(on: bool) -> void:
 # ---------- Câmera ----------
 
 func _update_cam() -> void:
+	if data != null and not free_cam: # o centro da câmera não sai do bairro (lá fora é só mata)
+		var town: Rect2 = Scenery.generate(data.cols, data.rows)["town"]
+		target.x = clampf(target.x, town.position.x + 10.0, town.end.x - 10.0)
+		target.z = clampf(target.z, town.position.y + 10.0, town.end.y - 10.0)
+	if env != null: # a névoa de distância começa depois do que a câmera está olhando
+		env.fog_depth_begin = dist + 60.0
+		env.fog_depth_end = dist + 290.0
 	var off := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * dist
 	cam.position = target + off
 	cam.look_at(target, Vector3.UP)
@@ -598,6 +605,7 @@ func rebuild() -> void:
 			_scen_geo.add_child(_make_multimesh(_water, "water"))
 		for sp in _smoke:
 			_scen_geo.add_child(_smoke_puffs(sp))
+		_scen_geo.add_child(_hills_mesh(Scenery.generate(data.cols, data.rows)["hills"]))
 		_scen_glow = _glow.duplicate()
 		_scen_lamps = _lamps.duplicate()
 		_clear_lists()
@@ -2296,7 +2304,14 @@ func _update_cover() -> void:
 ## O tempo por cima da hora do dia: céu cinza, sol fraco, neblina.
 func _apply_weather(day: float) -> void:
 	var gray: float = {"nublado": 0.8, "chuva": 1.0, "neve": 0.75, "neblina": 0.85}.get(weather, 0.0)
-	env.fog_enabled = weather in ["chuva", "neve", "neblina"]
+	# névoa: com chuva, neve e neblina ela fecha tudo; nos outros dias é só a de distância,
+	# que apaga o fim do mundo (mata e morros somem no azul do céu)
+	var thick: bool = weather in ["chuva", "neve", "neblina"]
+	env.fog_enabled = surroundings
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL if thick else Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = dist + 60.0
+	env.fog_depth_end = dist + 290.0
+	env.fog_depth_curve = 1.6
 	light.shadow_opacity = 0.85 - gray * 0.5
 	if gray > 0.0:
 		var lum := lerpf(0.05, 0.56 if weather == "chuva" else 0.72, day)
@@ -2314,7 +2329,7 @@ func _apply_weather(day: float) -> void:
 	env.fog_light_color = env.background_color
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.0
-	env.fog_density = {"neblina": 0.016, "neve": 0.005, "chuva": 0.004}.get(weather, 0.0)
+	env.fog_density = {"neblina": 0.016, "neve": 0.005, "chuva": 0.004}.get(weather, 1.0)
 	if _falling != null:
 		var b := lerpf(0.35, 1.0, day)
 		(_falling.material_override as ShaderMaterial).set_shader_parameter("col",
@@ -2405,12 +2420,16 @@ func _build_surroundings() -> void:
 	var sw := Scenery.SIDEWALK_W
 	var hz: Array = sc["hroads"]
 	var vx: Array = sc["vroads"]
-	for z0 in hz: # ruas (bem compridas: somem no horizonte)
-		_box(Vector3(cx, 0.0, z0 + rw / 2.0), Vector3(big, 0.1, rw), Scenery.ROAD_COL)
+	# ruas: atravessam o bairro e seguem pela mata até sumir na névoa, antes dos morros
+	var town: Rect2 = sc["town"]
+	var reach := Scenery.WOODS_W + 25.0
+	var tc := town.get_center()
+	for z0 in hz:
+		_box(Vector3(tc.x, 0.0, z0 + rw / 2.0), Vector3(town.size.x + reach * 2.0, 0.1, rw), Scenery.ROAD_COL)
 	for x0 in vx:
-		_box(Vector3(x0 + rw / 2.0, 0.002, rows_f / 2.0), Vector3(rw, 0.1, big), Scenery.ROAD_COL)
-	var x := cx - 200.0
-	while x < cx + 200.0: # faixas tracejadas (interrompidas nos cruzamentos)
+		_box(Vector3(x0 + rw / 2.0, 0.002, tc.y), Vector3(rw, 0.1, town.size.y + reach * 2.0), Scenery.ROAD_COL)
+	var x := town.position.x - reach
+	while x < town.end.x + reach: # faixas tracejadas (interrompidas nos cruzamentos)
 		var free := true
 		for x0 in vx:
 			if x > x0 - 0.8 and x < x0 + rw + 0.8:
@@ -2419,8 +2438,8 @@ func _build_surroundings() -> void:
 			for z0 in hz:
 				_box(Vector3(x, 0.055, z0 + rw / 2.0), Vector3(1.2, 0.01, 0.14), Scenery.LINE_COL)
 		x += 2.6
-	var z := rows_f / 2.0 - 200.0
-	while z < rows_f / 2.0 + 200.0:
+	var z := town.position.y - reach
+	while z < town.end.y + reach:
 		var free2 := true
 		for z0 in hz:
 			if z > z0 - 0.8 and z < z0 + rw + 0.8:
@@ -2506,6 +2525,14 @@ func _lot(h: Dictionary) -> void:
 			var cxf := xf * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.9), Vector3(gp.x, 0.02, front - 1.45))
 			for part in Models.parts_colored(h.get("car_model", "carro"), car.to_html(false)):
 				_opaque.append(_item(cxf, part, part[2])) # caixa ou malha do modelo
+	if h.get("pad_car", false) and lw / 2.0 - absf(hp.x) - w / 2.0 > 3.2: # carro na entrada, ao lado da casa (se couber)
+		var px: float = hp.x + (w / 2.0 + 1.7) * (1.0 if hp.x <= 0.0 else -1.0)
+		px = clampf(px, -lw / 2.0 + 1.6, lw / 2.0 - 1.6)
+		_lb(xf, px, 0.0, front - 2.6, 2.8, 0.04, 5.2, Color("bdb9b1"))
+		gaps.append([px, 3.0])
+		var pxf := xf * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.9), Vector3(px, 0.02, front - 2.4))
+		for part in Models.parts_colored(h.get("car_model", "carro"), Color(Scenery.CAR_COLORS[int(h["lit"]) % Scenery.CAR_COLORS.size()]).to_html(false)):
+			_opaque.append(_item(pxf, part, part[2]))
 	_fence(xf, h, gaps)
 	_house_body(xf * Transform3D(Basis.IDENTITY, Vector3(hp.x, 0, hp.y)), h)
 	# quintal de trás
@@ -2513,7 +2540,6 @@ func _lot(h: Dictionary) -> void:
 	if pool != Vector2.INF:
 		_lb(xf, pool.x, 0.0, pool.y, 4.2, 0.1, 2.4, Color("e3e6e8"))
 		_water.append([xf * Transform3D(Basis.from_scale(Vector3(3.6, 0.06, 1.8)), Vector3(pool.x, 0.04, pool.y)), Color("4fb3e8")])
-		_lb(xf, pool.x + 2.6, 0.1, pool.y, 0.6, 0.2, 1.6, Color("f3e0b0")) # espreguiçadeira
 	var tr: Vector2 = h["trampoline"]
 	if tr != Vector2.INF:
 		for sx in [-1, 1]:
@@ -2629,6 +2655,9 @@ func _house_body(xf: Transform3D, hd: Dictionary) -> void:
 	var h := fh * floors + (0.4 if style == "moderna" else 0.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hd["lit"]
+	if style == "loja":
+		_shop_body(xf, hd)
+		return
 	_lb(xf, 0, h / 2.0, 0, w, h, d, wall)
 	_lb(xf, 0, 0.15, 0, w + 0.12, 0.3, d + 0.12, wall.darkened(0.25)) # base
 	var roof_top := h
@@ -2697,6 +2726,79 @@ func _house_body(xf: Transform3D, hd: Dictionary) -> void:
 		_lb(xf, cx, top + 0.05, -d * 0.15, 0.72, 0.1, 0.72, Scenery.CHIMNEY_COL.darkened(0.2))
 		if hd["smoke"]:
 			_smoke.append(xf * Vector3(cx, top + 0.2, -d * 0.15))
+
+
+## Padaria ou café da esquina: platibanda, vitrine acesa, toldo listrado, letreiro e mesinhas.
+func _shop_body(xf: Transform3D, hd: Dictionary) -> void:
+	var w: float = hd["w"]
+	var d: float = hd["d"]
+	var cafe: bool = hd.get("shop", "") == "cafe"
+	var wall := Color("f1e4c8") if not cafe else Color("e6c9a8")
+	var accent := Color("c0504d") if not cafe else Color("3d6b4a")
+	var h := 3.4
+	var f := d / 2.0
+	_lb(xf, 0, h / 2.0, 0, w, h, d, wall)
+	_lb(xf, 0, 0.15, 0, w + 0.12, 0.3, d + 0.12, wall.darkened(0.25))
+	_lb(xf, 0, h + 0.25, 0, w + 0.2, 0.5, d + 0.2, wall.darkened(0.08))     # platibanda
+	_lb(xf, 0, h - 0.05, f + 0.05, w + 0.1, 0.12, 0.1, accent.darkened(0.2))
+	_lb(xf, w * 0.18, 1.35, f + 0.03, w * 0.5, 1.9, 0.06, Color("2b2b2e"))   # vitrine
+	_lb(xf, w * 0.18, 1.35, f + 0.06, w * 0.5 - 0.15, 1.75, 0.04, Color("ffe3a8"), true)
+	_lb(xf, -w * 0.3, 1.1, f + 0.04, 1.0, 2.2, 0.06, Color("6b4a2b"))         # porta
+	_lb(xf, -w * 0.3, 1.25, f + 0.08, 0.6, 1.0, 0.03, Color("ffe3a8"), true)
+	for k in 8: # toldo listrado, inclinado
+		var sx := -w / 2.0 + w * (k + 0.5) / 8.0
+		var c := accent if k % 2 == 0 else Color("f4f1ea")
+		var axf := xf * Transform3D(Basis(Vector3.RIGHT, 0.5), Vector3(sx, 2.75, f + 0.55))
+		_lb(axf, 0, 0, 0, w / 8.0, 0.05, 1.2, c)
+	_lb(xf, 0, 2.38, f + 1.08, w, 0.18, 0.04, accent)
+	_lb(xf, 0, h + 0.2, f + 0.17, w * 0.55, 0.45, 0.06, accent)              # letreiro
+	_lb(xf, 0, h + 0.2, f + 0.21, w * 0.45, 0.22, 0.03, Color("fff3c4"), true)
+	for k in 2: # mesinhas na calçadinha
+		var tx := w * 0.05 + k * 1.6
+		_decor("mesa_bistro", xf * Vector3(tx, 0.0, f + 1.6), hd["yaw"], 1.0)
+
+
+## Morros baixos em volta (low-poly, facetados), na cor da grama da estação.
+func _hills_mesh(hills: Array) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var base := SurfaceTex.season_grass(Scenery.GRASS_OUT, season)
+	var rings := [[1.0, 0.0], [0.86, 0.3], [0.6, 0.66], [0.3, 0.9], [0.0, 1.0]]
+	var sides := 10
+	for hl in hills:
+		var c := base.darkened(0.06 + hl["tone"] * 0.14) if season != "inverno" else base.lerp(Color("e8eef4"), 0.4 + hl["tone"] * 0.3)
+		st.set_color(c)
+		var sz: Vector3 = hl["size"]
+		var b := Basis(Vector3.UP, hl["yaw"])
+		var o := Vector3(hl["pos"].x, -1.5, hl["pos"].y)
+		var pts: Array = []
+		for ri in rings.size():
+			var row: Array = []
+			for k in sides:
+				var a := TAU * k / sides
+				var j := 1.0 + 0.18 * sin(a * 3.0 + hl["tone"] * 9.0) if ri < rings.size() - 1 else 1.0
+				var r: float = rings[ri][0] * 0.5 * j
+				row.append(o + b * Vector3(cos(a) * r * sz.x, rings[ri][1] * sz.y, sin(a) * r * sz.z))
+			pts.append(row)
+		for ri in rings.size() - 1:
+			for k in sides:
+				var k2 := (k + 1) % sides
+				var a0: Vector3 = pts[ri][k]
+				var a1: Vector3 = pts[ri][k2]
+				var b0: Vector3 = pts[ri + 1][k]
+				var b1: Vector3 = pts[ri + 1][k2]
+				for v in [a0, b0, a1, a1, b0, b1]:
+					st.add_vertex(v)
+	st.generate_normals()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
 
 
 ## Telhado de duas águas. along_z = cumeeira da frente para trás (a empena fica virada

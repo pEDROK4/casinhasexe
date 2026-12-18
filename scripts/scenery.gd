@@ -27,6 +27,10 @@ const FENCES := ["", "picket", "wood", "hedge", "wall"]
 const LOT_W := 12.4 # tamanho do lote de cada vizinho (em tiles)
 const LOT_D := 11.4
 const FRONT_YARD := 2.6 # distância da frente da casa até a frente do lote
+const LOT_MIN_W := 9.5   # lotes de larguras variadas
+const LOT_MAX_W := 15.0
+const BACK_GAP := 0.4    # folga entre o terreno e a cerca dos vizinhos
+const WOODS_W := 45.0    # largura da faixa de mata em volta do bairro
 
 static var _cache := {}
 
@@ -47,7 +51,9 @@ static func generate(cols: int, rows: int) -> Dictionary:
 	var road_z := rows_f + sw
 	var far_z := road_z + ROAD_W
 	var depth := 2.0 * LOT_D + 2.0 * sw # quarteirão com duas fileiras de casas
-	var top := -5.0                      # borda de cima do quarteirão do terreno
+	# o quarteirão do terreno vai até a rua de trás: atrás do terreno ficam os quintais
+	# dos vizinhos de trás, encostados na cerca do fundo
+	var top := -BACK_GAP - LOT_D - sw
 	# ruas horizontais (z da borda de cima de cada uma) e verticais (x da borda esquerda)
 	var hz: Array = [top - ROAD_W - depth - ROAD_W, top - ROAD_W, road_z, far_z + depth]
 	var side := cols / 2.0 + 3.0 + 2.0 * LOT_W + sw # meio-quarteirão do terreno
@@ -55,7 +61,7 @@ static func generate(cols: int, rows: int) -> Dictionary:
 	var vx: Array = [cx - side - ROAD_W - bw - ROAD_W, cx - side - ROAD_W, cx + side, cx + side + ROAD_W + bw]
 	var out := {"cx": cx, "road_z": road_z, "far_z": far_z, "hroads": hz, "vroads": vx,
 		"blocks": [], "street_trees": [], "posts": [], "houses": [], "trees": [], "park": Rect2(),
-		"park_items": [], "crosswalks": []}
+		"park_items": [], "crosswalks": [], "hills": [], "town": Rect2()}
 	# faixas de quarteirão: [início, fim, modo] (modo = de que lado(s) ficam as casas)
 	var zs: Array = [[hz[0] - LOT_D - sw, hz[0], "south"]]
 	for k in hz.size() - 1:
@@ -73,21 +79,20 @@ static func generate(cols: int, rows: int) -> Dictionary:
 			if zi == 3 and xi == 3: # a praça: do outro lado da rua, à direita do terreno
 				out["park"] = r
 				_park(r, rng, out)
+			elif r.encloses(Rect2(0, 0, cols, rows)):
+				_fill_home_block(r, cols, rows, rng, out)
 			else:
-				_fill_block(r, zs[zi][2], terrain if r.encloses(terrain) else Rect2(), rng, out)
+				_fill_block(r, zs[zi][2], Rect2(), rng, out)
 			_block_edge(r, terrain, rng, out)
+	_shops(out, cx, far_z)
 	# faixas de pedestres nos cruzamentos da rua principal
 	for x in vx:
 		for e in [x - 1.6, x + ROAD_W + 0.2]:
 			out["crosswalks"].append(Rect2(e, road_z, 1.4, ROAD_W))
-	# árvores soltas no campo, fora do bairro
 	var town := Rect2(xs[0][0], zs[0][0], xs[-1][1] - xs[0][0], zs[-1][1] - zs[0][0])
-	for k in 140:
-		var p := Vector2(cx + rng.randf_range(-170.0, 170.0), rng.randf_range(town.position.y - 60.0, town.end.y + 60.0))
-		if town.grow(2.0).has_point(p):
-			continue
-		var tree := rng.randf() < 0.8
-		out["trees"].append({"type": "arvore" if tree else "arbusto", "pos": p, "yaw": rng.randf() * TAU, "scale": rng.randf_range(0.8, 1.5)})
+	out["town"] = town
+	_woods(town, hz, vx, rng, out)
+	_hills(town, rng, out)
 	_cache[key] = out
 	return out
 
@@ -108,18 +113,133 @@ static func _fill_block(r: Rect2, mode: String, skip: Rect2, rng: RandomNumberGe
 		var cz := inner.position.y + ld * (ri + 0.5)
 		var yaw := PI if row == 0 else 0.0
 		for sg in segs:
-			var span: float = sg[1] - sg[0]
-			if span < LOT_W * 0.8:
-				continue
-			var n := maxi(1, floori(span / LOT_W))
-			var lw := span / n
-			for i in n:
-				var c := Vector2(sg[0] + lw * (i + 0.5), cz)
-				var h := _house(c, yaw, rng, lw, ld)
+			var widths := _split(sg[1] - sg[0], rng)
+			var x: float = sg[0]
+			for i in widths.size():
+				var lw: float = widths[i]
+				var h := _house(Vector2(x + lw / 2.0, cz), yaw, rng, lw, ld)
+				x += lw
 				# cercas: frente, um lado, o outro lado só na ponta, fundo só numa das fileiras
-				var last := (i == n - 1) if row == 1 else (i == 0)
+				var last := (i == widths.size() - 1) if row == 1 else (i == 0)
 				h["fence_sides"] = [true, true, last, row == 1 or mode != "both"]
 				out["houses"].append(h)
+
+
+## Larguras de lotes (entre LOT_MIN_W e LOT_MAX_W) que somam `span`. Vazio se não cabe nenhum.
+static func _split(span: float, rng: RandomNumberGenerator) -> Array:
+	if span < LOT_MIN_W * 0.85:
+		return []
+	var out: Array = []
+	var left := span
+	while left > LOT_MAX_W:
+		var w := rng.randf_range(LOT_MIN_W, LOT_MAX_W)
+		if left - w < LOT_MIN_W:
+			w = left - LOT_MIN_W
+		out.append(w)
+		left -= w
+	out.append(left)
+	return out
+
+
+## O quarteirão do terreno: atrás, uma fileira de casas viradas para a rua de trás, com o
+## fundo encostado no terreno; dos lados, casas viradas para a rua da frente, coladas nas
+## laterais do terreno. Quem encosta no terreno sempre tem cerca, muro ou cerca viva.
+static func _fill_home_block(r: Rect2, cols: int, rows: int, rng: RandomNumberGenerator, out: Dictionary) -> void:
+	var inner := r.grow(-SIDEWALK_W)
+	var back_end := -BACK_GAP
+	var ld_back := back_end - inner.position.y
+	var widths := _split(inner.size.x, rng)
+	var x := inner.position.x
+	for i in widths.size():
+		var lw: float = widths[i]
+		var h := _house(Vector2(x + lw / 2.0, inner.position.y + ld_back / 2.0), PI, rng, lw, ld_back)
+		var touches := x + lw > -0.5 and x < cols + 0.5
+		h["fence_sides"] = [true, true, i == 0, true]
+		if touches and h["fence"] == "":
+			h["fence"] = _pick(rng, ["wood", "hedge", "wall", "picket"])
+		out["houses"].append(h)
+		x += lw
+	var ld := inner.end.y - back_end
+	for sg in [[inner.position.x, -BACK_GAP], [cols + BACK_GAP, inner.end.x]]:
+		var ws := _split(sg[1] - sg[0], rng)
+		var sx: float = sg[0]
+		for i in ws.size():
+			var lw: float = ws[i]
+			var h := _house(Vector2(sx + lw / 2.0, back_end + ld / 2.0), 0.0, rng, lw, ld)
+			var next_to := (i == ws.size() - 1) if sg[0] < 0.0 else (i == 0)
+			h["fence_sides"] = [true, true, true, true]
+			if next_to and (h["fence"] == "" or h["style"] == ""):
+				h["fence"] = _pick(rng, ["wood", "hedge", "wall"])
+				if h["style"] == "":
+					h["style"] = "gable"
+			out["houses"].append(h)
+			sx += lw
+
+
+## Padaria e café na rua da frente, do outro lado, perto do terreno.
+static func _shops(out: Dictionary, cx: float, far_z: float) -> void:
+	var near: Array = []
+	for h in out["houses"]:
+		if h["style"] != "" and absf(float(h["yaw"]) - PI) < 0.01 and h["pos"].y > far_z and h["pos"].y < far_z + LOT_D + 2.0 * SIDEWALK_W:
+			near.append(h)
+	near.sort_custom(func(a, b): return absf(a["pos"].x - cx - 14.0) < absf(b["pos"].x - cx - 14.0))
+	for k in mini(2, near.size()):
+		var h: Dictionary = near[k]
+		h["shop"] = ["padaria", "cafe"][k]
+		h["style"] = "loja"
+		h["floors"] = 1
+		h["garage"] = false
+		h["porch"] = false
+		h["chimney"] = 0
+		h["pool"] = Vector2.INF
+		h["trampoline"] = Vector2.INF
+		h["fence"] = ""
+		h["w"] = minf(float(h["lw"]) - 1.6, 8.5)
+		h["hpos"] = Vector2(0.0, float(h["ld"]) / 2.0 - 1.4 - float(h["d"]) / 2.0)
+		h["deco"] = []
+		h["pad_car"] = false
+
+
+## Mata em volta do bairro: uma faixa de árvores que fecha a vista, mais cheia longe. As ruas
+## seguem por corredores abertos no meio dela e somem na névoa.
+static func _woods(town: Rect2, hz: Array, vx: Array, rng: RandomNumberGenerator, out: Dictionary) -> void:
+	var outer := town.grow(WOODS_W)
+	var tries := int(outer.get_area() - town.get_area()) / 13
+	for k in tries:
+		var p := Vector2(rng.randf_range(outer.position.x, outer.end.x), rng.randf_range(outer.position.y, outer.end.y))
+		if town.grow(1.5).has_point(p):
+			continue
+		var on_road := false
+		for z0 in hz:
+			if p.y > z0 - 2.5 and p.y < z0 + ROAD_W + 2.5:
+				on_road = true
+		for x0 in vx:
+			if p.x > x0 - 2.5 and p.x < x0 + ROAD_W + 2.5:
+				on_road = true
+		if on_road:
+			continue
+		# perto do bairro fica mais ralo (campo com árvores soltas), depois fecha
+		var depth := minf(minf(p.x - town.position.x, town.end.x - p.x), minf(p.y - town.position.y, town.end.y - p.y))
+		var into := clampf(-depth / WOODS_W, 0.0, 1.0)
+		if rng.randf() > 0.15 + into * 0.85:
+			continue
+		var t: String = "arbusto" if rng.randf() < 0.12 else "arvore"
+		out["trees"].append({"type": t, "pos": p, "yaw": rng.randf() * TAU, "scale": rng.randf_range(0.9, 1.7) * (1.0 + into * 0.4)})
+
+
+## Morros baixos em anel depois da mata: fecham o horizonte (a névoa apaga os mais longe).
+static func _hills(town: Rect2, rng: RandomNumberGenerator, out: Dictionary) -> void:
+	var c := town.get_center()
+	var rx := town.size.x / 2.0 + WOODS_W + 30.0
+	var rz := town.size.y / 2.0 + WOODS_W + 30.0
+	for ring in 2:
+		var n := 34 if ring == 0 else 26
+		for k in n:
+			var a := TAU * (k + rng.randf() * 0.6) / n
+			var far := 1.0 + ring * 0.55 + rng.randf() * 0.2
+			var p := c + Vector2(cos(a) * rx * far, sin(a) * rz * far)
+			var size := Vector3(rng.randf_range(45.0, 80.0), rng.randf_range(8.0, 20.0) * (1.0 + ring * 0.8), rng.randf_range(30.0, 55.0)) * (1.0 + ring * 0.5)
+			out["hills"].append({"pos": p, "size": size, "yaw": a + rng.randf_range(-0.3, 0.3), "tone": rng.randf()})
 
 
 ## Calçada do quarteirão: árvores do lado das casas e postes na beira da rua.
@@ -225,6 +345,24 @@ static func _house(pos: Vector2, yaw: float, rng: RandomNumberGenerator, lw: flo
 		deco.append({"type": "caixa_correio", "pos": Vector2(hx + 1.0, ld / 2.0 - 0.5), "yaw": 0.0, "scale": 0.8})
 	if rng.randf() < 0.25:
 		deco.append({"type": _pick(rng, ["gnomo", "flamingo_jardim"]), "pos": Vector2(hx - 1.2, ld / 2.0 - 1.6), "yaw": 0.0, "scale": 1.2})
+	# vida no quintal: bicicleta encostada, cachorro, varal, churrasqueira
+	var hp: Vector2 = h["hpos"]
+	if rng.randf() < 0.2:
+		deco.append({"type": "bicicleta", "pos": Vector2(hp.x + w / 2.0 + 0.5, hp.y + d / 2.0 - 0.6), "yaw": PI / 2.0, "scale": 1.0})
+	var yard := Vector2(rng.randf_range(-lw / 2.0 + 2.5, lw / 2.0 - 2.5), -ld / 2.0 + 2.2)
+	if h["pool"] == Vector2.INF and h["trampoline"] == Vector2.INF:
+		var pick := rng.randf()
+		if pick < 0.2:
+			deco.append({"type": "varal", "pos": yard, "yaw": 0.0, "scale": 1.0})
+		elif pick < 0.32:
+			deco.append({"type": "churrasqueira", "pos": yard, "yaw": PI, "scale": 1.0})
+		elif pick < 0.45:
+			deco.append({"type": "casinha_cachorro", "pos": yard, "yaw": PI, "scale": 1.0})
+			deco.append({"type": "cachorro", "pos": yard + Vector2(1.1, 0.4), "yaw": rng.randf() * TAU, "scale": 1.0})
+	elif h["pool"] != Vector2.INF:
+		deco.append({"type": "espreguicadeira", "pos": h["pool"] + Vector2(2.8, 0.0), "yaw": PI / 2.0, "scale": 1.0})
+	# sem garagem: às vezes o carro fica na entrada, do lado da casa
+	h["pad_car"] = not h["garage"] and rng.randf() < 0.35
 	h["deco"] = deco
 	if style == "": # terreno vazio: só grama, mato e a placa de "vende-se"
 		h["deco"] = deco.filter(func(dc): return dc["type"] in ["arvore", "arbusto"])
@@ -232,6 +370,7 @@ static func _house(pos: Vector2, yaw: float, rng: RandomNumberGenerator, lw: flo
 		h["pool"] = Vector2.INF
 		h["trampoline"] = Vector2.INF
 		h["fence"] = ""
+		h["pad_car"] = false
 	return h
 
 
