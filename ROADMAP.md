@@ -4,7 +4,7 @@ Comparação com o modo construção do The Sims 4. Ordem = impacto para quem go
 construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 
 ## 📍 Onde paramos (17/12/2026)
-Trocando os móveis de caixas por modelos: 224 itens prontos, 95 ainda em caixas (com quinas arredondadas).
+Trocando os móveis de caixas por modelos: 289 itens prontos, 30 ainda em caixas (com quinas arredondadas).
 
 Próximos passos, nesta ordem:
 1. **Bichos e veículos** (feito): carro, hatch, SUV, picape, van e esportivo (Car Kit; também na rua e nas
@@ -17,12 +17,21 @@ Próximos passos, nesta ordem:
    `"walls": [..., "janela"]`). Ainda aproveitáveis de lá: pendentes geométricos, plantas de vaso, chuveiro
    com cortina, lareira de mármore. KayKit (Furniture, Restaurant, Halloween): estilo de brinquedo grosso e
    quase tudo repete o que já temos; não usado.
-2. **Redondos que estão quadrados**: lustre moderno e de roda, trilho e spots, ventilador de teto, globo terrestre,
-   chafariz, gnomo, flamingos, boias.
-3. **Escadas com corrimão** (reta, L, U, caracol) e **área gourmet** (churrasqueiras, forno, bancadas).
-4. **O resto**: piano, aquário, sinuca, hidromassagem, playground, bar, escola, escritório. O que é
-   naturalmente reto (lousa, mural, armários) pode ficar por último ou como está.
-5. Depois dos modelos: música de fundo e a parte do presente (no fim desta lista).
+2. **Redondos que estão quadrados** (feito): spot embutido, trilho com spots, pendente triplo, lustre em anéis,
+   lustre de roda, ventilador de teto, globo, chafariz, gnomo, flamingo de jardim, boia de flamingo e colchão
+   inflável. O painel de LED é reto de propósito e ficou como está.
+3. **Escadas com corrimão e área gourmet** (feito): escada reta, em L, em U (com guarda-corpo no patamar) e
+   caracol; churrasqueira, churrasqueira grande, forno de pizza, bancadas, pia gourmet (torneira com mola) e
+   frigobar (num vão da bancada, com latas e garrafas). Tijolo à vista de verdade (`brickwork` em
+   `make_models.py`). O gabinete do banheiro foi refeito com uma cuba só e torneira fina.
+4. **Sala, banheiro, lazer, bichos, área externa e jardim** (feito): piano, aquário, relógio de pêndulo,
+   xadrez, canto alemão, banheira vitoriana, chuveiro, sinuca, hidromassagem, ofurô, academia, playground,
+   gaiolas e poleiro com a calopsita, casinha de cachorro, gol, basquete, vôlei, varal, carro antigo,
+   trepadeiras, estufa etc. Feitos em código (`make_models.py`, "passo 4").
+5. **O resto** (30): bar e restaurante (chopeira, jukebox, adega, vitrine...), escola e escritório,
+   airfryer, bong, baseado. O que é naturalmente reto (lousa, mural, quadro, painel de LED) pode ficar
+   por último ou como está.
+6. Depois dos modelos: música de fundo e a parte do presente (no fim desta lista).
 
 Para decidir: quinas mais retas (como as do kit) ou mais arredondadas.
 
