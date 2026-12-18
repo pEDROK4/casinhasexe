@@ -56,6 +56,14 @@ O cartão da ferramenta tem três modos; apertar H de novo passa para o próximo
 - No botão da hora, em cima à direita: primavera, verão, outono ou inverno, e céu limpo, nublado, chuva, neve ou neblina. Não muda a casa salva.
 - **Modo foto** (F): formatos, filtros, lente e grade. Espaço tira a foto, Esc sai. As fotos vão para `Documentos/Construtor de Casas/Fotos`.
 
+## Configurações
+No menu inicial (ou em Menu, durante o jogo): **Configurações**. Ficam salvas para as próximas vezes.
+- **Tela**: janela ou tela cheia, resolução da janela (inclusive ultrawide 21:9 e 32:9), tamanho da
+  interface, VSync e limite de quadros. Em tela ultrawide a cena se abre para os lados, sem faixas pretas.
+- **Desempenho**: resolução da cena 3D, bordas suaves, sombras, luz de preenchimento, quantas lâmpadas
+  acendem ao mesmo tempo, carros e pedestres, pássaros.
+- **Som**: volume geral, efeitos e som de fundo. **Câmera**: velocidade no teclado.
+
 ## Controles
 - Clique esquerdo (arrastando): pinta com a ferramenta escolhida
 - Clique direito: apaga (móvel, depois parede, depois piso)
@@ -75,6 +83,8 @@ O cartão da ferramenta tem três modos; apertar H de novo passa para o próximo
 - `scripts/ui_icons.gd`   ícones da interface
 - `scripts/surface_tex.gd` materiais de pisos, paredes e telhas (cor do catálogo + imagem)
 - `textures/`             imagens das texturas, com relevo (créditos em `textures/CREDITOS.txt`)
+- `models/`               modelos dos móveis que não são mais de caixas (créditos em `models/CREDITOS.txt`)
+- `tools/make_models.py`  refaz os modelos a partir dos kits do Kenney (não é preciso para jogar)
 - `tools/make_textures.py` refaz as texturas a partir dos materiais originais (não é preciso para jogar)
 - `fonts/`                Nunito e Fredoka (licença livre OFL)
 - `scripts/history.gd`    desfazer/refazer
@@ -82,6 +92,7 @@ O cartão da ferramenta tem três modos; apertar H de novo passa para o próximo
 - `scripts/scenery.gd`    vizinhança em volta (lotes, estilos de casa, cercas, quintais)
 - `scripts/traffic.gd`    carros e pedestres passando na rua (desenhados no 3D)
 - `scripts/start_menu.gd` menu inicial
+- `scripts/settings_menu.gd` tela de Configurações; `scripts/game_settings.gd` guarda e aplica cada uma
 - `scripts/save_menu.gd`  janela de salvar/carregar (pasta padrão e miniaturas)
 - `scripts/house_files.gd` gravação segura, cópia anterior e salvamento automático
 - `scripts/room_kit.gd`   cômodos prontos (guardar, girar, colocar e os que vêm com o jogo)

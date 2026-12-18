@@ -1,0 +1,25 @@
+{
+ "parts": [
+  {
+   "c": "main",
+   "kind": "",
+   "size": 1656,
+   "v": "H4sIAAAAAAAC/3WSMWoCARRELYJYJJBCMGLrGZLKL1hJOhvBUm/gDQLpPIBNjpDGA8gvBUGPoOA1UsVd9svs7B+rYXh/dmbd6e3PW+Xvy6eV/nye2F0b+CZ85P18OhnquAXfhI98LYfz8bnIZ324f8IbPzfha9txCzLqNtvy/nu1zW45whyVz3yh99udMU+MKyZ86oDdHH24dcVDZnpLHbBbmh+6/zR33i585Mt81Lg9boXv/H7Cx+cyn/nMq/8RtyQ5jY3qnWfb2Ud+9fr26FPpkgkfdM3nW/VdJTkNP9vCHTBf3WJP9a6CEXsb317iy+0Z/z07end8KPVl2Lb14MUq38IvdGf00/CRL/Si92HME+OKCZ86YDdHH25d8ZCZ3lIH7PZg/gFk7JAUeAYAAA==",
+   "n": "H4sIAAAAAAAC/2NgAIGG/QxwQBHbnnI2tdxCFf/sp46fUNxjP8rGGffUMo+KaYhSNw2mvDVY88VgKzcGU/oZnmwAhoKyg3gGAAA="
+  },
+  {
+   "c": "main:-0.25",
+   "kind": "",
+   "size": 288,
+   "v": "H4sIAAAAAAAC/zNbfW9f14ZEWy8eJ7vmwJN2IvbHwGyz1ffsYOIg9p5pG+zQxZHVg9gctrPt0NWjqdmHSw1MHM0NyG7bhyyOpHcfLvVIZmLVi+YGZLfB1QAAwxIkeCABAAA=",
+   "n": "H4sIAAAAAAAC/2NggIEGe4ZRNgYbADzb02IgAQAA"
+  },
+  {
+   "c": "#d5dbe0",
+   "kind": "",
+   "size": 360,
+   "v": "H4sIAAAAAAAC/7urwrYvUtzczovHye6uCpsdEhssbssVDheHsjHEYXoLpXmxqQeLYzEfQxxZPcwuHGbidBuyXnziMD8iuQFDHFkvFnEU9+MQh6sHAP+Gq4poAQAA",
+   "n": "H4sIAAAAAAAC/2NgAIEGewY4IJdNDTOQAaXmNexH4lPAplQ/hA0AbVGUJmgBAAA="
+  }
+ ]
+}

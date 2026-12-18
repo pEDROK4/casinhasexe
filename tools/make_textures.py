@@ -334,7 +334,7 @@ def piscina():
 # ---------- paredes ----------
 
 def w_plain():
-    save("w_plain", noise(40, 12) * 0.006, 0, 0.9, None)
+    save("w_plain", 0, 0, 0.9, None)  # qualquer mancha fraquinha vira degrau visível na parede
 
 
 def w_cimento():

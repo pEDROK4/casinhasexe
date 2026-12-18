@@ -2082,16 +2082,23 @@ static func wall_kinds(type: String) -> Array:
 	return Catalog.OBJECTS[type].get("walls", SOLID_WALLS)
 
 
+## A parede `id` serve para um item que aceita `kinds` ("janela" = qualquer janela)?
+static func _edge_kind_ok(id: String, kinds: Array) -> bool:
+	return id in kinds or ("janela" in kinds and is_window(id))
+
+
 func _wall_rule(type: String, pos: Vector2i, rot: int) -> String:
 	var kinds := wall_kinds(type)
 	var msg := "Esse item precisa ficar encostado numa parede inteira (sem porta, janela ou cerca)."
-	if kinds != SOLID_WALLS:
+	if "janela" in kinds: # cortinas
+		msg = "A cortina precisa de parede ou janela atrás (sem porta nem cerca)."
+	elif kinds != SOLID_WALLS:
 		msg = "Essa trepadeira precisa de uma parede, muro ou cerca atrás (sem porta nem janela)."
 	var span := wall_span(type, pos, rot)
 	if span.is_empty():
 		return msg
 	for e in span:
-		if not get_wall_edge(e) in kinds:
+		if not _edge_kind_ok(get_wall_edge(e), kinds):
 			return msg
 	return ""
 
@@ -2164,7 +2171,7 @@ func nearest_wall_edge(p: Vector2, max_dist := 1.0, kinds: Array = SOLID_WALLS) 
 	for y in range(cy - 1, cy + 3):
 		for x in range(cx - 1, cx + 2): # arestas horizontais (linha y, de x a x+1)
 			var e := Vector3i(x, y, 0)
-			if get_wall_edge(e) in kinds:
+			if _edge_kind_ok(get_wall_edge(e), kinds):
 				var dd := p.distance_to(Vector2(clampf(p.x, x, x + 1), y))
 				if dd < best_d:
 					best_d = dd
@@ -2172,7 +2179,7 @@ func nearest_wall_edge(p: Vector2, max_dist := 1.0, kinds: Array = SOLID_WALLS) 
 	for y in range(cy - 1, cy + 2):
 		for x in range(cx - 1, cx + 3): # arestas verticais (linha x, de y a y+1)
 			var e := Vector3i(x, y, 1)
-			if get_wall_edge(e) in kinds:
+			if _edge_kind_ok(get_wall_edge(e), kinds):
 				var dd := p.distance_to(Vector2(x, clampf(p.y, y, y + 1)))
 				if dd < best_d:
 					best_d = dd
@@ -2181,7 +2188,7 @@ func nearest_wall_edge(p: Vector2, max_dist := 1.0, kinds: Array = SOLID_WALLS) 
 		for x in range(cx - 1, cx + 2):
 			for z in [2, 3]:
 				var e := Vector3i(x, y, z)
-				if get_wall_edge(e) in kinds:
+				if _edge_kind_ok(get_wall_edge(e), kinds):
 					var a := Vector2(x, y if z == 2 else y + 1)
 					var dd := p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, a + Vector2(1, 1 if z == 2 else -1)))
 					if dd < best_d:

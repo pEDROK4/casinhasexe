@@ -2,11 +2,13 @@ class_name View3D
 extends Node3D
 ## Visão 3D da casa/terreno. Lê o BuildData e gera a geometria; não altera nada.
 ## 1 tile = 1 unidade. Eixos: x = coluna, z = linha y = altura.
-## Toda a geometria são caixas, desenhadas com MultiMesh (poucas chamadas de desenho).
+## A geometria são caixas, desenhadas com MultiMesh (poucas chamadas de desenho). Os móveis com
+## modelo próprio (ver Models.mesh_of) são juntados numa malha só por bloco.
 
 # Exposição: se a cena ficar clara demais, diminua; se ficar escura, aumente.
-const SUN_ENERGY := 0.35
+const SUN_ENERGY := 0.33
 const AMBIENT_ENERGY := 0.25
+const FILL_ENERGY := 0.1
 
 var WALL_H := 1.6 # altura da parede sendo montada (cada parede tem a sua)
 const WALL_T := 0.18
@@ -41,7 +43,14 @@ var terrain := true      # desenhar chão/pisos (desligado nas miniaturas de mó
 var surroundings := true # rua, casas e árvores em volta (só visual; desligado nas miniaturas)
 var cam: Camera3D
 var light: DirectionalLight3D
+var fill: DirectionalLight3D # claridade suave do lado oposto ao sol, sem sombra: o lado escuro dos móveis não fica preto
 var env: Environment
+# Configurações do jogo (GameSettings.apply_view muda e chama refresh_lights)
+var fill_on := true      # luz de preenchimento
+var lamp_limit := 8      # lâmpadas acesas ao mesmo tempo (até MAX_LAMPS)
+var show_traffic := true # carros e pedestres na rua
+var show_birds := true
+var cam_speed := 1.0     # câmera no teclado
 var yaw := deg_to_rad(35.0)
 var pitch := deg_to_rad(50.0)
 var dist := 26.0
@@ -68,6 +77,7 @@ var _pick_walls: Array = []
 var _pick_objects_ok := false
 var _pick_walls_ok := false
 var _opaque: Array = [] # [Transform3D, Color]
+var _soft: Array = []   # caixas de móvel: iguais, com as quinas arredondadas
 var _glass: Array = []
 var _framed := false
 var _dirty := false
@@ -119,7 +129,7 @@ var _bird_mat: StandardMaterial3D
 var _env_rng := RandomNumberGenerator.new()
 
 # ---------- Hora do dia ----------
-const MAX_LAMPS := 8 # luzes acesas ao mesmo tempo (as mais perto da câmera); mais que isso pesa no PC
+const MAX_LAMPS := 16 # máximo de luzes acesas ao mesmo tempo (as mais perto da câmera); quantas de fato: lamp_limit
 var time_of_day := 13.0
 var moon: DirectionalLight3D
 var season := "verao"  # Catalog.SEASONS
@@ -144,8 +154,15 @@ func _ready() -> void:
 	light.rotation_degrees = Vector3(-55, -35, 0)
 	light.shadow_enabled = shadows
 	light.light_energy = SUN_ENERGY
+	light.shadow_bias = 0.18
 	light.shadow_normal_bias = 2.5 # sol da manhã/tarde: evita o quadriculado na grama
 	add_child(light)
+	fill = DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-25, 145, 0)
+	fill.light_color = Color(0.86, 0.9, 1.0)
+	fill.light_energy = FILL_ENERGY
+	fill.shadow_enabled = false
+	add_child(fill)
 	moon = DirectionalLight3D.new()
 	moon.light_color = Color(0.62, 0.72, 1.0)
 	moon.shadow_enabled = false # sombra da lua gera chuvisco em placas Intel antigas
@@ -179,6 +196,13 @@ func _ready() -> void:
 			add_child(l)
 			_lamp_pool.append(l)
 	set_time(time_of_day)
+
+
+## Reaplica a hora do dia e as lâmpadas (depois de mudar uma configuração).
+func refresh_lights() -> void:
+	set_time(time_of_day)
+	_lamp_target = Vector3(INF, 0, 0)
+	_lamp_timer = 0.0
 
 
 func set_active(on: bool) -> void:
@@ -328,16 +352,38 @@ func _pick_object_t() -> Array:
 		var to: Vector3 = pb[1] - o
 		if to.length_squared() - pow(to.dot(dir), 2) > pb[2]:
 			continue # o raio nem passa perto deste móvel
-		for inv: Transform3D in pb[3]:
-			var t := _ray_box(inv * o, inv.basis * dir, Vector3(-0.5, -0.5, -0.5), Vector3(0.5, 0.5, 0.5))
+		for k in pb[3].size():
+			var t := _ray_part(pb, k, o, dir)
 			if t >= 0.0 and t < best_t:
 				best_t = t
 				best = pb[0]
 	return [best, best_t]
 
 
+## Distância até a peça k do móvel `pb` (ver _object_pick_boxes), ou -1. As que têm malha só
+## contam se o raio acertar um triângulo: dá para clicar no que está embaixo da mesa.
+func _ray_part(pb: Array, k: int, o: Vector3, dir: Vector3) -> float:
+	var inv: Transform3D = pb[3][k]
+	var lo := inv * o
+	var ld := inv.basis * dir
+	var t := _ray_box(lo, ld, Vector3(-0.5, -0.5, -0.5), Vector3(0.5, 0.5, 0.5))
+	var part: Array = pb[4][k]
+	if t < 0.0 or Models.mesh_of(part) == null:
+		return t
+	var v: PackedVector3Array = part[4]["v"]
+	var size: Vector3 = part[1]
+	lo *= size # da caixa unitária para o tamanho da malha; `t` continua o mesmo
+	ld *= size
+	var best := INF
+	for i in range(0, v.size(), 3):
+		var hit: Variant = Geometry3D.ray_intersects_triangle(lo, ld, v[i], v[i + 1], v[i + 2])
+		if hit != null:
+			best = minf(best, lo.distance_to(hit) / ld.length())
+	return best if best < INF else -1.0
+
+
 ## Móveis à vista, prontos para a mira: [índice, centro, raio² da esfera em volta, inversa de
-## cada peça]. Vale até os dados ou o desenho mudarem (mark_dirty / rebuild).
+## cada peça, peças]. Vale até os dados ou o desenho mudarem (mark_dirty / rebuild).
 func _object_pick_boxes() -> Array:
 	var out: Array = []
 	var up := Vector3(0, _level_y(), 0)
@@ -349,14 +395,15 @@ func _object_pick_boxes() -> Array:
 		xf.origin += up
 		var box := AABB()
 		var invs: Array = []
-		for part in Models.parts_v(ob["type"], int(ob.get("var", 0))):
+		var parts := Models.parts_v(ob["type"], int(ob.get("var", 0)))
+		for part in parts:
 			var size: Vector3 = part[1].max(Vector3.ONE * 0.001) # peça sem espessura não tem inversa
 			var pxf := xf * Transform3D(Basis.from_scale(size), part[0])
 			var pbox := pxf * AABB(Vector3.ONE * -0.5, Vector3.ONE)
 			box = pbox if invs.is_empty() else box.merge(pbox)
 			invs.append(pxf.affine_inverse())
 		if not invs.is_empty():
-			out.append([i, box.get_center(), box.size.length_squared() / 4.0, invs])
+			out.append([i, box.get_center(), box.size.length_squared() / 4.0, invs, parts])
 	return out
 
 
@@ -371,8 +418,7 @@ func pick_part(i: int) -> int:
 		if pb[0] != i:
 			continue
 		for k in pb[3].size():
-			var inv: Transform3D = pb[3][k]
-			var t := _ray_box(inv * o, inv.basis * dir, Vector3(-0.5, -0.5, -0.5), Vector3(0.5, 0.5, 0.5))
+			var t := _ray_part(pb, k, o, dir)
 			if t >= 0.0 and t < best_t:
 				best_t = t
 				best = k
@@ -518,8 +564,8 @@ func _process(dt: float) -> void:
 	if d == Vector2.ZERO and rot == 0.0:
 		return
 	var ax := _ground_axes()
-	target += (ax[0] * d.x + ax[1] * d.y) * dist * 0.6 * dt
-	yaw -= rot * 1.6 * dt
+	target += (ax[0] * d.x + ax[1] * d.y) * dist * 0.6 * cam_speed * dt
+	yaw -= rot * 1.6 * cam_speed * dt
 	_update_cam()
 
 
@@ -541,11 +587,12 @@ func rebuild() -> void:
 	if surroundings and _scen_geo == null:
 		_build_surroundings()
 		if season != "verao":
-			for it in _opaque:
+			for it in _opaque + _soft:
 				it[1] = _season_scenery(it[1])
 		_scen_geo = Node3D.new()
 		add_child(_scen_geo)
 		_scen_geo.add_child(_make_multimesh(_opaque, "opaque"))
+		_scen_geo.add_child(_make_multimesh(_soft, "soft"))
 		_scen_geo.add_child(_make_multimesh(_glow, "glow"))
 		if not _water.is_empty():
 			_scen_geo.add_child(_make_multimesh(_water, "water"))
@@ -608,7 +655,7 @@ func rebuild() -> void:
 
 
 func _clear_lists() -> void:
-	for list in [_opaque, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes, _glow_tint]:
+	for list in [_opaque, _soft, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes, _glow_tint]:
 		list.clear()
 
 
@@ -631,7 +678,7 @@ func _section(id: String, inputs: Array, y: float, build: Callable) -> void:
 		build.call()
 		var node := Node3D.new()
 		var fixed := Node3D.new()
-		for pair in [[_opaque, "opaque"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
+		for pair in [[_opaque, "opaque"], [_soft, "soft"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
 			if not pair[0].is_empty():
 				node.add_child(_make_multimesh(pair[0], pair[1]))
 		for k in _glow_tint:
@@ -742,7 +789,7 @@ func _marks() -> Dictionary:
 	var tr := {}
 	for k in _tris:
 		tr[k] = _tris[k].size()
-	return {"opaque": _opaque.size(), "glass": _glass.size(), "glow": _glow.size(), "water": _water.size(),
+	return {"opaque": _opaque.size(), "soft": _soft.size(), "glass": _glass.size(), "glow": _glow.size(), "water": _water.size(),
 		"water_glass": _water_glass.size(), "lamps": _lamps.size(), "surf": s, "tris": tr}
 
 
@@ -753,7 +800,7 @@ func _shift_since(m: Dictionary, dy: float) -> void:
 
 ## Aplica `xf` em tudo o que foi adicionado depois de `m`.
 func _turn_since(m: Dictionary, xf: Transform3D) -> void:
-	for pair in [[_opaque, "opaque"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
+	for pair in [[_opaque, "opaque"], [_soft, "soft"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
 		for i in range(m[pair[1]], pair[0].size()):
 			pair[0][i][0] = xf * pair[0][i][0]
 	for i in range(m["lamps"], _lamps.size()):
@@ -993,11 +1040,19 @@ func _make_multimesh(items: Array, kind: String) -> Node3D:
 		groups[k].append(it)
 	var mat := _material(kind)
 	for k in groups:
-		var list: Array = groups[k]
+		var list: Array = groups[k].filter(func(it): return it.size() < 3)
+		if list.size() < groups[k].size():
+			var joined := _joined_mesh(groups[k].filter(func(it): return it.size() > 2))
+			joined.material_override = mat
+			if kind == "glass" or kind.begins_with("water"):
+				joined.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(joined)
+		if list.is_empty():
+			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.mesh = _unit_box()
+		mm.mesh = _soft_box() if kind == "soft" else _unit_box()
 		mm.instance_count = list.size()
 		for i in list.size():
 			mm.set_instance_transform(i, list[i][0])
@@ -1011,6 +1066,41 @@ func _make_multimesh(items: Array, kind: String) -> Node3D:
 	return root
 
 
+## Peças com malha própria ([posição, cor, malha]) numa malha só, com a cor nos vértices.
+func _joined_mesh(list: Array) -> MeshInstance3D:
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var c := PackedColorArray()
+	for it in list:
+		var xf: Transform3D = it[0]
+		v.append_array(xf * (it[2]["v"] as PackedVector3Array))
+		# as normais com a inversa transposta: continuam certas se a peça estiver achatada
+		n.append_array(Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO) * (it[2]["n"] as PackedVector3Array))
+		var col := PackedColorArray()
+		col.resize(it[2]["v"].size())
+		col.fill(it[1])
+		c.append_array(col)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = n
+	arr[Mesh.ARRAY_COLOR] = c
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	return mi
+
+
+## Peça de móvel pronta para a lista de desenho; k e grow aumentam um pouco (destaques e fantasmas).
+static func _item(xf: Transform3D, part: Array, col: Color, k := 1.0, grow := 0.0) -> Array:
+	var size: Vector3 = part[1] * k + Vector3.ONE * grow
+	var mesh: Variant = Models.mesh_of(part)
+	if mesh == null:
+		return [xf * Transform3D(Basis.from_scale(size), part[0]), col]
+	return [xf * Transform3D(Basis.from_scale(size / part[1]), part[0]), col, mesh]
+
+
 static var _box_mesh: BoxMesh
 static func _unit_box() -> BoxMesh: # caixa unitária; cada instância escala e gira
 	if _box_mesh == null:
@@ -1018,9 +1108,72 @@ static func _unit_box() -> BoxMesh: # caixa unitária; cada instância escala e 
 	return _box_mesh
 
 
+static var _soft_mesh: ArrayMesh
+## Caixa unitária chanfrada: cada quina tem um vértice por face, e o SOFT_SHADER recua os vértices
+## pelo tamanho de cada instância. As normais são as das faces, então o chanfro parece redondo.
+static func _soft_box() -> ArrayMesh:
+	if _soft_mesh != null:
+		return _soft_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var face := func(pts: Array, out: Vector3) -> void: # pts: [quina, eixo da face]
+		var pos := pts.map(func(q): return q[0] - q[0] * 0.2 * (Vector3.ONE - _axis(q[1])))
+		if (pos[1] - pos[0]).cross(pos[2] - pos[0]).dot(out) > 0.0:
+			pts.reverse() # a frente é no sentido horário
+		for k in range(1, pts.size() - 1):
+			for q in [pts[0], pts[k], pts[k + 1]]:
+				st.set_normal(_axis(q[1]) * q[0].sign())
+				st.add_vertex(q[0])
+	for a in 3:
+		var b := (a + 1) % 3
+		var c := (a + 2) % 3
+		for s in [-0.5, 0.5]:
+			var quad: Array = []
+			for uv in [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]:
+				quad.append([_axis(a) * s + _axis(b) * uv[0] + _axis(c) * uv[1], a])
+			face.call(quad, _axis(a) * s)
+			for t in [-0.5, 0.5]: # aresta entre as faces a e b, ao longo de c
+				var e0: Vector3 = _axis(a) * s + _axis(b) * t - _axis(c) * 0.5
+				var e1 := e0 + _axis(c)
+				face.call([[e0, a], [e1, a], [e1, b], [e0, b]], _axis(a) * s + _axis(b) * t)
+	for x in [-0.5, 0.5]:
+		for y in [-0.5, 0.5]:
+			for z in [-0.5, 0.5]:
+				var q := Vector3(x, y, z)
+				face.call([[q, 0], [q, 1], [q, 2]], q)
+	st.index()
+	_soft_mesh = st.commit()
+	return _soft_mesh
+
+
+static func _axis(i: int) -> Vector3:
+	return [Vector3.RIGHT, Vector3.UP, Vector3.BACK][i]
+
+
+const SOFT_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+void vertex() {
+	vec3 size = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+	float r = min(0.03, min(size.x, min(size.y, size.z)) * 0.3);
+	VERTEX -= sign(VERTEX) * (r / max(size, vec3(0.001))) * (1.0 - abs(NORMAL));
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 0.9;
+}
+"""
+
+
 func _material(kind: String) -> Material:
 	if _mats.has(kind):
 		return _mats[kind]
+	if kind == "soft":
+		var soft := ShaderMaterial.new()
+		soft.shader = Shader.new()
+		soft.shader.code = SOFT_SHADER
+		_mats[kind] = soft
+		return soft
 	if kind.begins_with("floor/") or kind.begins_with("ground/"):
 		# piso com textura (desenho da família + cores da variação), presa ao mundo:
 		# tiles vizinhos continuam o desenho sem emenda
@@ -1955,7 +2108,7 @@ func pop(o: Dictionary) -> void:
 	_clear_lists()
 	_add_parts(o["type"], Transform3D.IDENTITY, Models.hung(o["type"], Models.parts_tint(o["type"], int(o.get("var", 0)), o.get("tint", {})), _drop_of(o)), BuildData.extra_of(o))
 	var node := Node3D.new()
-	for pair in [[_opaque, "opaque"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
+	for pair in [[_opaque, "opaque"], [_soft, "soft"], [_glass, "glass"], [_glow, "glow"], [_water, "water"], [_water_glass, "water_glass"]]:
 		if not pair[0].is_empty():
 			node.add_child(_make_multimesh(pair[0], pair[1]))
 	for k in _glow_tint:
@@ -2144,7 +2297,7 @@ func _update_cover() -> void:
 func _apply_weather(day: float) -> void:
 	var gray: float = {"nublado": 0.8, "chuva": 1.0, "neve": 0.75, "neblina": 0.85}.get(weather, 0.0)
 	env.fog_enabled = weather in ["chuva", "neve", "neblina"]
-	light.shadow_opacity = 1.0 - gray * 0.6
+	light.shadow_opacity = 0.85 - gray * 0.5
 	if gray > 0.0:
 		var lum := lerpf(0.05, 0.56 if weather == "chuva" else 0.72, day)
 		env.background_color = env.background_color.lerp(Color(lum * 0.94, lum * 0.98, lum * 1.05), gray)
@@ -2183,11 +2336,12 @@ func _add_parts(type: String, xf: Transform3D, parts: Array, extra := {}) -> voi
 	var leafy := season != "verao" and type in Catalog.SEASON_PLANTS
 	for i in parts.size():
 		var part: Array = parts[i]
-		if i == gi:
+		if (i == gi) if Models.mesh_of(part) == null else part[3] == "lamp":
 			var lit := Color(extra.get("lc", li.get("color", "ffd29a")))
-			var item := [xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2].lerp(lit, 0.55) if extra.has("lc") else part[2]]
+			var item := _item(xf, part, part[2].lerp(lit, 0.55) if extra.has("lc") else part[2])
 			if power <= 0.0: # apagada: uma peça comum
-				_opaque.append([item[0], (item[1] as Color).darkened(0.25)])
+				item[1] = (item[1] as Color).darkened(0.25)
+				_opaque.append(item)
 				continue
 			if tinted:
 				var gk := "%s:%.1f" % [lit.to_html(false), power]
@@ -2197,6 +2351,11 @@ func _add_parts(type: String, xf: Transform3D, parts: Array, extra := {}) -> voi
 			else:
 				_glow.append(item)
 			_lamps.append([xf * part[0], lit, float(li.get("range", 4.5)) * (1.15 if power > 1.0 else 1.0), float(li.get("energy", 1.0)) * power])
+		elif Models.mesh_of(part) != null:
+			var to: Array = {"water": _water, "water_glass": _water_glass}.get(part[3], _glass if part[2].a < 1.0 else _opaque)
+			if part[3] == "glow": # luzinha: acende na própria cor
+				to = _glow_tint.get_or_add("%s:1.0" % part[2].to_html(false), [])
+			to.append(_item(xf, part, _leaf(part[2], xf.origin, type) if leafy else part[2]))
 		elif part.size() > 3 and part[3] == "glow": # neon e painéis de luz: acendem à noite
 			_glow.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2]])
 		elif part.size() > 3: # água animada ("water" opaca, "water_glass" transparente)
@@ -2204,7 +2363,8 @@ func _add_parts(type: String, xf: Transform3D, parts: Array, extra := {}) -> voi
 		elif part[2].a < 1.0: # cor transparente: vidro
 			_glass.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2]])
 		else:
-			_box_in(xf, part[0], part[1], _leaf(part[2], xf.origin, type) if leafy else part[2])
+			# detalhe fininho não tem quina que apareça: fica na caixa simples, que é mais leve
+			(_soft if part[1][part[1].min_axis_index()] > 0.035 else _opaque).append(_item(xf, part, _leaf(part[2], xf.origin, type) if leafy else part[2]))
 
 
 ## Onde o móvel fica no 3D: centro da caixa, na altura certa (chão, tampo ou parede),
@@ -2345,7 +2505,7 @@ func _lot(h: Dictionary) -> void:
 		if car.a > 0.0:
 			var cxf := xf * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.9), Vector3(gp.x, 0.02, front - 1.45))
 			for part in Models.parts_colored(h.get("car_model", "carro"), car.to_html(false)):
-				_opaque.append([cxf * Transform3D(Basis.from_scale(part[1]), part[0]), part[2]])
+				_opaque.append(_item(cxf, part, part[2])) # caixa ou malha do modelo
 	_fence(xf, h, gaps)
 	_house_body(xf * Transform3D(Basis.IDENTITY, Vector3(hp.x, 0, hp.y)), h)
 	# quintal de trás
@@ -2605,7 +2765,7 @@ func update_cursor(gv: ToolPreview) -> void:
 			if not gv.hover_parts.is_empty() and not pi in gv.hover_parts:
 				continue
 			var part: Array = hp[pi]
-			items.append([oxf * Transform3D(Basis.from_scale(part[1] * 1.06 + Vector3.ONE * 0.02), part[0]), hcol])
+			items.append(_item(oxf, part, hcol, 1.06, 0.02))
 	if gv.hover_face.size() == 2 and data.get_wall_edge(gv.hover_face[0]) != "":
 		var he: Vector3i = gv.hover_face[0]
 		var bxf := _wall_xf(he)
@@ -2649,7 +2809,7 @@ func update_cursor(gv: ToolPreview) -> void:
 			items.append([Transform3D(Basis.from_scale(Vector3(0.5, 0.02, 0.5)), Vector3(xf.origin.x, fy, xf.origin.z)), acc if ok else bad])
 			items.append([Transform3D(Basis.from_scale(Vector3(0.025, maxf(xf.origin.y - fy, 0.01), 0.025)), Vector3(xf.origin.x, (xf.origin.y + fy) / 2.0, xf.origin.z)), Color(1, 1, 1, 0.45)])
 		for part in Models.hung(gv.preview_type, Models.parts(gv.preview_type), drop): # "fantasma" do móvel, mel ou vermelho
-			items.append([xf * Transform3D(Basis.from_scale(part[1] * 1.01), part[0]), acc if ok else bad])
+			items.append(_item(xf, part, acc if ok else bad, 1.01))
 	elif data.in_bounds(gv.hover) and gv.hover_object < 0 and gv.hover_face.is_empty():
 		var hy := 0.08
 		if gv.preview_lift > 0.0:
@@ -2706,7 +2866,7 @@ func _ghost_parts(items: Array, type: String, v: int, xf: Transform3D, col: Colo
 		items.append([xf * Transform3D(Basis.from_scale(Vector3(f.size.x, h, f.size.y) * k), Vector3(f.get_center().x, h / 2.0, f.get_center().y)), col])
 		return
 	for part in Models.parts_v(type, v):
-		items.append([xf * Transform3D(Basis.from_scale(part[1] * k + Vector3.ONE * 0.01), part[0]), col])
+		items.append(_item(xf, part, col, k, 0.01))
 
 
 ## Cômodo pronto sob o cursor: piso, paredes (baixinhas, para ver dentro) e móveis.
@@ -2727,7 +2887,7 @@ func _kit_ghost(items: Array, gv: ToolPreview, col: Color) -> void:
 			continue
 		var xf := Transform3D(Basis(Vector3.UP, -deg_to_rad(o["rot"])), at + Vector3(o["cx"], 0.1, o["cy"]))
 		for part in Models.parts(o["type"]):
-			items.append([xf * Transform3D(Basis.from_scale(part[1]), part[0]), Color(1, 1, 1, 0.4) if gv.preview_kit_ok else col])
+			items.append(_item(xf, part, Color(1, 1, 1, 0.4) if gv.preview_kit_ok else col))
 
 
 func _ghost_material(c: Color) -> Material:
@@ -2835,6 +2995,10 @@ func set_time(h: float) -> void:
 		light.basis = Basis.looking_at(-_light_dir(sun_dir), Vector3.UP)
 	light.light_color = Color(1.0, 0.97, 0.92).lerp(Color(1.0, 0.55, 0.28), low)
 	light.light_energy = SUN_ENERGY * smoothstep(-0.05, 0.18, elev) * (1.0 + 0.25 * low)
+	fill.visible = fill_on and light.visible and day > 0.0
+	if fill.visible:
+		fill.basis = Basis.looking_at(Vector3(sun_dir.x, -0.45, sun_dir.z - 0.4), Vector3.UP)
+	fill.light_energy = FILL_ENERGY * day
 	# lua
 	moon.visible = night > 0.01 and moon_dir.y > 0.0
 	if moon.visible:
@@ -2889,7 +3053,7 @@ func _update_lamps() -> void:
 		cands.sort_custom(func(a, b): return a[0] < b[0])
 	for i in _lamp_pool.size():
 		var node: OmniLight3D = _lamp_pool[i]
-		node.visible = i < cands.size()
+		node.visible = i < cands.size() and i < lamp_limit
 		if node.visible:
 			var l: Array = cands[i][1]
 			node.position = l[0]
@@ -3073,7 +3237,7 @@ func _animate_environment(dt: float) -> void:
 		_bird_timer -= dt
 		if _bird_timer <= 0.0:
 			_bird_timer = _env_rng.randf_range(18.0, 40.0)
-			if lamp_level < 0.5 and not weather in ["chuva", "neve"]:
+			if show_birds and lamp_level < 0.5 and not weather in ["chuva", "neve"]:
 				_spawn_birds()
 	var t := Time.get_ticks_msec() / 1000.0
 	for i in range(_birds.size() - 1, -1, -1):
@@ -3094,6 +3258,11 @@ func _animate_environment(dt: float) -> void:
 ## Deixa um nó 3D para cada carro/pedestre da simulação, na posição atual.
 func _sync_traffic() -> void:
 	if traffic == null:
+		return
+	if not show_traffic: # desligado nas configurações: some com quem estiver na rua
+		for id in _agents:
+			_agents[id].queue_free()
+		_agents.clear()
 		return
 	var alive := {}
 	for a in traffic.agents:
@@ -3128,7 +3297,7 @@ func _make_agent(a: Dictionary) -> Node3D:
 			var opaque: Array = []
 			var lights: Array = []
 			for part in Models.parts_colored(a.get("model", "carro"), a["color"]):
-				var item := [Transform3D(Basis.from_scale(part[1]), part[0]), part[2]]
+				var item := _item(Transform3D.IDENTITY, part, part[2]) # caixa ou malha do modelo
 				(lights if part[2] == Color("fff3c4") else opaque).append(item)
 			root.add_child(_make_multimesh(opaque, "opaque"))
 			if not lights.is_empty():

@@ -1,0 +1,18 @@
+{
+ "parts": [
+  {
+   "c": "#33353c",
+   "kind": "",
+   "size": 1008,
+   "v": "H4sIAAAAAAAC/4WTIQ4CQQxFF0myFg+3QJRyAhw3QeCRc4QFCxqHmVSAArdn4ABYcMya4bdpw6qfn9dOp38nnWfSlG/8mUr6aS6awefAr/xjPZLVpF1c+ka67SEP+nncE/gDw6Crj3zRBLX8h8mGIWC8GXA2rLU+8vWsqDaYQTGv+y3vNqfl/H0l0LloAp8Cv/KYBZ6LueC5gc8mU/F6RtkhjzvBuwd3VH7Aq+wMn73+0f9j+nj7VD7ySb8L3KE4uSsf+ShfMyc5O1S8eZvizMNmNnHyki99t4fL8AMAAA==",
+   "n": "H4sIAAAAAAAC/2NgAIGG/QxwQBHbfpRNW/Y3DRv7jIm6FLNB4L6/rn19lo09pex8oebdsHRAPrthP4QNSVPks+Fm2lPKhvpxP2XsBnskd5LNBsbdfqR4JJsNAMKULBfwAwAA"
+  },
+  {
+   "c": "main",
+   "kind": "lamp",
+   "size": 1728,
+   "v": "H4sIAAAAAAAC/4WUsU1EQQxEaYEQodOFUAKJlwaIEEWACABRw5VADdcE3grgJKogICEi5n9u9+utbywuskbjufGs/XcnH/Z0+nJ59/DoR9NvX3/7bsJ/zl8XfF8f4uB707G5bhwD7sA9wQ36fzU0Db2GXoVb4i3O4smMLjKxqN/4g+eIMxPhbcgq9A5457+/XdW5Xm++pM/15r5yduLkTzql62S9zFnxA8fICW/E/1X+h7lQy9wmnyXpPchW9cLnwA/6apc4YzbvwHm+Pa7zO36utsOed/zmeru8++rirBDPdoP8oFmUZrarih84Tk64zYNZwowOD5U4+f/dY+uV3yJyus/mwZROMouzN+zJsFfqjYiTn9TOXuZAPNwCd6mAU6C5+Fd499lvPN6yypA4+ep25qyy3Us8MKvh+6N2o3mr4o3qL9eLERTABgAA",
+   "n": "H4sIAAAAAAAC/7v9898+BiDY9jnW/jYFbAaGBnsGOKCIvZ8abKDb7JDcSQkb5sf9FLLtqMGmZhiNsunGth9lDw22x8Nf+06W2dmtkYmyp4QdlVK9/12NPTjfUsi2pwYb6DY7qNv2U4ltTyF7H5KZZLMBWKjvTsAGAAA="
+  }
+ ]
+}

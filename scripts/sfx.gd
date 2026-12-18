@@ -12,7 +12,10 @@ const SETTINGS := "user://settings.cfg"
 const MIN_GAP := {"floor": 0.07, "paint": 0.08, "place": 0.05, "erase": 0.06, "wall": 0.04}
 
 var muted := false
-var volume_db := -6.0
+const BASE_DB := -6.0     # efeitos no volume 100%
+const AMBIENT_DB := -22.0 # chuva no volume 100%
+var volume_db := BASE_DB
+var ambient_level := 1.0 # 0..1, das configurações
 var _streams := {}
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
@@ -33,7 +36,7 @@ func _ready() -> void:
 
 
 func play(name: String) -> void:
-	if muted or not _streams.has(name):
+	if muted or volume_db < -70.0 or not _streams.has(name):
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - float(_last.get(name, -10.0)) < float(MIN_GAP.get(name, 0.03)):
@@ -58,7 +61,7 @@ func ambient(name: String) -> void:
 		return
 	if _loop == null:
 		_loop = AudioStreamPlayer.new()
-		_loop.volume_db = -22.0
+		_loop.volume_db = _level_db(AMBIENT_DB, ambient_level)
 		add_child(_loop)
 		var w := _make(3.0, func(_t: float, s: Dictionary) -> float: return _noise(s, 0.25) * 0.8)
 		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -67,6 +70,18 @@ func ambient(name: String) -> void:
 	_loop.stream_paused = muted
 	if not _loop.playing:
 		_loop.play()
+
+
+## Volumes das configurações (0..1): efeitos e som de fundo.
+func set_levels(effects: float, ambient_vol: float) -> void:
+	volume_db = _level_db(BASE_DB, effects)
+	ambient_level = ambient_vol
+	if _loop != null:
+		_loop.volume_db = _level_db(AMBIENT_DB, ambient_vol)
+
+
+static func _level_db(base: float, level: float) -> float:
+	return base + linear_to_db(maxf(clampf(level, 0.0, 1.0), 0.0001))
 
 
 func set_muted(on: bool) -> void:

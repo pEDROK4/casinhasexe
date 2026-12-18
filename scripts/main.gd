@@ -18,6 +18,7 @@ var view3d: View3D
 var traffic: Traffic
 var save_menu: SaveMenu   # janela própria de salvar/carregar (pasta padrão, com miniaturas)
 var start_menu: StartMenu # menu inicial (o bairro gira em 3D ao fundo)
+var settings_menu: SettingsMenu
 var photo: PhotoMode
 var icons: IconMaker
 var kit_rot := 0 # quartos de volta do cômodo pronto na mão
@@ -134,6 +135,10 @@ func _ready() -> void:
 	palette.roof_option.connect(_on_roof_option)
 	palette.show_wall_height(data.build_h)
 	palette.show_sound(not sfx.muted)
+	GameSettings.load_all()
+	GameSettings.apply_display(get_window())
+	GameSettings.apply_render(get_window())
+	GameSettings.apply_audio(sfx)
 	SurfaceTex.warm_up() # texturas dos pisos do 3D, em segundo plano
 	palette.time_changed.connect(func(h: float): view3d.set_time(h))
 
@@ -148,6 +153,7 @@ func _ready() -> void:
 	view3d.traffic = traffic
 	add_child(view3d)
 	palette.show_walls(view3d.wall_mode)
+	GameSettings.apply_view(view3d)
 	_update_status()
 
 	# menus por cima de tudo, com o mesmo visual da barra
@@ -183,6 +189,10 @@ func _ready() -> void:
 	palette.light_power.connect(func(p: float): light_force = p)
 	data.placed.connect(func(o: Dictionary): view3d.pop(o))
 	_load_climate()
+	settings_menu = SettingsMenu.new()
+	settings_menu.theme = palette.theme
+	menus.add_child(settings_menu)
+	settings_menu.changed.connect(_apply_setting)
 	confirm = ConfirmBox.new()
 	confirm.theme = palette.theme
 	menus.add_child(confirm)
@@ -201,7 +211,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _in_start or save_menu.visible or confirm.visible or photo.visible:
+	if _in_start or save_menu.visible or confirm.visible or photo.visible or settings_menu.visible:
 		return # menu aberto: o jogo atrás não recebe nada
 	# botão do meio/roda (ou Alt+esquerdo, ou esquerdo sem ferramenta) mexem na câmera;
 	# o resto segue para as ferramentas
@@ -1827,6 +1837,13 @@ func _save_to(path: String) -> bool:
 	palette.visible = not _in_start
 	start_menu.visible = _in_start
 	if img != null and not img.is_empty():
+		# tela ultrawide (ou 16:10): recorta o meio na proporção da miniatura, para não achatar
+		var want := float(SaveMenu.THUMB.x) / SaveMenu.THUMB.y
+		var have := float(img.get_width()) / img.get_height()
+		if absf(have - want) > 0.02:
+			var w := mini(img.get_width(), roundi(img.get_height() * want))
+			var h := mini(img.get_height(), roundi(w / want))
+			img = img.get_region(Rect2i((img.get_width() - w) / 2, (img.get_height() - h) / 2, w, h))
 		img.resize(SaveMenu.THUMB.x, SaveMenu.THUMB.y, Image.INTERPOLATE_BILINEAR)
 		img.save_png(path.get_basename() + ".png")
 	palette.set_status("Casa \"%s\" salva em: %s" % [current_name, path.get_base_dir()])
@@ -2194,6 +2211,8 @@ func _on_start_choice(action: String) -> void:
 				_opened(""))
 		"load":
 			_load()
+		"settings":
+			settings_menu.open()
 		_ when action.begins_with("new:"): # "new:30x20" = terreno vazio desse tamanho
 			var wh := action.substr(4).split("x")
 			_guard(func():
@@ -2201,6 +2220,20 @@ func _on_start_choice(action: String) -> void:
 				_opened(""))
 		"quit":
 			_guard(_quit)
+
+
+## Uma configuração mudou na tela de Configurações ("" = todas, depois do "Restaurar o padrão").
+func _apply_setting(key: String) -> void:
+	if key in ["", "tela", "resolucao", "interface"]:
+		GameSettings.apply_display(get_window())
+	if key in ["", "vsync", "fps_max", "msaa", "escala_3d"]:
+		GameSettings.apply_render(get_window())
+	if key == "" or key.begins_with("volume"):
+		GameSettings.apply_audio(sfx)
+		if key == "volume_efeitos":
+			_play("ui") # para ouvir como ficou
+	if key in ["", "sombras", "luz_preenchimento", "lampadas", "transito", "passaros", "camera_vel"]:
+		GameSettings.apply_view(view3d)
 
 
 ## Terreno de outro tamanho: refaz o bairro em volta, as ruas e enquadra de novo.

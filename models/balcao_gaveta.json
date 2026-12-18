@@ -1,0 +1,25 @@
+{
+ "parts": [
+  {
+   "c": "accent#8a9099",
+   "kind": "",
+   "size": 1800,
+   "v": "H4sIAAAAAAAC/3WSr0oEURSHBzb5BGIyaBJ8AcO9TQSTWPYNfIANazYL+xomm/UObDJaFMEgVjWucWE5Mnf47m/OaT8+vvPvznRd118+3+SX17fSDXm1/rOcwXPA6ff3Hxejgzzp6XH6lpenXwk9U3UGngNOv7nr92ru7sxMR/eJHM6t2ekz8pqV13fmXfCb29Unp8+39Wr5femr43wjr3byvXgvdwvegXP7YM9e/0nv++rc6usODh/9+cNTWpbPZPxucT5m47O975HXrFxr7f21T+WcRe75Okv7rK43aXb7M+H0zeFcrbW5mr3+HqfP99E3oc97ldOPHL1Rv4t3l/LqHyz202Z7nIdckNPZ0Uk23zhyw+k/vh9mp+c/t52ltuE6t/Kgtmj2+ge8aP96e7B/cyO51g49mz7cP+BNn6g/92etcvqRY3wHMh9G3ggHAAA=",
+   "n": "H4sIAAAAAAAC/2NgAIEGewY4oIQN5u+nnD1YzKA7237osQeju6ianqnhHmqkZzrH6WDxN7FsBoYvf03sQXhwsIdifA26NE+39AMAbjF/3wgHAAA="
+  },
+  {
+   "c": "main",
+   "kind": "",
+   "size": 3888,
+   "v": "H4sIAAAAAAAC/42WsWpVQRCGjyBildKQQhTtBE1qxT0WQWwkhY2KLxAsUwQstVSMtU9go50gFnMhtWArWISADyCopeDdy53l2//M3GuaDB/f7J3dnTPnDMMwG+Z/R8d/bFjGuy+/lPm/EXxMePMvPv5h939tjIw/3Tm2eVzAS8Lp28bedjm8flo8dh+8JJy+vT1/a2TsueAl4c2ve3x97uft5d4X8ZKP4GPCm6+/Vfcb1cOzUs69cx2eLTn3mN2Fx1zzyeUzHfdc5fQzp3Lpn67H9Kwirr0XOJNe9ZjOq+/3RueM1eE9eqzcawNnb8yw/kx9cvd5Plkunzs6eAZ5X6Z351zvS33dl54bzyTgk9qCe5kld9Fx96VmY49lvbfK95lDrrMo4szFs9bxbBaR08dMWLl+cKeW7KVbk/VzvimnnzneG5xpvq91z0s2u9RXB3O4c3g+mcN5izpZv5Ej1yJf1u/eEeSsLVtfzzxwit5FMM9N32WBv6iB82Fdn+t7gb0d9HnR9QPe9T/PZ9X7K+CWvbP0/Zi947I19b60/5Nza/7u/leznUeL+OG7j+XQTpwX5zU+fXZ2VE6/xkcPfk98Os8P7qaOc6mh1VZzyT1XOX1fM8tlDVJbc6JvwnU9rN8tyuv6NX6xPZljfPYbp19rRm5Z5ZzsvTdxCpxJDayNuQGn334ry41qCJxwtkTzP/pO1uci4JNv+GxeZd+6//ONGuzXPj/dWsRbB5vlw7dL7Ryc1/jGm50Jp1/jm1evTXxxLHOcSw2szciRa5mPNcNcqYG10bErfy+0nqzxspcKeEl457P/mYv+LOqv+S1LfGMuuebqs6ZOlqt+sK9wJih3/x+lF2FdMA8AAA==",
+   "n": "H4sIAAAAAAAC/2NgAIGG/QxwQBHbfpCx9w8e9mByC73Z1IrX0fRFn3CmZhgNtvwzLNMhHdkj1d9Dnj2Y6rBBVD4NxrJ3NB0SSIejYYk7X1CznhxEcTUax/QpE4drm586aRoABtMhODAPAAA="
+  },
+  {
+   "c": "main:-0.25",
+   "kind": "",
+   "size": 576,
+   "v": "H4sIAAAAAAAC/5ONerKPz1/frlz3oZ1L5nm7fQaRYLZs1BM7mDiI7fuZzx5dHFk9iP2wisUeXT2amn241MDE0dyA7LZ9yOJIevfhUo9kJla9aG5AdhuyGmS77HZlS9pjC5NZHNZY/QVTD2LrTTDAUI+mZh8uNTBxNDeghAOyOJLefbjUI5mJVS+aG5DdBlcDAEQ/rfBAAgAA",
+   "n": "H4sIAAAAAAAC/2NggIEGe4ZR9iibRDYA7y/n/kACAAA="
+  }
+ ]
+}

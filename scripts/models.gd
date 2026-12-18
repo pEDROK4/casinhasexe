@@ -6,6 +6,8 @@ extends RefCounted
 ## Cor com alfa < 1 vira vidro (transparente) no 3D.
 ## Escala: a parede tem 1,6 de altura e a porta 1,3; móveis altos param por volta de 1,5.
 ## Para criar/ajustar um móvel, mexa só aqui.
+## Móveis com arquivo em models/ (tools/make_models.py) usam a malha dele no lugar das caixas. A
+## lista de peças é a mesma: [centro, tamanho, cor, tipo, malha], com a caixa em volta da parte.
 
 
 static func _b(p: Array, x: float, y: float, z: float, w: float, h: float, d: float, col: Color) -> void:
@@ -369,7 +371,7 @@ static func zones(type: String, v := 0) -> Dictionary:
 	of.fill(-1)
 	var rep: Array = []
 	for i in order:
-		if ps[i].size() > 3 or ps[i][2].a < 1.0:
+		if (ps[i].size() > 3 and not ps[i][3] in ["", "lamp"]) or ps[i][2].a < 1.0:
 			continue
 		for z in rep.size():
 			if _same_paint(ps[rep[z]][2], ps[i][2]):
@@ -412,7 +414,7 @@ static func parts_tint(type: String, v: int, tint: Dictionary) -> Array:
 		var k: float = (src[i][2].get_luminance() + 0.05) / (src[zs["rep"][int(z)]][2].get_luminance() + 0.05)
 		c = c.lerp(Color.WHITE, minf((k - 1.0) * 0.5, 0.4)) if k > 1.0 else c * maxf(k, 0.35)
 		c.a = 1.0
-		out.append([src[i][0], src[i][1], c])
+		out.append([src[i][0], src[i][1], c] + src[i].slice(3))
 	_tint_cache[key] = out
 	return out
 
@@ -446,10 +448,66 @@ static func parts_colored(type: String, hex: String) -> Array:
 	return _build(type, hex)
 
 
+static var _file_cache := {}
+
+
+## Partes do arquivo models/`type`.json ([] = o móvel ainda é de caixas): {c, kind, center, size,
+## mesh: {v, n}}, com os vértices em volta do centro da parte.
+static func _file_parts(type: String) -> Array:
+	if _file_cache.has(type):
+		return _file_cache[type]
+	var out: Array = []
+	var path := "res://models/%s.json" % type
+	if ResourceLoader.exists(path):
+		for part in (load(path) as JSON).data["parts"]:
+			var v := _vectors(part, "v")
+			var box := AABB(v[0], Vector3.ZERO)
+			for q in v:
+				box = box.expand(q)
+			out.append({"c": part["c"], "kind": part["kind"], "center": box.get_center(), "size": box.size.max(Vector3.ONE * 0.004),
+				"mesh": {"v": Transform3D(Basis.IDENTITY, -box.get_center()) * v, "n": _vectors(part, "n")}})
+	_file_cache[type] = out
+	return out
+
+
+static func _vectors(part: Dictionary, k: String) -> PackedVector3Array:
+	return Marshalls.base64_to_raw(part[k]).decompress(int(part["size"]), FileAccess.COMPRESSION_GZIP).to_vector3_array()
+
+
+## A peça é uma malha (e não uma caixa)? Devolve {v, n} ou null.
+static func mesh_of(part: Array) -> Variant:
+	return part[4] if part.size() > 4 else null
+
+
 static func _build(type: String, col_override := "", accent_override := "") -> Array:
 	var def: Dictionary = Catalog.OBJECTS[type]
 	var c := Color.html(col_override if col_override != "" else def["color"])
 	var p: Array = []
+	# pelagem de duas cores: "acc_light" só aparece com a cor de detalhe mais clara que a principal
+	# (peito e patas brancos), "acc_dark" só com ela mais escura (manchas, listras); sem ela, nenhuma
+	var acc_kind := ""
+	if accent_override != "":
+		acc_kind = "acc_light" if Color(accent_override).get_luminance() > c.get_luminance() else "acc_dark"
+	for f in _file_parts(type):
+		var kind: String = f["kind"]
+		if kind.begins_with("acc_"):
+			if kind != acc_kind:
+				continue
+			kind = ""
+		var tone := float(String(f["c"]).get_slice(":", 1)) if ":" in f["c"] else 0.0
+		var base: Color
+		var id := String(f["c"]).get_slice(":", 0)
+		if id == "main":
+			base = c
+		elif id == "accent": # a cor de detalhe; sem ela, a principal
+			base = Color.html(accent_override) if accent_override != "" else c
+		elif id.begins_with("accent"): # "accent#cor": a cor vale quando a variação não tem a de detalhe
+			base = Color.html(accent_override if accent_override != "" else id.trim_prefix("accent"))
+		else:
+			base = Color.html(id)
+		p.append([f["center"], f["size"], base.lightened(tone) if tone > 0.0 else base.darkened(-tone), kind, f["mesh"]])
+	if not p.is_empty():
+		return p
 	# cor de detalhe da variação: substitui a madeira e os tampos (quando o móvel tem)
 	var wood := Color(accent_override if accent_override != "" else "8a6a46")
 	var top_stone := Color(accent_override if accent_override != "" else "6a6f78")

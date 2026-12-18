@@ -1,0 +1,9 @@
+Modelos feitos a partir dos kits de Kenney (https://kenney.nl): Furniture Kit, Food Kit, Holiday Kit,
+Coaster Kit, Mini Arcade, Mini Characters, Mini Dungeon, Mini Forest, Mini Skate e Car Kit; e do Ultimate House Interior Pack de Quaternius (https://quaternius.com):
+colunas, lustre e cortinas.
+Todos em domínio público: licença CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+
+Vários itens foram feitos para este jogo (lareira, cômoda, berço, guarda-sol, palmeiras, luminárias
+de teto, cachorro, gato, calopsita, bicicleta, moto e outros), às vezes com peças dos kits.
+
+A montagem está em tools/make_models.py.

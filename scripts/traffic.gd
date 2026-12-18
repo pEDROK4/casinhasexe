@@ -154,7 +154,7 @@ static func person_parts(a: Dictionary) -> Array:
 ## Piloto sentado (moto: de capacete; bicicleta: pernas pedalando). Mesmo formato de person_parts.
 static func rider_parts(a: Dictionary) -> Array:
 	var moto: bool = a["model"] == "moto"
-	var hip := 0.6 if moto else 0.47
+	var hip := 0.6 if moto else 0.43 # altura do banco (ver os modelos da moto e da bicicleta)
 	var z0 := -0.14 if moto else -0.1
 	var parts := [
 		[Vector3(0, hip + 0.22, z0 + 0.04), Vector3(0.3, 0.42, 0.18), a["shirt"], 0.0],

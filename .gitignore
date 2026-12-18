@@ -7,3 +7,4 @@ build/
 *.x86_64
 *.sh
 *.pck
+__pycache__/

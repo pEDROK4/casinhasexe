@@ -3,7 +3,7 @@ extends Control
 ## Menu inicial: cartão com título, a última casa salva e os botões. Fica por cima do bairro em 3D,
 ## que gira devagar ao fundo (quem gira a câmera é o main).
 
-signal chosen(action: String) # "resume", "continue", "recover", "new:CxL", "demo", "load", "quit"
+signal chosen(action: String) # "resume", "continue", "recover", "new:CxL", "demo", "load", "settings", "quit"
 
 var _continue_btn: Button
 var _resume_btn: Button
@@ -115,6 +115,7 @@ func _ready() -> void:
 	new_btn.pressed.connect(func(): sizes.visible = not sizes.visible)
 	_button(col, "Minhas casas", "folder", "load")
 	_button(col, "Casa de exemplo", "sofa", "demo")
+	_button(col, "Configurações", "gear", "settings")
 	_button(col, "Sair", "exit", "quit").theme_type_variation = "GhostButton"
 	refresh()
 
