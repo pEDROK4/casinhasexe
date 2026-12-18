@@ -92,6 +92,8 @@ const PAINT_FAMILIES := [
 		["Cinza", "9a9a96", "6f6f6b"], ["Bege", "c9b99b", "a39478"], ["Ardósia", "4f5560", "3a3f48"]]},
 	{"id": "ripado", "name": "Madeira ripada", "pattern": "w_ripado", "variants": [
 		["Natural", "c89a63", "5c3b26"], ["Mel", "d4a373", "6b4a2b"], ["Escura", "5c3b26", "2b1d14"], ["Branca", "eeeae2", "b8b2a6"]]},
+	{"id": "toras", "name": "Toras de madeira", "pattern": "w_toras", "variants": [
+		["Natural", "a8784a", "e6dcc4"], ["Mel", "c08a52", "efe4cc"], ["Escura", "6b4a2b", "d8cdb4"], ["Acinzentada", "8e8478", "d6d0c4"]]},
 	{"id": "listras", "name": "Papel listrado", "pattern": "w_listras", "variants": [
 		["Creme e rosa", "f4ead8", "e8b4b8"], ["Azul e branco", "f4f1ea", "8fb2d6"], ["Verde e creme", "f2ead6", "9fbf8a"], ["Cinza", "e6e6e2", "b5b8bd"]]},
 	{"id": "poa", "name": "Papel poá", "pattern": "w_poa", "variants": [
@@ -145,6 +147,10 @@ const V_PORTA := [["Branca", "f2efe8", ""], ["Preta", "2b2b2e", ""], ["Azul", "2
 const V_JANELA := [["Preta", "2b2b2e", ""], ["Madeira", "8a5a2b", ""], ["Verde", "3d6b4a", ""], ["Azul", "2e4a6b", ""],
 	["Vermelha", "a8473a", ""], ["Amarela", "e0b23a", ""]]
 
+## Porta rústica: madeira em primeiro lugar, e as cores de casa de campo.
+const V_RUSTICA := [["Madeira", "7a5434", ""], ["Mel", "b07a45", ""], ["Madeira escura", "4a2e1c", ""], ["Verde", "3d6b4a", ""],
+	["Vermelha", "7a2b2b", ""], ["Azul", "2e4a6b", ""], ["Branca", "f2efe8", ""]]
+
 ## Tudo que vai nas arestas da grade. Portas e janelas têm estilos (ids) e cores (":N").
 const WALLS := {
 	"wall": {"name": "Parede"},
@@ -154,6 +160,7 @@ const WALLS := {
 	"door_modern": {"name": "Porta moderna", "color": "3a3d44", "variants": V_PORTA},
 	"door_barn": {"name": "Porta de celeiro", "color": "a8473a", "variants": V_PORTA},
 	"door_arch": {"name": "Porta em arco", "color": "8a5a2b", "variants": V_PORTA},
+	"door_rustic": {"name": "Porta rústica", "color": "7a5434", "variants": V_RUSTICA},
 	"window": {"name": "Janela", "color": "f2efe9", "variants": V_JANELA},
 	"window_colonial": {"name": "Janela colonial", "color": "f2efe9", "variants": V_JANELA},
 	"window_shutters": {"name": "Janela com venezianas", "color": "3d6b4a", "variants": V_PORTA},
@@ -570,6 +577,37 @@ const OBJECTS := {
 	"alvo_arco": {"name": "Alvo de arco e flecha", "tag": "ARCO", "size": Vector2i(1, 1), "color": "e74c3c", "cats": ["lazer", "externa"]},
 	# jardim
 	"pinheiro": {"name": "Pinheiro", "tag": "PINH", "size": Vector2i(2, 2), "color": "3f8f6a", "cats": ["jardim", "externa"]},
+	"capim": {"name": "Tufo de capim", "tag": "CAPI", "size_q": Vector2i(2, 2), "color": "7aa84f", "cats": ["jardim"]},
+	"samambaia": {"name": "Samambaia do mato", "tag": "SAMB", "size": Vector2i(1, 1), "color": "4f8f3f", "cats": ["jardim"]},
+	"flores_campo": {"name": "Flores do campo", "tag": "FLCA", "size_q": Vector2i(3, 3), "color": "6f9f45", "cats": ["jardim"]},
+	"ponte_madeira": {"name": "Ponte de madeira", "tag": "PONT", "size": Vector2i(2, 4), "color": "9a6b3f", "cats": ["jardim", "externa"]},
+	"cabana": {"name": "Cabana de toras", "tag": "CABA", "size": Vector2i(5, 4), "color": "8a5a32", "cats": ["externa"]},
+	"lenha": {"name": "Pilha de lenha", "tag": "LENH", "size": Vector2i(2, 1), "color": "8a5a32", "cats": ["externa"]},
+	"toco_machado": {"name": "Toco com machado", "tag": "TOCO", "size": Vector2i(1, 1), "color": "7a5434", "cats": ["externa", "jardim"]},
+	"poco": {"name": "Poço de pedra", "tag": "POCO", "size": Vector2i(2, 2), "color": "9a968c", "cats": ["externa", "jardim"]},
+	"placa_trilha": {"name": "Placa de trilha", "tag": "PLAC", "size": Vector2i(1, 1), "color": "a8794a", "cats": ["externa", "jardim"]},
+	"fardos_feno": {"name": "Fardos de feno", "tag": "FENO", "size": Vector2i(2, 2), "color": "e2c06a", "cats": ["externa"]},
+	"espantalho": {"name": "Espantalho", "tag": "ESPA", "size": Vector2i(1, 1), "color": "c0504d", "cats": ["jardim", "externa"]},
+	"cesta_macas": {"name": "Cesta de maçãs", "tag": "CMAC", "size_q": Vector2i(3, 3), "color": "b08a5a", "cats": ["jardim", "cozinha"]},
+	"cerca_rustica": {"name": "Cerca rústica", "tag": "CERU", "size": Vector2i(3, 1), "color": "8a6a46", "cats": ["jardim", "externa"]},
+	"cerejeira": {"name": "Cerejeira", "tag": "CERE", "size": Vector2i(2, 2), "color": "f4a6c0", "cats": ["jardim", "externa"]},
+	"salgueiro": {"name": "Salgueiro-chorão", "tag": "SALG", "size": Vector2i(2, 2), "color": "6f9a4a", "cats": ["jardim", "externa"]},
+	"girassol": {"name": "Girassóis", "tag": "GIRA", "size_q": Vector2i(2, 2), "color": "f4c430", "cats": ["jardim"]},
+	"lavanda": {"name": "Lavanda", "tag": "LAVA", "size": Vector2i(1, 1), "color": "9b7fd1", "cats": ["jardim"]},
+	"juncos": {"name": "Juncos", "tag": "JUNC", "size": Vector2i(1, 1), "color": "6b8f3a", "cats": ["jardim", "piscina"]},
+	"vitoria_regia": {"name": "Vitória-régia", "tag": "VITR", "size": Vector2i(1, 1), "color": "4f9a58", "cats": ["jardim", "piscina"]},
+	"cogumelos": {"name": "Cogumelos", "tag": "COGU", "size_q": Vector2i(2, 2), "color": "d9483b", "cats": ["jardim"]},
+	"cacto": {"name": "Cacto florido", "tag": "CACT", "size": Vector2i(1, 1), "color": "5a9a5a", "cats": ["jardim", "externa"]},
+	"pier": {"name": "Píer de madeira", "tag": "PIER", "size": Vector2i(2, 4), "color": "a8794a", "cats": ["externa", "piscina"]},
+	"barquinho": {"name": "Barco a remo", "tag": "BARC", "size": Vector2i(1, 2), "color": "8a5a2b", "cats": ["externa", "piscina"]},
+	"arco_ruina": {"name": "Arco em ruína", "tag": "ARCR", "size": Vector2i(3, 1), "color": "a39e93", "cats": ["jardim", "externa"]},
+	"muro_ruina": {"name": "Muro em ruína", "tag": "MURR", "size": Vector2i(3, 1), "color": "a39e93", "cats": ["jardim", "externa"]},
+	"lanterna_pedra": {"name": "Lanterna de pedra", "tag": "LANP", "size_q": Vector2i(3, 3), "color": "9a968c", "cats": ["jardim", "externa"]},
+	"moinho": {"name": "Moinho de vento", "tag": "MOIN", "size": Vector2i(3, 3), "color": "f1e4c8", "cats": ["externa"]},
+	"poste_antigo": {"name": "Poste antigo", "tag": "POSA", "size": Vector2i(1, 1), "color": "2b2d33", "cats": ["externa"]},
+	"barraca_cafe": {"name": "Quiosque de café", "tag": "QCAF", "size": Vector2i(2, 2), "color": "c0504d", "cats": ["externa", "restaurante"]},
+	"rocha": {"name": "Rocha com musgo", "tag": "ROCH", "size": Vector2i(2, 2), "color": "8e9399", "cats": ["jardim", "externa"]},
+	"tronco": {"name": "Tronco caído", "tag": "TRON", "size": Vector2i(2, 1), "color": "6b5440", "cats": ["jardim", "externa"]},
 	"canteiro_flores": {"name": "Canteiro de flores", "tag": "FLOR", "size": Vector2i(1, 1), "color": "5f75cb", "cats": ["jardim", "externa"]},
 	"lixeira_praca": {"name": "Lixeira de praça", "tag": "LIXP", "size_q": Vector2i(2, 2), "color": "339c74", "cats": ["jardim", "externa"]},
 	"barril": {"name": "Barril de madeira", "tag": "BRL", "size_q": Vector2i(3, 3), "color": "b3653a", "cats": ["jardim", "externa", "bar"]},
@@ -639,6 +677,13 @@ const ITEM_STYLES := {
 	"barraca": ["rustico"],
 	"alvo_arco": ["rustico"],
 	"pinheiro": ["rustico"],
+	"capim": ["rustico"], "samambaia": ["rustico"], "flores_campo": ["rustico"], "ponte_madeira": ["rustico"], "cabana": ["rustico"],
+	"lenha": ["rustico"], "toco_machado": ["rustico"], "poco": ["rustico"], "placa_trilha": ["rustico"], "fardos_feno": ["rustico"],
+	"espantalho": ["rustico"], "cesta_macas": ["rustico"], "cerca_rustica": ["rustico"],
+	"cerejeira": ["classico"], "salgueiro": ["rustico"], "girassol": ["rustico"], "lavanda": ["rustico"], "juncos": ["rustico"],
+	"vitoria_regia": ["tropical"], "cogumelos": ["rustico"], "cacto": ["tropical"], "pier": ["rustico"], "barquinho": ["rustico"],
+	"arco_ruina": ["classico"], "muro_ruina": ["classico"], "lanterna_pedra": ["classico"], "moinho": ["rustico"], "poste_antigo": ["classico"],
+	"barraca_cafe": ["retro"], "rocha": ["rustico"], "tronco": ["rustico"],
 	"barril": ["rustico"],
 	"arvore_natal": ["infantil"],
 	"presentes": ["infantil"],
@@ -801,6 +846,7 @@ const ITEM_STYLES := {
 	"pedra_p": ["rustico"],
 	"ripado": ["rustico"],
 	"door_barn": ["rustico"],
+	"door_rustic": ["rustico"],
 	"fence": ["rustico"],
 	"gate": ["rustico"],
 	"hedge": ["rustico", "tropical"],
@@ -921,7 +967,7 @@ const LIGHT_POWERS := [["Apagada", 0.0], ["Fraca", 0.5], ["Normal", 1.0], ["Fort
 const SEASONS := [["verao", "Verão"], ["outono", "Outono"], ["inverno", "Inverno"], ["primavera", "Primavera"]]
 const WEATHERS := [["limpo", "Céu limpo"], ["nublado", "Nublado"], ["chuva", "Chuva"], ["neve", "Neve"], ["neblina", "Neblina"]]
 ## Plantas que mudam com a estação (as tropicais só ganham neve, não ficam amarelas).
-const SEASON_PLANTS := ["arvore", "arbusto", "laranjeira", "macieira", "mangueira", "limoeiro", "jabuticabeira", "hera", "buganvilia",
+const SEASON_PLANTS := ["arvore", "arbusto", "salgueiro", "laranjeira", "macieira", "mangueira", "limoeiro", "jabuticabeira", "hera", "buganvilia",
 	"morangueiro", "tomateiro", "pimenteira", "abacaxizeiro", "bananeira", "coqueiro"]
 const TROPICAL := ["abacaxizeiro", "bananeira", "coqueiro"]
 

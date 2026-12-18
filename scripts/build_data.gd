@@ -21,6 +21,7 @@ const LOT_MAX := 64
 var cols := 24
 var rows := 16
 var ground: Array = []   # chão base: grade de String, nunca vazia
+var scenario := "bairro" # cenário em volta do terreno (Scenarios): muda o entorno e trava o clima
 var floors: Array = []   # pisos por cima do chão ("" = sem piso)
 ## Paredes ficam nas BORDAS entre células. Uma aresta é Vector3i(x, y, orientação):
 ##   orientação 0 = horizontal, o lado de CIMA da célula (x, y)  -> hwalls[y][x], y de 0..rows
@@ -2423,7 +2424,7 @@ func to_json() -> String:
 		for k in ROOF_KEYS:
 			rf[-1][k] = r[k]
 	return JSON.stringify({
-		"version": 6, "cols": cols, "rows": rows, "ground": ground,
+		"version": 6, "cols": cols, "rows": rows, "scenario": scenario, "ground": ground,
 		"terrain": _terrain_json(), "lakes": lakes.keys(), "lake_levels": lakes.values().map(func(v): return snappedf(v, 0.01)), "base_h": base_h,
 		"floors": l0["floors"], "hwalls": l0["hwalls"], "vwalls": l0["vwalls"], "objects": _objs_json(l0["objects"]), "paint": l0["paint"],
 		"upper": upper, "basement": basement, "roofs": rf, "active": level, "found": found.keys(), "wheights": l0.get("wheights", {}), "woffsets": l0.get("woffsets", {}),
@@ -2487,6 +2488,9 @@ func load_json(text: String) -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY or typeof(parsed.get("floors")) != TYPE_ARRAY or typeof(parsed.get("objects")) != TYPE_ARRAY:
 		return false
 	load_skipped = 0
+	scenario = str(parsed.get("scenario", Scenarios.BAIRRO)) # casas de antes dos cenários: bairro
+	if not Scenarios.valid(scenario):
+		scenario = Scenarios.BAIRRO
 	var sc := int(_num(parsed.get("cols")))
 	var sr := int(_num(parsed.get("rows")))
 	if sc <= 0 or sr <= 0:

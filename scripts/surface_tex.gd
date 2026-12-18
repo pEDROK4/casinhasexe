@@ -7,7 +7,7 @@ extends RefCounted
 ##   textures/nome_n.jpg: relevo (normal map)
 
 const DIR := "res://textures/"
-const WALL_PATTERNS := ["w_plain", "w_cimento", "w_tijolo", "w_metro", "w_azulejo", "w_pedra", "w_ripado", "w_listras", "w_poa"]
+const WALL_PATTERNS := ["w_plain", "w_cimento", "w_tijolo", "w_metro", "w_azulejo", "w_pedra", "w_ripado", "w_toras", "w_listras", "w_poa"]
 
 ## Comum aos três: a cor e o brilho num ponto da textura, e a direção do relevo.
 const COMMON := """

@@ -391,6 +391,36 @@ def w_ripado():
     save("w_ripado", k * 0.04 + (rnd(idx) - 0.5) * 0.14 - gap * 0.4, np.maximum(gap, smooth(-k, 0.3, 0.9) * 0.18), 0.65, relief(h * 7))
 
 
+def w_toras():
+    """Parede de toras (cabana do campo): toras roliças deitadas, com veio comprido, nós, uma emenda
+    aqui e ali e a massa clara entre elas (a cor do desenho). Toda feita de ruído, sem foto."""
+    rows_n = 14
+    h = N / rows_n
+    r = np.floor(Y / h).astype(int) % rows_n
+    t = (Y % h) / h
+    u = np.clip((t - 0.5) / 0.44, -1, 1)
+    round_ = np.sqrt(1 - u * u)
+    gap = 1 - smooth(np.abs(t - 0.5), 0.435, 0.475)                     # 1 no meio da tora, 0 na massa
+    chink = 1 - gap
+    grain = blur(np.random.default_rng(31).standard_normal((N, N)), 26, 0.9)
+    grain = (grain - grain.mean()) / grain.std()
+    rings = np.sin((X / 9.0 + grain * 1.6 + r * 7.3)) * 0.5                     # veio ondulado
+    k = -0.42 * (1 - round_) - 0.14 * u + grain * 0.035 + rings * 0.025 + (rnd(r) - 0.5) * 0.16
+    g = np.random.default_rng(8)
+    for _ in range(26):                                                          # nós
+        cx, cy = g.uniform(0, N), (g.integers(rows_n) + g.uniform(0.3, 0.7)) * h
+        rr = g.uniform(5, 10)
+        dx = (X - cx + N / 2) % N - N / 2
+        dy = (Y - cy + N / 2) % N - N / 2
+        k -= 0.3 * np.exp(-(dx * dx / (rr * 2.2) ** 2 + dy * dy / rr ** 2))
+    seam_x = (rnd(r, 9) * N)
+    has = rnd(r, 10) > 0.45
+    dseam = np.abs((X - seam_x + N / 2) % N - N / 2)
+    seam = has * (1 - smooth(dseam, 0.8, 2.4)) * gap
+    k -= seam * 0.35
+    save("w_toras", k * gap + chink * (noise(6, 33) * 0.06), chink * 0.95, 0.85, relief(round_ * 16 * gap - seam * 2))
+
+
 def w_listras():
     x = X % (T / 2)
     g = smooth(x, T / 4 - 1, T / 4 + 1) * (1 - smooth(x, T / 2 - 1, T / 2))
@@ -463,7 +493,7 @@ def t_lisa():
 
 ALL = [grama, terra, areia, cimento, brita, madeira, taco, porcelanato, marmore, azulejo, ladrilho, pastilha, ceramica, carpete,
        calcada, portuguesa, deck, pedra, cascalho, piscina, atermica, w_plain, w_cimento, w_tijolo, w_metro, w_azulejo, w_pedra,
-       w_ripado, w_listras, w_poa, t_colonial, t_plana, t_metal, t_palha, t_lisa]
+       w_ripado, w_toras, w_listras, w_poa, t_colonial, t_plana, t_metal, t_palha, t_lisa]
 
 if __name__ == "__main__":
     for f in ALL:

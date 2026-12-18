@@ -3308,6 +3308,580 @@ def estufa():
     return p
 
 
+# ---------- natureza e peças dos cenários prontos ----------
+
+@item
+def cerejeira():
+    """Cerejeira florida: a árvore do kit em rosa, com pétalas caídas em volta do pé."""
+    p = tree((1.8, 2.6, 1.8))
+    low = [q for q in p if q[0] == "main"]                  # tira as folhinhas rosa do pé do tronco
+    p = [q for q in p if q[0] != "main"] + keep_above(low, 0.8)
+    rng = np.random.default_rng(12)
+    for k in range(26):
+        a, r = rng.random() * 2 * np.pi, 0.25 + rng.random() * 0.62
+        p += blob("main:0.25" if k % 2 else "main", (r * np.cos(a), 0.008, r * np.sin(a)), (0.07, 0.01, 0.05), rng.random() * 180, sides=5)
+    return p
+
+
+@item
+def salgueiro():
+    """Salgueiro-chorão: tronco torto, copa larga e galhos compridos caindo como cortina."""
+    bark = "#6b5440"
+    p = path(bark, [(0, 0, 0), (0.05, 0.6, 0.02), (-0.04, 1.2, 0.0), (0.02, 1.7, -0.03)], 0.14, 0.08, 8)
+    for a in (40, 160, 280):
+        t = np.radians(a)
+        p += path(bark, [(0, 0.1, 0), (0.3 * np.cos(t), 0.07, 0.3 * np.sin(t)), (0.45 * np.cos(t), 0.03, 0.45 * np.sin(t))], 0.07, 0.03, 6)  # raízes
+    p += pblob("main", (0, 2.05, 0), (1.7, 0.75, 1.7), sides=11)
+    p += pblob("main:0.1", (0.2, 2.25, -0.1), (1.0, 0.55, 1.0), sides=9)
+    rng = np.random.default_rng(6)
+    for k in range(46):                                                                      # galhos caindo
+        a = 2 * np.pi * k / 46 + rng.random() * 0.1
+        r = 0.72 + rng.random() * 0.12
+        top = (r * np.cos(a), 1.95 + rng.random() * 0.15, r * np.sin(a))
+        ln = 0.9 + rng.random() * 0.7
+        bot = (top[0] * 1.08, top[1] - ln, top[2] * 1.08)
+        p += tube(("main", "main:-0.1", "main:0.12")[k % 3], top, bot, 0.035, 0.012, 4)
+    return p
+
+
+@item
+def girassol():
+    """Três girassóis de alturas diferentes, folhas largas, pétalas amarelas e miolo marrom."""
+    p = []
+    for x, z, h, turn in ((-0.07, 0.03, 1.15, 10), (0.08, -0.05, 0.95, -20), (0.0, 0.08, 0.75, 30)):
+        p += path("#4a7a2a", [(x, 0, z), (x + 0.02, h * 0.5, z), (x, h, z + 0.03)], 0.016, 0.012, 6)
+        for y, sd in ((h * 0.35, 1), (h * 0.6, -1)):
+            p += blob("#4f9a3a", (x + 0.08 * sd, y, z), (0.16, 0.02, 0.1), 0, -15 * sd, 6)
+        head = disc("#6b3e1e", (0, 0, 0), 0.06, 0.03, "z", 14)
+        for k in range(14):
+            a = 2 * np.pi * k / 14
+            head += tilt(blob("main", (0, 0.085, 0.012), (0.035, 0.06, 0.01), 0, 0, 5), np.degrees(a), "z")
+        head = tilt(head, -20, "x")
+        p += moved(turn_y(head, turn), (x, h + 0.02, z + 0.04))
+    return p
+
+
+@item
+def lavanda():
+    """Moita de lavanda: folhinhas cinza-esverdeadas e muitas espigas roxas."""
+    p = []
+    rng = np.random.default_rng(9)
+    p += pblob("#7f9a7a", (0, 0.14, 0), (0.7, 0.3, 0.7), sides=9)
+    for k in range(40):
+        a, r = rng.random() * 2 * np.pi, np.sqrt(rng.random()) * 0.32
+        x, z = r * np.cos(a), r * np.sin(a)
+        top = (x * 1.3, 0.48 + rng.random() * 0.16, z * 1.3)
+        p += tube("#6f8a5f", (x, 0.2, z), top, 0.006, sides=4)
+        p += blob(("main", "main:-0.12", "main:0.12")[k % 3], top, (0.035, 0.12, 0.035), sides=5)
+    return p
+
+
+@item
+def juncos():
+    """Touceira de juncos de beira d'água, com taboas marrons."""
+    p = []
+    rng = np.random.default_rng(4)
+    for k in range(26):
+        a, r = rng.random() * 2 * np.pi, np.sqrt(rng.random()) * 0.3
+        x, z = r * np.cos(a), r * np.sin(a)
+        h = 0.7 + rng.random() * 0.6
+        lean = (x * 0.35 + rng.uniform(-0.08, 0.08), z * 0.35 + rng.uniform(-0.08, 0.08))
+        p += tube(("main", "main:-0.1", "main:0.15")[k % 3], (x, 0, z), (x + lean[0], h, z + lean[1]), 0.016, 0.004, 4)
+        if k % 4 == 0:
+            p += capsule("#6b3e1e", (x + lean[0] * 0.8, h * 0.8, z + lean[1] * 0.8), (x + lean[0] * 0.9, h * 0.92, z + lean[1] * 0.9), 0.025, 6)
+    return p
+
+
+@item
+def vitoria_regia():
+    """Folhas redondas de vitória-régia com a borda levantada e uma flor."""
+    p = []
+    for x, z, r in ((-0.15, -0.1, 0.26), (0.22, 0.12, 0.2), (-0.1, 0.28, 0.14), (0.25, -0.25, 0.12)):
+        leaf = lathe("main", (0, 0, 0), [(0, 0.0), (r, 0.0), (r + 0.01, 0.035), (r - 0.005, 0.035), (r - 0.01, 0.012), (0, 0.012)], 18)
+        leaf += box("main:-0.2", (r * 0.5, 0.013, 0), (r, 0.004, 0.012))                    # corte da folha
+        p += moved(turn_y(leaf, x * 400), (x, 0.0, z))
+    fl = []
+    for ring_, (n, ln, up) in enumerate(((8, 0.07, 30), (6, 0.05, 55))):
+        for k in range(n):
+            a = 360 * k / n + ring_ * 20
+            fl += turn_y(tilt(blob("#f8bbd0" if ring_ == 0 else "#ffffff", (0, ln / 2, 0), (0.035, ln, 0.012), 0, 0, 5), -(90 - up), "x"), a)
+    fl += ball("#f4d03f", (0, 0.02, 0), 0.02, 6)
+    p += moved(fl, (0.22, 0.03, 0.12))
+    return p
+
+
+@item
+def cogumelos():
+    """Tufo de cogumelos: dois vermelhos de pintas brancas e uns marronzinhos."""
+    p = []
+    for x, z, h, r, cap in ((-0.06, 0.02, 0.16, 0.08, "main"), (0.07, -0.04, 0.11, 0.06, "main"), (0.02, 0.09, 0.07, 0.04, "#a0693a"),
+                            (-0.1, -0.08, 0.06, 0.035, "#a0693a"), (0.12, 0.08, 0.05, 0.03, "#c99a6a")):
+        p += lathe("#f4efe2", (x, 0, z), [(0, 0), (r * 0.4, 0), (r * 0.3, h * 0.6), (r * 0.35, h), (0, h)], 8)
+        p += lathe(cap, (x, h * 0.9, z), [(0, 0), (r, 0), (r * 0.9, r * 0.45), (r * 0.5, r * 0.8), (0, r * 0.9)], 12)
+        if cap == "main":
+            for k in range(6):
+                a = k * 2.4
+                p += ball("#ffffff", (x + r * 0.62 * np.cos(a), h * 0.9 + r * 0.5, z + r * 0.62 * np.sin(a)), r * 0.13, 5, 0.5)
+    p += pblob("#5f8f4a", (0, 0.01, 0), (0.36, 0.03, 0.3), sides=7)                            # musgo
+    return p
+
+
+@item
+def cacto():
+    """Cacto de braços (saguaro) com flores rosadas, num montinho de areia."""
+    p = lathe("#d9c08a", (0, 0, 0), [(0, 0), (0.3, 0), (0.2, 0.05), (0, 0.07)], 12)
+    p += capsule("main", (0, 0.13, 0), (0, 1.25, 0), 0.12, 10)
+    for sx, y0, up in ((-1, 0.45, 0.95), (1, 0.65, 1.05)):
+        p += path("main", [(0, y0, 0), (0.26 * sx, y0, 0), (0.28 * sx, up, 0)], 0.075, sides=8)
+        p += ball("main", (0.28 * sx, up, 0), 0.075, 8)
+        p += ball("#f06292", (0.28 * sx, up + 0.08, 0), 0.04, 6)
+    for k in range(10):                                                                     # espinhos (riscos)
+        a = k * 2 * np.pi / 10
+        p += box("main:0.25", (0.122 * np.cos(a), 0.65, 0.122 * np.sin(a)), (0.01, 1.0, 0.01))
+    p += ball("#f06292", (0.03, 1.36, 0), 0.045, 6) + ball("#fdd835", (-0.04, 1.34, 0.03), 0.035, 6)
+    return p
+
+
+@item
+def pier():
+    """Píer de tábuas (2 x 4) sobre estacas, com cunhos de amarrar e uma escadinha na ponta."""
+    wood = "main"
+    p = []
+    for k in range(26):
+        z = -1.92 + k * 0.152
+        p += rbox(("main", "main:-0.06", "main:0.05")[k % 3], (0, 0.26, z), (1.9, 0.04, 0.14), 0.01)
+    for sx in (-1, 1):
+        p += rbox("main:-0.2", (0.9 * sx, 0.2, 0), (0.1, 0.07, 3.96), 0.01)
+        for z in (-1.85, -0.6, 0.6, 1.85):
+            p += lathe("main:-0.3", (0.88 * sx, 0, z), [(0, 0), (0.07, 0), (0.07, 0.4), (0.06, 0.42), (0, 0.42)], 8)
+    for z in (-1.0, 1.0):
+        p += box("#3a3a3a", (0.75, 0.3, z), (0.04, 0.04, 0.2)) + box("#3a3a3a", (0.75, 0.31, z), (0.12, 0.03, 0.04))
+    for k in range(3):                                                                       # escadinha
+        p += rbox("main:-0.1", (0, 0.18 - k * 0.09, 1.97), (0.5, 0.03, 0.06), 0.008)
+    return p
+
+
+@item
+def barquinho():
+    """Barco a remo de madeira (1 x 2), com bancos e dois remos."""
+    hull = lathe("main", (0, 0, 0), [(0, 0.02), (0.3, 0.02), (0.44, 0.18), (0.48, 0.34)], 18)
+    hull += lathe("main:-0.25", (0, 0, 0), [(0.48, 0.34), (0.5, 0.36), (0.46, 0.37), (0.44, 0.33)], 18)
+    hull += lathe("main:-0.12", (0, 0, 0), [(0.44, 0.33), (0.4, 0.18), (0.28, 0.06), (0, 0.05)], 18)
+    p = scaled(hull, (0.85, 1, 1.9))   # o casco é redondo de raio 0,5: estica para 0,85 x 1,9
+    for z in (-0.35, 0.3):
+        p += rbox("main:0.1", (0, 0.24, z), (0.72, 0.04, 0.16), 0.01)
+    for sx in (-1, 1):
+        p += tube("#c9a574", (0.2 * sx, 0.3, -0.1), (0.42 * sx, 0.36, 0.6), 0.014, sides=6)
+        p += rbox("#c9a574", (0.44 * sx, 0.33, 0.7), (0.08, 0.02, 0.24), 0.008)
+    return p
+
+
+def stone_blocks(color, x0, x1, y0, y1, z, d, rng, missing=0.0):
+    """Blocos de pedra desencontrados de x0 a x1 (fiadas de 0,3), alguns faltando no alto."""
+    p = []
+    rows = int((y1 - y0) / 0.3)
+    for r in range(rows):
+        y = y0 + r * 0.3
+        x = x0 - (0.25 if r % 2 else 0)
+        while x < x1 - 0.02:
+            a, b = max(x, x0), min(x + 0.5, x1)
+            if b - a > 0.05 and rng.random() > missing * (r / max(rows - 1, 1)):
+                tone = ("main", "main:-0.08", "main:0.06", "main:-0.04")[int(rng.random() * 4)]
+                p += rbox(tone, ((a + b) / 2, y, z), (b - a - 0.02, 0.28, d), 0.03)
+            x += 0.5
+    return p
+
+
+def ivy_on(x0, x1, y0, y1, z, rng, n):
+    p = []
+    for k in range(n):
+        p += blob(("#3f8f3a", "#4e9d45", "#357a31")[k % 3], (rng.uniform(x0, x1), y0 + (y1 - y0) * rng.random() ** 1.5, z + rng.uniform(-0.02, 0.02)),
+                  (0.09, 0.08, 0.02), rng.uniform(-30, 30), rng.uniform(-30, 30), 5)
+    return p
+
+
+@item
+def arco_ruina():
+    """Arco de pedra antigo, meio quebrado, com hera subindo (3 x 1)."""
+    rng = np.random.default_rng(21)
+    p = []
+    for sx in (-1, 1):                                                                       # pilares
+        p += stone_blocks("main", 1.05 * sx - 0.3, 1.05 * sx + 0.3, 0, 2.1 if sx < 0 else 1.5, 0, 0.6, rng)
+    for k in range(9):                                                                       # aduelas do arco (falta um pedaço)
+        if k in (6, 7):
+            continue
+        a = np.pi - k * np.pi / 8
+        c = (0.75 * np.cos(a), 2.1 + 0.75 * np.sin(a))
+        b = rbox("main:-0.05" if k % 2 else "main", (0, -0.15, 0), (0.32, 0.3, 0.6), 0.03)
+        p += moved(tilt(b, np.degrees(a) - 90, "z"), (c[0], c[1], 0))
+    for k in range(5):                                                                       # pedras caídas
+        p += rbox("main:-0.08", (rng.uniform(0.3, 1.3), 0, rng.uniform(-0.3, 0.3)), (0.4, 0.22, 0.3), 0.04)
+    p += ivy_on(-1.35, -0.75, 0.1, 2.3, 0.31, rng, 40) + ivy_on(0.75, 1.35, 0.1, 1.5, 0.31, rng, 22)
+    p += ivy_on(-1.35, -0.75, 0.1, 1.8, -0.31, rng, 20)
+    return p
+
+
+@item
+def muro_ruina():
+    """Pedaço de muro de pedra caído, com hera e blocos no chão (3 x 1)."""
+    rng = np.random.default_rng(33)
+    p = []
+    for k, (x0, x1, top) in enumerate(((-1.45, -0.5, 1.8), (-0.5, 0.4, 1.2), (0.4, 1.45, 0.6))):
+        p += stone_blocks("main", x0, x1, 0, top, 0, 0.45, rng, missing=0.5)
+    for k in range(7):
+        p += rbox(("main", "main:-0.08")[k % 2], (rng.uniform(-0.2, 1.4), 0, rng.uniform(0.15, 0.3) * (1 if k % 2 else -1)), (0.42, 0.25, 0.28), 0.04)
+    p += ivy_on(-1.45, 0.2, 0.05, 1.7, 0.24, rng, 46) + ivy_on(-1.45, -0.6, 0.05, 1.6, -0.24, rng, 16)
+    return p
+
+
+@item
+def lanterna_pedra():
+    """Lanterna de pedra japonesa (tōrō): base, haste, caixa de luz acesa e telhadinho curvo."""
+    p = lathe("main", (0, 0, 0), [(0, 0), (0.28, 0), (0.28, 0.08), (0.18, 0.12), (0, 0.12)], 6)
+    p += lathe("main", (0, 0.12, 0), [(0.09, 0), (0.08, 0.5), (0, 0.5)], 8)
+    p += lathe("main:0.05", (0, 0.6, 0), [(0, 0), (0.2, 0), (0.2, 0.06), (0, 0.06)], 6)
+    p += rbox("main", (0, 0.66, 0), (0.26, 0.26, 0.26), 0.02)
+    p += tag(box("#ffd98a", (0, 0.79, 0), (0.28, 0.12, 0.12)), "glow") + tag(box("#ffd98a", (0, 0.79, 0), (0.12, 0.12, 0.28)), "glow")
+    p += lathe("main:-0.05", (0, 0.92, 0), [(0, 0), (0.34, 0), (0.36, 0.03), (0.2, 0.12), (0.06, 0.18), (0, 0.18)], 6)
+    p += ball("main", (0, 1.12, 0), 0.05, 6)
+    return p
+
+
+@item
+def moinho():
+    """Moinho de vento de torre redonda (3 x 3): telhado cônico, porta, janelinhas e quatro pás."""
+    p = lathe("main", (0, 0, 0), [(1.0, 0), (0.95, 0.2), (0.72, 3.4), (0, 3.4)], 16)
+    p += lathe("#7a3b2a", (0, 3.35, 0), [(0, 0), (0.86, 0), (0.86, 0.06), (0.1, 1.1), (0, 1.15)], 16)
+    p += rbox("#6b4a2b", (0, 0, 0.92), (0.5, 0.95, 0.12), 0.02)
+    for y in (1.4, 2.4):
+        p += box("#2b3a4a", (0, y, 0.84 - (y - 1.4) * 0.07), (0.25, 0.32, 0.06))
+    hub = (0, 3.0, 0.82)
+    p += disc("#5a3d2b", hub, 0.12, 0.12, "z", 10)
+    for k in range(4):
+        blade = rbox("#e8dcc4", (0, 0.25, 0), (0.42, 1.55, 0.03), 0.01)
+        for j in range(5):
+            blade += box("#8a6a46", (0, 0.35 + j * 0.3, 0.018), (0.42, 0.02, 0.01))
+        blade += box("#8a6a46", (0, 1.02, 0.018), (0.02, 1.55, 0.01))
+        p += moved(tilt(blade, 45 + k * 90, "z"), (hub[0], hub[1], hub[2] + 0.13))
+    return p
+
+
+@item
+def poste_antigo():
+    """Poste antigo de ferro: base torneada, haste fina e lanterna de quatro vidros acesa."""
+    iron = "main"
+    p = lathe(iron, (0, 0, 0), [(0, 0), (0.16, 0), (0.16, 0.08), (0.1, 0.16), (0.07, 0.45), (0.045, 0.5), (0, 0.5)], 10)
+    p += tube(iron, (0, 0.5, 0), (0, 2.5, 0), 0.04, 0.035, 10)
+    p += ring(iron, (0, 1.2, 0), 0.05, 0.012, 12, 4, "y") + ring(iron, (0, 2.2, 0), 0.045, 0.012, 12, 4, "y")
+    p += lathe(iron, (0, 2.5, 0), [(0, 0), (0.1, 0), (0.12, 0.04), (0, 0.04)], 8)
+    p += tag(lathe("#ffe2a8", (0, 2.54, 0), [(0, 0), (0.1, 0), (0.13, 0.32), (0, 0.32)], 4), "glow")
+    for k in range(4):
+        a = np.radians(45 + k * 90)
+        p += tube(iron, (0.1 * np.cos(a), 2.54, 0.1 * np.sin(a)), (0.13 * np.cos(a), 2.86, 0.13 * np.sin(a)), 0.012, sides=4)
+    p += lathe(iron, (0, 2.86, 0), [(0, 0), (0.17, 0), (0.06, 0.14), (0, 0.2)], 8)
+    p += ball(iron, (0, 3.08, 0), 0.03, 6)
+    return p
+
+
+@item
+def barraca_cafe():
+    """Quiosque de café (2 x 2): balcão de madeira, toldo listrado, máquina de café, xícaras e plaquinha."""
+    wood = "#8a5a2b"
+    p = rbox(wood, (0, 0, 0.2), (1.7, 1.0, 0.7), 0.02)
+    p += rbox("#f4f1ea", (0, 1.0, 0.2), (1.8, 0.05, 0.8), 0.01)
+    for k in range(6):
+        p += box("#6f4722", (-0.75 + k * 0.3, 0.5, 0.556), (0.02, 0.92, 0.01))
+    for sx in (-1, 1):
+        p += tube(wood, (0.85 * sx, 0, -0.15), (0.85 * sx, 2.1, -0.15), 0.035, sides=6)
+        p += tube(wood, (0.85 * sx, 1.0, 0.5), (0.85 * sx, 1.95, 0.75), 0.025, sides=6)
+    for k in range(8):                                                                        # toldo
+        x = -0.875 + k * 0.25
+        st = rbox("main" if k % 2 == 0 else "#f4f1ea", (0, 0, 0), (0.25, 0.04, 1.2), 0.005)
+        p += moved(tilt(st, 18, "x"), (x, 2.0, 0.28))
+    p += rbox("#55595f", (-0.45, 1.05, 0.05), (0.4, 0.42, 0.32), 0.04)                         # máquina
+    p += tube("#cfd6dc", (-0.45, 1.2, 0.22), (-0.45, 1.12, 0.26), 0.02, sides=6)
+    for x in (0.1, 0.3, 0.5):
+        p += lathe("#ffffff", (x, 1.05, 0.3), [(0, 0), (0.035, 0), (0.045, 0.06), (0, 0.06)], 8)
+    p += rbox("#2b2b2e", (0.6, 0, 0.85), (0.4, 0.6, 0.04), 0.01)                               # plaquinha
+    p += box("#f4f1ea", (0.6, 0.42, 0.874), (0.3, 0.06, 0.004)) + box("#f4f1ea", (0.6, 0.3, 0.874), (0.24, 0.03, 0.004))
+    return p
+
+
+@item
+def rocha():
+    """Rocha grande facetada, de três blocos encostados, com musgo e líquen por cima (2 x 2)."""
+    p = pblob("main", (0, 0.54, 0), (1.5, 1.0, 1.25), 20, sides=7)
+    p += pblob("main:-0.08", (0.4, 0.36, 0.25), (0.8, 0.66, 0.7), -30, sides=6)
+    p += pblob("main:0.06", (-0.45, 0.3, -0.2), (0.7, 0.55, 0.6), 50, sides=6)
+    rng = np.random.default_rng(15)
+    for k in range(12):
+        a, r = rng.random() * 2 * np.pi, rng.random() * 0.4
+        p += pblob(("#5f8f4a", "#6f9f55", "#8fae6a")[k % 3], (r * np.cos(a) * 1.2, 0.9 + 0.08 * (1 - r), r * np.sin(a)), (0.32, 0.07, 0.26), rng.random() * 180, sides=6)
+    for k in range(5):
+        p += ball("#d8d0a8", (rng.uniform(-0.5, 0.5), 0.62 + rng.random() * 0.2, 0.55), 0.04, 5, 0.3)  # líquen
+    return p
+
+
+@item
+def tronco():
+    """Tronco caído coberto de musgo, com cogumelinhos (2 x 1)."""
+    bark = "main"
+    p = lathe(bark, (-0.85, 0.2, 0), [(0, 0), (0.2, 0), (0.2, 1.7), (0, 1.7)], 10, "x")
+    p += disc("#c9a574", (-0.86, 0.2, 0), 0.17, 0.02, "x", 10)
+    p += ring("#a0784e", (-0.85, 0.2, 0), 0.1, 0.012, 12, 3, "x")
+    p += disc("#c9a574", (0.85, 0.2, 0), 0.17, 0.02, "x", 10)
+    p += path(bark, [(0.2, 0.3, 0.1), (0.35, 0.55, 0.2), (0.4, 0.7, 0.18)], 0.05, 0.03, 6)          # galho
+    rng = np.random.default_rng(8)
+    for k in range(12):
+        x = rng.uniform(-0.75, 0.75)
+        p += pblob(("#5f8f4a", "#6f9f55")[k % 2], (x, 0.37, rng.uniform(-0.08, 0.08)), (0.25, 0.06, 0.2), sides=6)
+    for x in (-0.4, -0.3, 0.5):
+        p += lathe("#f4efe2", (x, 0.18, 0.19), [(0, 0), (0.012, 0), (0.01, 0.05), (0, 0.05)], 6)
+        p += lathe("#c99a6a", (x, 0.22, 0.19), [(0, 0), (0.035, 0), (0.02, 0.02), (0, 0.025)], 8)
+    return p
+
+
+# ---------- miudezas do chão e pontos de interesse dos cenários ----------
+
+@item
+def capim():
+    """Tufo de capim: folhas finas e compridas, umas mais claras que as outras (bem leve, para espalhar aos montes)."""
+    rng = np.random.default_rng(3)
+    p = []
+    for k in range(11):
+        a = 2 * np.pi * k / 11 + rng.uniform(-0.2, 0.2)
+        r0 = rng.uniform(0.0, 0.06)
+        h = rng.uniform(0.22, 0.42)
+        lean = rng.uniform(0.06, 0.16)
+        base = (r0 * np.cos(a), 0, r0 * np.sin(a))
+        tip = ((r0 + lean) * np.cos(a), h, (r0 + lean) * np.sin(a))
+        p += tube(("main", "main:-0.1", "main:0.12")[k % 3], base, tip, 0.018, 0.002, 3)
+    return p
+
+
+@item
+def samambaia():
+    """Samambaia de mato: folhas compridas abertas em roda, as de dentro mais em pé."""
+    p = leaves("main", (0, 0.04, 0), 8, 0.46, 0.13, 22, 0, 0.02)
+    p += leaves("main:0.1", (0, 0.05, 0), 6, 0.36, 0.11, 48, 30, 0.02)
+    p += leaves("main:-0.1", (0, 0.05, 0), 3, 0.22, 0.07, 70, 10, 0.02)
+    return p
+
+
+@item
+def flores_campo():
+    """Florzinhas do campo misturadas no meio do mato: brancas, amarelas, lilás e azuis."""
+    rng = np.random.default_rng(11)
+    p = []
+    cols = ["#ffffff", "#f4d03f", "#b39ddb", "#7fa7e0", "#ffffff", "#f8bbd0"]
+    for k in range(16):
+        a, r = rng.random() * 2 * np.pi, np.sqrt(rng.random()) * 0.24
+        x, z = r * np.cos(a), r * np.sin(a)
+        h = rng.uniform(0.14, 0.32)
+        top = (x + rng.uniform(-0.03, 0.03), h, z + rng.uniform(-0.03, 0.03))
+        p += box_between("#5a8f3a", (x, 0, z), top, 0.006)
+        p += ball(cols[k % len(cols)], top, rng.uniform(0.022, 0.032), 5, 0.6)
+    for k in range(7):
+        a = 2 * np.pi * k / 7
+        p += tube("main", (0.1 * np.cos(a), 0, 0.1 * np.sin(a)), (0.2 * np.cos(a), 0.16, 0.2 * np.sin(a)), 0.016, 0.002, 3)
+    return p
+
+
+@item
+def ponte_madeira():
+    """Pontezinha de madeira em arco (2 x 4) para cruzar um riacho, com corrimão dos dois lados."""
+    p = []
+    lift = lambda z: 0.06 + 0.42 * np.cos(np.pi * z / 4.2)
+    for k in range(25):                                                               # tábuas
+        z = -1.86 + k * 0.155
+        y = lift(z)
+        a, b = (lift(z - 0.07), z - 0.07), (lift(z + 0.07), z + 0.07)
+        p += plank(("main", "main:-0.07", "main:0.05")[k % 3], 0, (a[0] + 0.02, a[1]), (b[0] + 0.02, b[1]), 1.2, 0.05)
+    zs = np.linspace(-1.95, 1.95, 9)
+    for sx in (-1, 1):
+        p += path("main:-0.2", [(0.56 * sx, lift(z) - 0.06, z) for z in zs], 0.05, sides=6)   # vigas
+        top = [(0.66 * sx, lift(z) + 0.62, z) for z in np.linspace(-1.7, 1.7, 7)]
+        p += path("main:-0.1", top, 0.035, sides=6)
+        for (x, y, z) in top[::2]:
+            p += tube("main:-0.15", (x, lift(z) - 0.02, z), (x, y + 0.04, z), 0.045, sides=6)
+    for sz in (-1, 1):                                                                # pedras das cabeceiras
+        p += rbox("#9a968c", (0, 0, 1.85 * sz), (1.4, 0.1, 0.28), 0.04)
+    return p
+
+
+@item
+def cabana():
+    """Cabana de lenhador (5 x 4): paredes de toras, varandinha, janelas com floreira e chaminé de pedra."""
+    log = "main"
+    p = rbox("#8e8a80", (0, 0, -0.35), (3.8, 0.2, 2.6), 0.03)                          # alicerce de pedra
+    p += gable_house(3.6, 2.4, 2.1, 1.3, "main:-0.25", "#6b3f2a", z0=-0.35, eave=0.35)
+    for k in range(8):                                                                 # toras
+        y = 0.32 + k * 0.245
+        tone = ("main", "main:-0.06", "main:0.05")[k % 3]
+        for z in (0.87, -1.57):
+            p += tube(tone, (-1.92, y, z), (1.92, y, z), 0.12, sides=7)
+        for x in (-1.82, 1.82):
+            p += tube(tone, (x, y + 0.12, -1.67), (x, y + 0.12, 0.97), 0.12, sides=7)
+    p += rbox("#4a2f1e", (0.55, 0.2, 1.0), (0.8, 1.55, 0.08), 0.02)                    # porta
+    p += ball("#d4a84a", (0.85, 0.95, 1.05), 0.035, 6)
+    for x, z, side in ((-0.95, 1.0, False), (0, -1.7, False), (1.95, -0.4, True), (-1.95, -0.4, True)):
+        win = rbox("#5a3a24", (0, 0.95, 0), (0.78, 0.68, 0.06), 0.01) + box("#2b3a4a", (0, 1.29, 0.02), (0.6, 0.5, 0.04))
+        win += box("#5a3a24", (0, 1.29, 0.045), (0.04, 0.5, 0.02)) + box("#5a3a24", (0, 1.29, 0.045), (0.6, 0.04, 0.02))
+        if not side and z > 0:
+            win += rbox("#7a4a2a", (0, 0.78, 0.12), (0.8, 0.16, 0.22), 0.01)
+            for j in range(6):
+                win += ball(("#e85d75", "#f4d03f", "#ffffff")[j % 3], (-0.3 + j * 0.12, 0.98, 0.12), 0.05, 5)
+        if side:
+            win = turn_y(win, 90 if x > 0 else -90)
+        elif z < 0:
+            win = turn_y(win, 180)
+        p += moved(win, (x, 0, z))
+    p += rbox("#8a6a46", (0, 0, 1.3), (3.6, 0.14, 0.8), 0.01)                           # varanda
+    for sx in (-1, 1):
+        p += tube("#6b4a2b", (1.7 * sx, 0.14, 1.62), (1.7 * sx, 1.95, 1.62), 0.07, sides=6)
+    p += plank("#6b3f2a", 0, (2.12, 0.95), (1.86, 1.8), 3.9, 0.06)
+    p += rbox("#6b4a2b", (-1.0, 0.14, 1.32), (1.1, 0.06, 0.32), 0.01)                   # banco
+    for sx in (-1, 1):
+        p += box("#6b4a2b", (-1.0 + 0.45 * sx, 0.3, 1.32), (0.06, 0.32, 0.28))
+    for k in range(16):                                                                 # chaminé de pedra
+        y = k * 0.25
+        w = 0.62 if k < 9 else 0.46
+        p += rbox(("#9a968c", "#8a867c", "#a8a49a")[k % 3], (2.12, y, -0.45), (w * (1.0 if k % 2 else 0.94), 0.24, w * (0.94 if k % 2 else 1.0)), 0.03)
+    p += rbox("#6f6b62", (2.12, 4.0, -0.45), (0.52, 0.08, 0.52), 0.02)
+    return p
+
+
+@item
+def lenha():
+    """Pilha de lenha (2 x 1) entre dois esteios, com um telhadinho de tábua."""
+    p = []
+    for row, n in enumerate((8, 7, 7, 6, 5)):
+        y = 0.1 + row * 0.17
+        x0 = -(n - 1) * 0.105
+        for k in range(n):
+            x = x0 + k * 0.21 + (0.04 if row % 2 else 0)
+            tone = ("main", "main:-0.08", "main:0.06")[(k + row) % 3]
+            p += tube(tone, (x, y, -0.32), (x, y, 0.32), 0.09, sides=7)
+            p += disc("#d8b27a", (x, y, 0.32), 0.075, 0.015, "z", 7)
+    for sx in (-1, 1):
+        p += tube("#5a3d2b", (0.9 * sx, 0, 0), (0.9 * sx, 1.15, 0), 0.05, sides=6)
+    p += plank("#6b4a2b", 0, (1.2, -0.42), (1.08, 0.46), 2.0, 0.04)
+    return p
+
+
+@item
+def toco_machado():
+    """Toco de rachar lenha com o machado cravado e umas achas pelo chão."""
+    p = lathe("main", (0, 0, 0), [(0, 0), (0.3, 0), (0.25, 0.06), (0.22, 0.4), (0, 0.4)], 10)
+    p += disc("#d8b27a", (0, 0.4, 0), 0.21, 0.012, "y", 10)
+    p += ring("#a0784e", (0, 0.41, 0), 0.12, 0.008, 12, 3, "y")
+    head = rbox("#6f7377", (0, -0.05, 0), (0.05, 0.16, 0.2), 0.01)
+    handle = tube("#a87a48", (0, 0.05, -0.06), (0, 0.45, -0.32), 0.022, sides=6)
+    p += moved(head + handle, (0.05, 0.4, 0.0))
+    for x, z, yaw in ((-0.3, 0.25, 30), (0.32, 0.2, -50), (-0.22, -0.3, 80)):     # achas
+        p += moved(turn_y(extrude("#c9a574", [(-0.06, 0.0), (0.06, 0.0), (0.0, 0.1)], -0.18, 0.18), yaw), (x, 0, z))
+    return p
+
+
+@item
+def poco():
+    """Poço de pedra (2 x 2) com telhadinho, manivela e balde."""
+    p = lathe("main", (0, 0, 0), [(0, 0), (0.78, 0), (0.78, 0.72), (0.6, 0.72), (0.6, 0.12), (0, 0.12)], 14)
+    for k in range(3):
+        p += ring("main:-0.15", (0, 0.22 + k * 0.22, 0), 0.785, 0.012, 14, 3, "y")
+    p += disc("#2f5f7a", (0, 0.3, 0), 0.59, 0.02, "y", 14)
+    for sx in (-1, 1):
+        p += rbox("#6b4a2b", (0.68 * sx, 0.6, 0), (0.1, 1.3, 0.1), 0.01)
+    p += tube("#5a3d2b", (-0.72, 1.4, 0), (0.78, 1.4, 0), 0.04, sides=6)               # manivela
+    p += tube("#5a3d2b", (0.78, 1.4, 0), (0.78, 1.25, 0.12), 0.02, sides=5)
+    p += tube("#d8c49a", (0, 1.38, 0), (0, 0.95, 0), 0.008, sides=4)
+    p += lathe("#8a6a46", (0, 0.78, 0), [(0, 0), (0.1, 0), (0.13, 0.18), (0, 0.18)], 8)
+    p += ring("#3a3a3a", (0, 0.95, 0), 0.12, 0.008, 10, 3, "y")
+    for sx in (-1, 1):                                                                 # telhado
+        sl = tilt(rbox("#7a3b2a", (0, 0, 0), (0.95, 0.04, 1.5), 0.01), -32 * sx, "z")
+        p += moved(sl, (0.4 * sx, 1.82, 0))
+    p += rbox("#5a2b1e", (0, 2.08, 0), (0.08, 0.06, 1.52), 0.01)
+    return p
+
+
+@item
+def placa_trilha():
+    """Placa de trilha: um poste com três setas de madeira apontando para lados diferentes."""
+    p = tube("main:-0.2", (0, 0, 0), (0, 1.55, 0), 0.05, sides=6)
+    p += lathe("main:-0.25", (0, 1.55, 0), [(0, 0), (0.07, 0), (0, 0.1)], 6)
+    for y, yaw, ln in ((1.35, 20, 0.38), (1.1, 140, 0.36), (0.85, -100, 0.34)):
+        arrow = extrude(("main", "main:0.08", "main:-0.05")[int(y * 10) % 3], [(0.04, -0.08), (ln, -0.08), (ln + 0.1, 0.0), (ln, 0.08), (0.04, 0.08)], -0.02, 0.02)
+        arrow += box("#f4ead4", (ln * 0.5, 0.0, 0.024), (ln * 0.6, 0.02, 0.004))
+        p += moved(turn_y(arrow, yaw), (0, y, 0))
+    return p
+
+
+@item
+def fardos_feno():
+    """Fardos de feno (2 x 2): um rolo deitado e dois fardos quadrados empilhados."""
+    p = lathe("main", (-0.35, 0.5, -0.3), [(0, -0.5), (0.5, -0.5), (0.5, 0.5), (0, 0.5)], 14, "x")
+    p += ring("main:-0.12", (-0.85, 0.5, -0.3), 0.32, 0.012, 14, 3, "x") + ring("main:-0.12", (-0.85, 0.5, -0.3), 0.18, 0.012, 12, 3, "x")
+    p += ring("main:-0.12", (0.15, 0.5, -0.3), 0.32, 0.012, 14, 3, "x")
+    p += rbox("main:0.05", (0.45, 0.0, 0.45), (0.9, 0.42, 0.5), 0.04)
+    p += rbox("main:-0.04", (0.4, 0.42, 0.42), (0.85, 0.4, 0.48), 0.04)
+    for y in (0.0, 0.42):
+        for dx in (-0.2, 0.2):
+            p += box("#8a6a3a", (0.43 + dx, y + 0.2, 0.45), (0.02, 0.43, 0.52))
+    return p
+
+
+@item
+def espantalho():
+    """Espantalho de palha: camisa xadrez, chapéu de palha, cabeça de saco e palha saindo das mangas."""
+    p = tube("#6b4a2b", (0, 0, 0), (0, 1.75, 0), 0.04, sides=6)
+    p += tube("#6b4a2b", (-0.4, 1.35, 0), (0.4, 1.35, 0), 0.03, sides=6)
+    p += rbox("main", (0, 0.85, 0), (0.5, 0.62, 0.26), 0.06)                            # camisa
+    p += rbox("main", (0, 1.25, 0), (0.76, 0.2, 0.22), 0.05)
+    for x in (-0.12, 0.12):
+        p += box("main:-0.2", (x, 1.15, 0.135), (0.03, 0.62, 0.01))
+    p += box("main:-0.2", (0, 1.05, 0.135), (0.5, 0.03, 0.01)) + box("main:-0.2", (0, 1.3, 0.115), (0.76, 0.03, 0.01))
+    p += rbox("#4a5f7a", (0, 0.45, 0), (0.42, 0.42, 0.22), 0.04)                         # calça
+    p += ball("#d8c49a", (0, 1.58, 0), 0.17, 8)                                          # cabeça de saco
+    for x in (-0.06, 0.06):
+        p += box("#3a3a3a", (x, 1.62, 0.16), (0.035, 0.035, 0.01))
+    p += box("#3a3a3a", (0, 1.52, 0.162), (0.1, 0.012, 0.01))
+    p += lathe("#e2c06a", (0, 1.68, 0), [(0, 0), (0.33, 0), (0.33, 0.02), (0.15, 0.04), (0.13, 0.2), (0, 0.21)], 10)
+    for sx in (-1, 1):
+        for k in range(4):
+            a = np.radians(-30 + k * 20)
+            p += tube("#e2c06a", (0.38 * sx, 1.26, 0), (0.38 * sx + 0.1 * sx * np.cos(a), 1.26 + 0.1 * np.sin(a), 0.03 * k - 0.04), 0.012, 0.004, 3)
+    return p
+
+
+@item
+def cesta_macas():
+    """Cesta de vime cheia de maçãs, com umas caídas do lado."""
+    p = lathe("main", (0, 0, 0), [(0, 0), (0.15, 0), (0.19, 0.18), (0.17, 0.18), (0.13, 0.02), (0, 0.02)], 12)
+    for k in range(3):
+        p += ring("main:-0.15", (0, 0.05 + k * 0.05, 0), 0.165 + k * 0.012, 0.008, 12, 3, "y")
+    p += ring("main:-0.1", (0, 0.18, 0), 0.18, 0.015, 14, 4, "y")
+    rng = np.random.default_rng(2)
+    for k in range(7):
+        a, r = k * 0.9, 0.08 if k else 0.0
+        p += ball(("#c0392b", "#d9483b", "#a93226")[k % 3], (r * np.cos(a), 0.18 + (0.03 if not k else 0), r * np.sin(a)), 0.055, 7)
+    for x, z in ((0.22, 0.1), (-0.12, 0.22)):
+        p += ball("#c0392b", (x, 0.055, z), 0.055, 7)
+    return p
+
+
+@item
+def cerca_rustica():
+    """Cerca rústica de troncos (3 x 1): três moirões e duas travessas tortinhas por vão."""
+    p = []
+    xs = (-1.45, 0.0, 1.45)
+    for i, x in enumerate(xs):
+        p += tube("main:-0.12", (x, 0, 0), (x + 0.02, 0.95, 0.01), 0.07, 0.06, 7)
+    for a, b in zip(xs, xs[1:]):
+        for y, dy in ((0.4, 0.05), (0.78, -0.04)):
+            p += tube("main", (a, y, 0.06), (b, y + dy, 0.06), 0.045, sides=6)
+    return p
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name, f in ALL.items():

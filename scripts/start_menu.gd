@@ -3,7 +3,9 @@ extends Control
 ## Menu inicial: cartão com título, a última casa salva e os botões. Fica por cima do bairro em 3D,
 ## que gira devagar ao fundo (quem gira a câmera é o main).
 
-signal chosen(action: String) # "resume", "continue", "recover", "new:CxL", "demo", "load", "settings", "quit"
+signal chosen(action: String) # "resume", "continue", "recover", "new:CxL", "scen:id", "demo", "load", "settings", "quit"
+
+const SEASON_TINT := {"verao": Color("8fc274"), "outono": Color("d98a32"), "inverno": Color("cfe0e8"), "primavera": Color("f4a6c0")}
 
 var _continue_btn: Button
 var _resume_btn: Button
@@ -13,6 +15,7 @@ var _last_label: Label
 var _date_label: Label
 var _frame: PanelContainer
 var _thumb: TextureRect
+var _scen_panel: Control # cartões dos cenários prontos (por cima de tudo)
 
 
 func _ready() -> void:
@@ -113,11 +116,116 @@ func _ready() -> void:
 		b.pressed.connect(func(): chosen.emit("new:%dx%d" % [ls[1], ls[2]]))
 		sizes.add_child(b)
 	new_btn.pressed.connect(func(): sizes.visible = not sizes.visible)
+	var scen_btn := _button(col, "Cenários prontos", "leaf", "")
+	scen_btn.pressed.connect(func(): _scen_panel.visible = true)
 	_button(col, "Minhas casas", "folder", "load")
 	_button(col, "Casa de exemplo", "sofa", "demo")
 	_button(col, "Configurações", "gear", "settings")
 	_button(col, "Sair", "exit", "quit").theme_type_variation = "GhostButton"
+	_build_scenarios()
 	refresh()
+
+
+## Tela dos cenários prontos: um cartão para cada, com a foto (quando houver), o tamanho
+## e a estação. Os que ainda não estão prontos aparecem como "em breve".
+func _build_scenarios() -> void:
+	_scen_panel = Control.new()
+	_scen_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scen_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_scen_panel.visible = false
+	add_child(_scen_panel)
+	var shade := ColorRect.new()
+	shade.color = Color(0.1, 0.08, 0.06, 0.45)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scen_panel.add_child(shade)
+	var card := PanelContainer.new()
+	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var sb: StyleBoxFlat = theme.get_stylebox("panel", "PanelContainer").duplicate()
+	sb.set_content_margin_all(26)
+	sb.set_corner_radius_all(28)
+	card.add_theme_stylebox_override("panel", sb)
+	UiTheme.stitch(card)
+	_scen_panel.add_child(card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	card.add_child(col)
+	var head := HBoxContainer.new()
+	col.add_child(head)
+	var title := Label.new()
+	title.text = "Escolha um cenário"
+	title.theme_type_variation = "TitleLabel"
+	title.add_theme_font_size_override("font_size", 28)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var back := Button.new()
+	back.text = "Voltar"
+	back.icon = UiIcons.tex("close", 18)
+	back.focus_mode = Control.FOCUS_NONE
+	back.theme_type_variation = "GhostButton"
+	back.pressed.connect(func(): _scen_panel.visible = false)
+	head.add_child(back)
+	var sub := Label.new()
+	sub.text = "Cada lugar tem o seu tamanho, estação e clima. O terreno é plano e está vazio, pronto para construir."
+	sub.theme_type_variation = "StatusLabel"
+	col.add_child(sub)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	col.add_child(grid)
+	var seasons := {}
+	for it in Catalog.SEASONS:
+		seasons[it[0]] = it[1]
+	for sc in Scenarios.LIST:
+		grid.add_child(_scen_card(sc, seasons))
+
+
+func _scen_card(sc: Dictionary, seasons: Dictionary) -> Button:
+	var ok := Scenarios.ready(sc["id"])
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(196, 168)
+	b.focus_mode = Control.FOCUS_NONE
+	b.disabled = not ok
+	b.tooltip_text = sc["desc"]
+	b.pressed.connect(func():
+		_scen_panel.visible = false
+		chosen.emit("scen:" + sc["id"]))
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", 2)
+	b.add_child(v)
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
+	var pic_path := "res://scenarios/%s.jpg" % sc["id"]
+	if ResourceLoader.exists(pic_path):
+		var tr := TextureRect.new()
+		tr.texture = load(pic_path)
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tr.custom_minimum_size = Vector2(180, 96)
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(tr)
+	else: # sem foto ainda: a cor da estação
+		var cr := ColorRect.new()
+		cr.color = SEASON_TINT.get(sc["season"], Color("8fc274"))
+		cr.custom_minimum_size = Vector2(180, 96)
+		cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(cr)
+	var name := Label.new()
+	name.text = sc["name"]
+	name.add_theme_font_size_override("font_size", 15)
+	name.clip_text = true
+	name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(name)
+	var info := Label.new()
+	info.text = "%d × %d · %s" % [sc["size"][0], sc["size"][1], seasons.get(sc["season"], "")] if ok else "Em breve"
+	info.theme_type_variation = "CountLabel"
+	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(info)
+	if not ok:
+		b.modulate = Color(1, 1, 1, 0.55)
+	return b
 
 
 func _gap(parent: Control, h: float) -> void:

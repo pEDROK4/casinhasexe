@@ -119,6 +119,7 @@ var _time_play: Button
 var _season := "verao"
 var _weather := "limpo"
 var _season_btns := {}
+var _climate_nodes: Array = [] # títulos e botões de estação/tempo (somem nos cenários prontos)
 var _weather_btns := {}
 
 # ---------- Busca no catálogo ----------
@@ -341,10 +342,13 @@ func _build_sky() -> void:
 		_time_play.icon = UiIcons.tex("pause" if on else "play")
 		set_process(on))
 	for part in [["Estação", Catalog.SEASONS, SEASON_ICONS, _season_btns], ["Tempo", Catalog.WEATHERS, WEATHER_ICONS, _weather_btns]]:
+		var before := col.get_child_count()
 		_heading(col, part[0])
 		var grid := GridContainer.new()
 		grid.columns = 2 if part[1].size() == 4 else 3
 		col.add_child(grid)
+		for i in range(before, col.get_child_count()):
+			_climate_nodes.append(col.get_child(i))
 		var group := ButtonGroup.new()
 		for it in part[1]:
 			var b := _btn(grid, it[1], part[2][it[0]], "", "ChipButton", Callable(), 18)
@@ -363,6 +367,17 @@ func _build_sky() -> void:
 				climate_changed.emit(_season, _weather))
 	_time_slider.value_changed.connect(_on_time_slider)
 	_time_slider.value = 13.0
+
+
+## Cenário pronto: estação e tempo são do cenário (só a hora continua livre).
+func lock_climate(on: bool) -> void:
+	for n in _climate_nodes:
+		n.visible = not on
+
+
+## Põe o relógio numa hora (o cenário abre nela).
+func set_hour(h: float) -> void:
+	_time_slider.value = h
 
 
 func show_climate(season: String, weather: String) -> void:
@@ -945,6 +960,7 @@ func _build_catalog() -> void:
 			["wall", "door_modern", "Porta moderna", "3a3d44"],
 			["wall", "door_barn", "Porta de celeiro", "a8473a"],
 			["wall", "door_arch", "Porta em arco", "8a5a2b"],
+			["wall", "door_rustic", "Porta rústica", "7a5434"],
 			["wall", "door_linked", "Porta conexa", "8a5a2b"],
 			["wall", "door_opening", "Passagem", "c9c1b3"],
 			["wall", "door_archway", "Arco", "c9c1b3"],

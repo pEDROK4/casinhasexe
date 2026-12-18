@@ -82,6 +82,8 @@ var _glass: Array = []
 var _framed := false
 var _dirty := false
 var _scen_geo: Node3D # cenário em volta: feito uma vez só (não muda quando a casa muda)
+var _scen_id := ""   # de que cenário (Scenarios) é o _scen_geo
+var _live: Array = [] # [kind, nó] dos elementos vivos do cenário (vagalumes só à noite...)
 var _cursor_geo: Node3D # prévias da ferramenta (cursor, parede, retângulo, móvel fantasma)
 var _meshes: Array = [] # malhas prontas que sobem com a casa (telhados)
 var _pick_roofs: Array = [] # triângulos de cada telhado, para a mira do mouse
@@ -216,7 +218,8 @@ func set_active(on: bool) -> void:
 
 func _update_cam() -> void:
 	if data != null and not free_cam: # o centro da câmera não sai do bairro (lá fora é só mata)
-		var town: Rect2 = Scenery.generate(data.cols, data.rows)["town"]
+		var town: Rect2 = ScenarioScenery.generate(data.scenario, data.cols, data.rows)["bounds"] if Scenarios.fixed(data.scenario) \
+			else Scenery.generate(data.cols, data.rows)["town"]
 		target.x = clampf(target.x, town.position.x + 10.0, town.end.x - 10.0)
 		target.z = clampf(target.z, town.position.y + 10.0, town.end.y - 10.0)
 	if env != null: # a névoa de distância começa depois do que a câmera está olhando
@@ -246,7 +249,7 @@ func handle_camera_input(event: InputEvent, free_left: bool, alt_cam := true) ->
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
-				dist = maxf(1.5 if free_cam else 4.0, dist * 0.9) if event.button_index == MOUSE_BUTTON_WHEEL_UP else minf(170.0, dist / 0.9)
+				dist = maxf(1.5 if free_cam else 4.0, dist * 0.9) if event.button_index == MOUSE_BUTTON_WHEEL_UP else minf(120.0 if Scenarios.fixed(data.scenario) else 170.0, dist / 0.9)
 				_update_cam()
 			return true
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
@@ -591,7 +594,13 @@ func rebuild() -> void:
 		_sections.clear()
 		_layouts.clear()
 	_clear_lists()
+	if _scen_geo != null and _scen_id != data.scenario: # abriu casa de outro cenário
+		reset_scenery()
+		_dirty = false
 	if surroundings and _scen_geo == null:
+		_scen_id = data.scenario
+		_live.clear()
+		_smoke.clear() # chaminés do bairro anterior não podem soltar fumaça no cenário
 		_build_surroundings()
 		if season != "verao":
 			for it in _opaque + _soft:
@@ -605,7 +614,19 @@ func rebuild() -> void:
 			_scen_geo.add_child(_make_multimesh(_water, "water"))
 		for sp in _smoke:
 			_scen_geo.add_child(_smoke_puffs(sp))
-		_scen_geo.add_child(_hills_mesh(Scenery.generate(data.cols, data.rows)["hills"]))
+		if Scenarios.fixed(data.scenario):
+			var g := ScenarioScenery.generate(data.scenario, data.cols, data.rows)
+			_scen_geo.add_child(_hills_mesh(g["hills"], g["hill_color"]))
+			if not g["blots"].is_empty():
+				var gc: Color = g["ground"]
+				_scen_geo.add_child(_blots_mesh(g["blots"], _season_scenery(gc) if season != "verao" else gc))
+			for l in g["live"]:
+				var node := _live_fx(l)
+				if node != null:
+					_scen_geo.add_child(node)
+					_live.append([l["kind"], node])
+		else:
+			_scen_geo.add_child(_hills_mesh(Scenery.generate(data.cols, data.rows)["hills"]))
 		_scen_glow = _glow.duplicate()
 		_scen_lamps = _lamps.duplicate()
 		_clear_lists()
@@ -956,9 +977,34 @@ func _build_roofs(top: int) -> void:
 			match b["kinds"][i]:
 				"tile": mat = SurfaceTex.roof_material(r["tex"], r["color"], 0.85 if season == "inverno" else 0.0)
 				"trim": mat = _plain(RoofMesh.trim_color(r))
-				_: mat = _plain(WALL_COL)
+				_: # empena: a mesma pintura de fora das paredes embaixo (toras, tijolo...), senão a cor lisa
+					var gp := _gable_paint(r)
+					mat = SurfaceTex.wall_material(gp) if gp != "" else _plain(WALL_COL)
 			mi.set_surface_override_material(i, mat)
 		_meshes.append(mi)
+
+
+## Pintura mais usada do lado de FORA das paredes na borda do telhado (vazio = nenhuma).
+func _gable_paint(r: Dictionary) -> String:
+	var rect: Rect2i = r["rect"]
+	var paints: Dictionary = data.level_data(int(r["level"]))["paint"]
+	var count := {}
+	var faces: Array = []
+	for x in range(rect.position.x, rect.end.x):
+		faces.append([Vector3i(x, rect.position.y, 0), 0])
+		faces.append([Vector3i(x, rect.end.y, 0), 1])
+	for y in range(rect.position.y, rect.end.y):
+		faces.append([Vector3i(rect.position.x, y, 1), 0])
+		faces.append([Vector3i(rect.end.x, y, 1), 1])
+	var best := ""
+	for f in faces:
+		var id: String = paints.get(BuildData.paint_key(f[0], f[1]), "")
+		if id == "" or not Catalog.PAINTS.has(id):
+			continue
+		count[id] = count.get(id, 0) + 1
+		if best == "" or count[id] > count[best]:
+			best = id
+	return best
 
 
 ## Material liso de uma cor só (malhas que não são caixas).
@@ -1822,6 +1868,27 @@ func _opening(e: Vector3i, raw_id: String, o: Vector3, ax: Vector3, horiz: bool,
 						for pz in [-0.2, 0.2]:
 							for s in [-1.0, 1.0]:
 								_box(base + Vector3.UP * py + leaf_dir * pz * leaf_len * 1.6 + face * s * 0.03, Vector3(0.012, 0.42, leaf_len * 0.3) if horiz else Vector3(leaf_len * 0.3, 0.42, 0.012), col.darkened(0.18))
+				"door_rustic": # tábuas em pé, travessas em Z dos dois lados, dobradiças compridas de ferro e tranca
+					_box(base, sz, col)
+					var thin := func(along: float, up: float, out: float) -> Vector3:
+						return Vector3(out, up, along) if horiz else Vector3(along, up, out)
+					for k in range(1, 5): # frestas entre as tábuas
+						for s in [-1.0, 1.0]:
+							_box(base + leaf_dir * (-leaf_len / 2.0 + leaf_len * k / 5.0) + face * s * 0.026, thin.call(0.018, dh - 0.03, 0.006), col.darkened(0.4))
+					var bh := dh / 2.0 - 0.28
+					var span_h := leaf_len - 0.16
+					var ang := atan2(2.0 * bh, span_h)
+					var diag := sqrt(4.0 * bh * bh + span_h * span_h) - 0.08
+					for s in [-1.0, 1.0]:
+						for y in [-bh, bh]:
+							_box(base + Vector3.UP * y + face * s * 0.04, thin.call(leaf_len - 0.06, 0.13, 0.03), col.darkened(0.12))
+							_box(base + Vector3.UP * y - leaf_dir * (leaf_len * 0.29) + face * s * 0.058, thin.call(leaf_len * 0.42, 0.045, 0.01), Color("2b2b2e"))
+						var b := Basis(Vector3.RIGHT, ang) * Basis.from_scale(Vector3(0.03, 0.11, diag)) if horiz else Basis(Vector3.BACK, ang) * Basis.from_scale(Vector3(diag, 0.11, 0.03))
+						_opaque.append([Transform3D(b, base + face * s * 0.04), col.darkened(0.12)])
+						var latch: Vector3 = o + ax * h[0] + leaf_dir * (leaf_len - 0.13) + Vector3.UP * 0.95 + face * s * 0.05
+						_box(latch, thin.call(0.07, 0.16, 0.012), Color("2b2b2e"))
+						_box(latch + Vector3.UP * -0.11 + face * s * 0.02, thin.call(0.025, 0.08, 0.025), Color("2b2b2e"))
+					continue
 				"door_modern": # lisa, com puxador comprido de metal
 					_box(base, sz, col)
 					for s in [-1.0, 1.0]:
@@ -2400,6 +2467,9 @@ func object_xf(type: String, pos: Vector2i, rot: int, dy := 0.0) -> Transform3D:
 ## O layout vem de Scenery (o mesmo que o trânsito usa); aqui só vira caixas 3D.
 
 func _build_surroundings() -> void:
+	if Scenarios.fixed(data.scenario):
+		_build_scenario(ScenarioScenery.generate(data.scenario, data.cols, data.rows))
+		return
 	var sc := Scenery.generate(data.cols, data.rows)
 	var rows_f := float(data.rows)
 	var cx: float = sc["cx"]
@@ -2480,6 +2550,135 @@ func _build_surroundings() -> void:
 		_lot(h)
 	for t in sc["trees"]:
 		_decor(t["type"], Vector3(t["pos"].x, -0.05, t["pos"].y), t["yaw"], t["scale"])
+
+
+## Entorno de um cenário pronto (ScenarioScenery): chão em volta, manchas, água e itens.
+func _build_scenario(g: Dictionary) -> void:
+	var cols_f := float(data.cols)
+	var rows_f := float(data.rows)
+	var big := 700.0
+	var gc: Color = g["ground"]
+	# moldura de chão em volta do lote (não por baixo dele), como no bairro
+	_box(Vector3(-big / 4.0, -0.55, rows_f / 2.0), Vector3(big / 2.0, 1.0, big), gc)
+	_box(Vector3(cols_f + big / 4.0, -0.55, rows_f / 2.0), Vector3(big / 2.0, 1.0, big), gc)
+	_box(Vector3(cols_f / 2.0, -0.55, -big / 4.0), Vector3(cols_f, 1.0, big / 2.0), gc)
+	_box(Vector3(cols_f / 2.0, -0.55, rows_f + big / 4.0), Vector3(cols_f, 1.0, big / 2.0), gc)
+	for pt in g["patches"]:
+		var sz: Vector2 = pt["size"]
+		_opaque.append([Transform3D(Basis(Vector3.UP, pt["yaw"]) * Basis.from_scale(Vector3(sz.x, 0.1, sz.y)), Vector3(pt["pos"].x, pt["y"], pt["pos"].y)), pt["color"]])
+	for w in g["water"]:
+		var sz: Vector2 = w["size"]
+		_water.append([Transform3D(Basis(Vector3.UP, w["yaw"]) * Basis.from_scale(Vector3(sz.x, 0.06, sz.y)), Vector3(w["pos"].x, w["y"], w["pos"].y)), w["color"]])
+	for d in g["decor"]:
+		_decor(d["type"], Vector3(d["pos"].x, d["y"], d["pos"].y), d["yaw"], d["scale"])
+	_smoke.append_array(g["smoke"])
+
+
+## Manchas no chão dos cenários (folhas caídas, musgo, terra batida e folhinhas soltas): polígonos
+## chatos de borda irregular, todos numa malha só. mix = quanto da cor entra sobre o chão; soft =
+## três camadas, mais fraca na borda e forte no meio (a mancha "esfuma" no chão).
+func _blots_mesh(blots: Array, ground: Color) -> MeshInstance3D:
+	var v := PackedVector3Array()
+	var c := PackedColorArray()
+	for i in blots.size():
+		var b: Dictionary = blots[i]
+		var sides: int = b.get("sides", 16)
+		var layers: Array = [[1.0, 0.4, 0.0], [0.74, 0.7, 0.0012], [0.46, 1.0, 0.0024]] if b.get("soft", false) else [[1.0, 1.0, 0.0]]
+		for ly in layers:
+			var r: Vector2 = b["r"] * float(ly[0])
+			var ctr := Vector3(b["pos"].x, b["y"] + ly[2], b["pos"].y)
+			var ring: Array = []
+			for k in sides:
+				var a := TAU * k / sides
+				var j := 1.0 if sides < 6 else 0.84 + 0.14 * sin(a * 2.0 + i * 1.7 + ly[0] * 3.0) + 0.08 * sin(a * 3.0 + i * 0.9)
+				ring.append(ctr + Vector3(cos(a) * r.x * j, 0.0, sin(a) * r.y * j).rotated(Vector3.UP, b["yaw"]))
+			var col: Color = ground.lerp(b["color"], float(b.get("mix", 1.0)) * float(ly[1]))
+			for k in sides:
+				v.append_array([ctr, ring[k], ring[(k + 1) % sides]]) # face para cima
+				c.append_array([col, col, col])
+	var n := PackedVector3Array()
+	n.resize(v.size())
+	n.fill(Vector3.UP)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = n
+	arr[Mesh.ARRAY_COLOR] = c
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Elemento vivo de um cenário: partículas leves em volta do terreno.
+func _live_fx(l: Dictionary) -> Node3D:
+	var kind: String = l["kind"]
+	var cfg: Dictionary = {
+		"folhas": {"n": 46, "life": 9.0, "size": Vector2(0.22, 0.16), "grav": -0.35, "vel": 0.5, "cols": ["d98a32", "c65a2e", "dcae3c", "a8592d"], "glow": false, "alpha": false},
+		"petalas": {"n": 70, "life": 8.0, "size": Vector2(0.12, 0.09), "grav": -0.25, "vel": 0.6, "cols": ["f8bbd0", "f4a6c0", "ffffff"], "glow": false, "alpha": false},
+		"vagalumes": {"n": 60, "life": 7.0, "size": Vector2(0.07, 0.07), "grav": 0.0, "vel": 0.25, "cols": ["fff3a0", "ffe27a"], "glow": true, "alpha": false},
+		"vapor": {"n": 40, "life": 5.0, "size": Vector2(1.2, 1.2), "grav": 0.25, "vel": 0.15, "cols": ["ffffff"], "glow": false, "alpha": true},
+	}.get(kind, {})
+	if cfg.is_empty():
+		return null
+	var p := CPUParticles3D.new()
+	p.amount = cfg["n"]
+	p.lifetime = cfg["life"]
+	p.preprocess = cfg["life"]
+	p.position = l["pos"]
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = l["size"] / 2.0
+	p.direction = Vector3(0.4, -0.2, 0.2)
+	p.spread = 180.0
+	p.initial_velocity_min = cfg["vel"] * 0.4
+	p.initial_velocity_max = cfg["vel"]
+	p.gravity = Vector3(0.15, cfg["grav"], 0.05)
+	p.angular_velocity_min = -90.0
+	p.angular_velocity_max = 90.0
+	p.angle_max = 360.0
+	var grad := Gradient.new()
+	grad.remove_point(1)
+	grad.set_color(0, Color(cfg["cols"][0]))
+	for i in range(1, cfg["cols"].size()):
+		grad.add_point(float(i) / (cfg["cols"].size() - 1), Color(cfg["cols"][i]))
+	p.color_initial_ramp = grad
+	if cfg["alpha"]: # vapor: aparece, cresce e some
+		var fade := Gradient.new()
+		fade.set_color(0, Color(1, 1, 1, 0.0))
+		fade.set_color(1, Color(1, 1, 1, 0.0))
+		fade.add_point(0.25, Color(1, 1, 1, 0.35))
+		p.color_ramp = fade
+		var grow := Curve.new()
+		grow.add_point(Vector2(0, 0.4))
+		grow.add_point(Vector2(1, 1.6))
+		p.scale_amount_curve = grow
+	var quad := QuadMesh.new()
+	quad.size = cfg["size"]
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if cfg["glow"] or cfg["alpha"] else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	if cfg["alpha"]:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if cfg["glow"]:
+		var sphere := SphereMesh.new()
+		sphere.radius = cfg["size"].x
+		sphere.height = cfg["size"].x * 2.0
+		sphere.radial_segments = 6
+		sphere.rings = 3
+		sphere.material = mat
+		p.mesh = sphere
+	else:
+		quad.material = mat
+		p.mesh = quad
+	return p
 
 
 func _decor(type: String, pos: Vector3, yaw: float, scale: float) -> void:
@@ -2759,11 +2958,11 @@ func _shop_body(xf: Transform3D, hd: Dictionary) -> void:
 
 
 ## Morros baixos em volta (low-poly, facetados), na cor da grama da estação.
-func _hills_mesh(hills: Array) -> MeshInstance3D:
+func _hills_mesh(hills: Array, color := Color(0, 0, 0, 0)) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
-	var base := SurfaceTex.season_grass(Scenery.GRASS_OUT, season)
+	var base := SurfaceTex.season_grass(Scenery.GRASS_OUT if color.a == 0.0 else color, season)
 	var rings := [[1.0, 0.0], [0.86, 0.3], [0.6, 0.66], [0.3, 0.9], [0.0, 1.0]]
 	var sides := 10
 	for hl in hills:
@@ -2788,7 +2987,7 @@ func _hills_mesh(hills: Array) -> MeshInstance3D:
 				var a1: Vector3 = pts[ri][k2]
 				var b0: Vector3 = pts[ri + 1][k]
 				var b1: Vector3 = pts[ri + 1][k2]
-				for v in [a0, b0, a1, a1, b0, b1]:
+				for v in [a0, a1, b0, a1, b1, b0]: # face para fora
 					st.add_vertex(v)
 	st.generate_normals()
 	var mat := StandardMaterial3D.new()
@@ -3139,6 +3338,9 @@ func set_time(h: float) -> void:
 		_cloud_mat.emission_energy_multiplier = lerpf(0.15, 0.75, day)
 	_apply_weather(day)
 	_update_lamps()
+	for l in _live: # vagalumes só aparecem quando escurece
+		if l[0] == "vagalumes":
+			l[1].visible = lamp_level > 0.3
 
 
 ## Acende as lâmpadas mais perto do centro da câmera (as da casa têm preferência sobre os postes).
@@ -3361,7 +3563,7 @@ func _animate_environment(dt: float) -> void:
 func _sync_traffic() -> void:
 	if traffic == null:
 		return
-	if not show_traffic: # desligado nas configurações: some com quem estiver na rua
+	if not show_traffic or Scenarios.fixed(data.scenario): # desligado, ou cenário sem rua: some todo mundo
 		for id in _agents:
 			_agents[id].queue_free()
 		_agents.clear()

@@ -205,6 +205,12 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and (event.keycode == KEY_SHIFT or event.keycode == KEY_ALT):
 		_refresh_cursor()
+	# clicou fora da caixa de texto (terreno, câmera, roda, botões): ela solta o teclado, senão
+	# os atalhos e o WASD param de funcionar sem a pessoa entender por quê
+	if event is InputEventMouseButton and event.pressed:
+		var f := get_viewport().gui_get_focus_owner()
+		if f is LineEdit and not f.get_global_rect().has_point(f.get_global_mouse_position()):
+			f.release_focus()
 	# garante que o traço termina mesmo se o mouse soltar sobre o painel
 	if event is InputEventMouseButton and not event.pressed and painting:
 		_end_stroke()
@@ -1042,6 +1048,22 @@ func _set_climate(season: String, weather: String) -> void:
 
 
 ## Estação e tempo da última vez (são do jogo, não da casa: desfazer não mexe neles).
+## Clima do cenário: nos prontos, estação e tempo são os dele e somem da paleta; no bairro
+## voltam a ser os que a pessoa escolheu (guardados nas preferências).
+func _apply_scenario() -> void:
+	var fixed := Scenarios.fixed(data.scenario)
+	palette.lock_climate(fixed)
+	traffic.set_process(not fixed)
+	if fixed:
+		traffic.agents.clear()
+		var sc := Scenarios.find(data.scenario)
+		view3d.set_climate(sc["season"], sc["weather"])
+		palette.show_climate(sc["season"], sc["weather"])
+		sfx.ambient("chuva" if sc["weather"] == "chuva" else "")
+	else:
+		_load_climate()
+
+
 func _load_climate() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(Sfx.SETTINGS)
@@ -1899,6 +1921,7 @@ func _load_from(path: String) -> bool:
 func _opened(name: String) -> void:
 	history = History.new()
 	current_name = name
+	_apply_scenario()
 	_mark_saved()
 	view3d.rebuild()
 	if _in_start:
@@ -2203,6 +2226,7 @@ func _on_start_choice(action: String) -> void:
 			_guard(_recover)
 		"demo":
 			_guard(func():
+				data.scenario = Scenarios.BAIRRO
 				if data.cols != 40 or data.rows != 28: # a casa de exemplo é feita para o terreno grande
 					data.resize(40, 28)
 				data.clear(false)
@@ -2216,7 +2240,20 @@ func _on_start_choice(action: String) -> void:
 		_ when action.begins_with("new:"): # "new:30x20" = terreno vazio desse tamanho
 			var wh := action.substr(4).split("x")
 			_guard(func():
+				data.scenario = Scenarios.BAIRRO
 				data.resize(int(wh[0]), int(wh[1]))
+				_opened(""))
+		_ when action.begins_with("scen:"): # "scen:clareira" = terreno vazio num cenário pronto
+			var sc := Scenarios.find(action.substr(5))
+			if sc.is_empty() or not Scenarios.ready(sc["id"]):
+				return
+			_guard(func():
+				data.scenario = sc["id"]
+				data.resize(sc["size"][0], sc["size"][1])
+				for row in data.ground:
+					row.fill(sc["ground"])
+				data.changed.emit()
+				palette.set_hour(sc["time"])
 				_opened(""))
 		"quit":
 			_guard(_quit)
