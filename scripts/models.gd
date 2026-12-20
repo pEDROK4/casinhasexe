@@ -2899,8 +2899,607 @@ static func _build(type: String, col_override := "", accent_override := "") -> A
 				for sx in [-1, 1]:
 					_b(p, 0.26 * sx, y + 0.06, z, 0.03, 0.1, 0.3, c.darkened(0.15))
 			_b(p, 0, 0.1, 1.38, 0.5, 0.04, 0.22, c)
+		# ---------- kit de lojas e calçada ----------
+		"mesa_cafe": # 0,75 x 0,75 (tampo em 0,74): mesinha redonda de café, pé de ferro fundido e tampo de pedra
+			_cy(p, 0, 0.02, 0, 0.46, 0.04, 0.46, dark)
+			_cy(p, 0, 0.07, 0, 0.3, 0.07, 0.3, dark, 0.45)
+			_cy(p, 0, 0.39, 0, 0.05, 0.6, 0.05, dark)
+			_cy(p, 0, 0.68, 0, 0.1, 0.06, 0.1, dark, 2.4)
+			_cy(p, 0, 0.705, 0, 0.66, 0.015, 0.66, c.darkened(0.25), 1.0, 20)
+			_cy(p, 0, 0.725, 0, 0.7, 0.03, 0.7, c, 1.0, 20)
+		"cadeira_cafe": # 0,75 x 0,75: cadeira de café de bambu, assento e encosto trançados em duas cores
+			var bam := Color("b8864b")
+			var wv2 := Color("f4f1ea")
+			for sx in [-1, 1]:
+				_cy(p, 0.16 * sx, 0.22, 0.15, 0.04, 0.44, 0.04, bam)
+				_cy(p, 0.16 * sx, 0.42, -0.16, 0.04, 0.84, 0.04, bam)
+				_b(p, 0.16 * sx, 0.14, 0.0, 0.02, 0.02, 0.3, bam)
+			_b(p, 0, 0.45, 0, 0.38, 0.035, 0.36, bam)
+			for k in 6:
+				_b(p, 0, 0.472, -0.15 + k * 0.06, 0.34, 0.01, 0.06, c if k % 2 == 0 else wv2)
+			for k in 5:
+				var bx := (k - 2) * 0.075
+				_rb(p, bx, 0.68, -0.165 + absf(k - 2) * absf(k - 2) * 0.012, 0.075, 0.17, 0.02, c if k % 2 == 0 else wv2, Basis(Vector3.UP, -(k - 2) * 0.18))
+			_b(p, 0, 0.78, -0.16, 0.38, 0.03, 0.035, bam)
+			_b(p, 0, 0.58, -0.16, 0.36, 0.025, 0.03, bam)
+			_b(p, 0, 0.14, 0.15, 0.3, 0.02, 0.02, bam)
+		"ombrelone": # 0,5 x 0,5 de base; cobertura quadrada listrada de 2,2, com babado nos quatro lados
+			_b(p, 0, 0.04, 0, 0.46, 0.08, 0.46, Color("7d8187"))
+			_cy(p, 0, 0.85, 0, 0.06, 1.6, 0.06, Color("8a6a46"))
+			var ang := 0.32
+			for s in 4: # 4 abas inclinadas, cada uma em listras
+				var rot := Basis(Vector3.UP, s * PI / 2.0)
+				for k in 6:
+					var along := -0.92 + k * 0.368
+					var at := rot * Vector3(along, 1.47, 0.55)
+					_rb(p, at.x, at.y, at.z, 0.37 * (1.0 - 0.0), 0.03, 1.15, c if k % 2 == 0 else Color("f4f1ea"), rot * Basis(Vector3.RIGHT, ang))
+					var fl := rot * Vector3(along, 1.24, 1.1)
+					_rb(p, fl.x, fl.y, fl.z, 0.36, 0.13 if k % 2 == 0 else 0.1, 0.02, c if k % 2 == 0 else Color("f4f1ea"), rot)
+			_cy(p, 0, 1.68, 0, 0.12, 0.1, 0.12, Color("8a6a46"), 0.4)
+		"banca_flores": # 2 x 1: escadinha de madeira com baldes de flores (frente +z)
+			for st in 3:
+				var sy := 0.18 + st * 0.28
+				var sz := 0.3 - st * 0.25
+				_b(p, 0, sy, sz, 1.9, 0.05, 0.26, c)
+				for sx in [-1, 1]:
+					_b(p, 0.93 * sx, sy / 2.0, sz, 0.05, sy, 0.26, c.darkened(0.15))
+				for k in 5:
+					var bx := -0.76 + k * 0.38
+					_cy(p, bx, sy + 0.12, sz, 0.2, 0.2, 0.2, Color("9aa3ad"), 1.25)
+					_bouquet(p, bx, sy + 0.26, sz, st * 5 + k)
+		"banca_frutas": # 2 x 1: cavalete com duas fileiras de caixotes cheios de fruta e as plaquinhas de preço
+			for sx in [-1, 1]:
+				_b(p, 0.85 * sx, 0.31, 0.25, 0.06, 0.62, 0.06, c.darkened(0.25))
+				_b(p, 0.85 * sx, 0.42, -0.25, 0.06, 0.84, 0.06, c.darkened(0.25))
+			_b(p, 0, 0.63, 0.15, 1.9, 0.04, 0.55, c)
+			_b(p, 0, 0.84, -0.25, 1.9, 0.04, 0.45, c)
+			_b(p, 0, 0.73, -0.06, 1.9, 0.2, 0.03, c.darkened(0.1))
+			for row in 2:
+				var ry := 0.65 if row == 0 else 0.86
+				var rz := 0.15 if row == 0 else -0.25
+				for k in 4:
+					var cx := -0.69 + k * 0.46
+					_crate(p, cx, ry, rz, 0.42, 0.38, Color(FRUITS[(k + row * 2) % FRUITS.size()]), k + row * 4)
+					if row == 0:
+						_b(p, cx, ry + 0.1, rz + 0.2, 0.12, 0.08, 0.01, Color("f4f1ea"))
+		"caixotes_feira": # 1 x 1: pilha de caixotes de feira, o de cima com fruta
+			_crate(p, -0.18, 0.0, 0.05, 0.46, 0.4, Color("e8873a"), 1, false)
+			_crate(p, 0.24, 0.0, -0.1, 0.46, 0.4, Color("7cb342"), 2)
+			_crate(p, -0.16, 0.2, 0.02, 0.44, 0.38, Color("c0392b"), 3)
+			_crate(p, 0.22, 0.0, 0.3, 0.4, 0.3, Color("f4c430"), 4)
+		"carrinho_livros": # 1 x 0,5: carrinho de livros usados com rodinhas
+			for sx in [-1, 1]:
+				_cy(p, 0.38 * sx, 0.07, 0.12, 0.1, 0.1, 0.03, dark, 1.0, 10, Basis(Vector3.RIGHT, PI / 2.0))
+				_cy(p, 0.38 * sx, 0.07, -0.12, 0.1, 0.1, 0.03, dark, 1.0, 10, Basis(Vector3.RIGHT, PI / 2.0))
+				_b(p, 0.44 * sx, 0.42, 0, 0.04, 0.7, 0.4, c.darkened(0.15))
+			_b(p, 0, 0.16, 0, 0.92, 0.04, 0.42, c)
+			_b(p, 0, 0.46, 0, 0.88, 0.04, 0.4, c)
+			for row in 2:
+				var by := 0.18 if row == 0 else 0.48
+				for k in 12:
+					var bh := 0.16 + _rnd(k + row * 20) * 0.08
+					_b(p, -0.38 + k * 0.069, by + bh / 2.0, 0.02, 0.06, bh, 0.28, Color(BOOKS[(k + row) % BOOKS.size()]))
+			_b(p, 0, 0.82, -0.05, 0.4, 0.14, 0.02, Color("2f3a33"))
+			_b(p, 0, 0.82, -0.04, 0.3, 0.03, 0.01, Color("e8e4da"))
+		"hidrante": # 0,5 x 0,5: hidrante de rua com as bocas dos lados
+			_cy(p, 0, 0.03, 0, 0.3, 0.06, 0.3, c.darkened(0.25))
+			_cy(p, 0, 0.29, 0, 0.22, 0.46, 0.22, c)
+			_cy(p, 0, 0.53, 0, 0.27, 0.04, 0.27, c.darkened(0.15))
+			_sp(p, 0, 0.58, 0, 0.22, 0.17, 0.22, c)
+			_cy(p, 0, 0.68, 0, 0.07, 0.05, 0.07, c.darkened(0.3), 1.0, 6)
+			for sx in [-1, 1]:
+				_cy(p, 0.14 * sx, 0.36, 0, 0.09, 0.1, 0.09, c.darkened(0.08), 1.0, 10, Basis(Vector3.BACK, PI / 2.0))
+				_cy(p, 0.2 * sx, 0.36, 0, 0.11, 0.03, 0.11, c.darkened(0.3), 1.0, 6, Basis(Vector3.BACK, PI / 2.0))
+			_cy(p, 0, 0.32, 0.14, 0.12, 0.1, 0.12, c.darkened(0.08), 1.0, 10, Basis(Vector3.RIGHT, PI / 2.0))
+			_cy(p, 0, 0.32, 0.2, 0.14, 0.03, 0.14, c.darkened(0.3), 1.0, 6, Basis(Vector3.RIGHT, PI / 2.0))
+		"balizador": # 0,25 x 0,25: frade de ferro fundido da calçada
+			_cy(p, 0, 0.04, 0, 0.18, 0.08, 0.18, c.darkened(0.1))
+			_cy(p, 0, 0.3, 0, 0.13, 0.46, 0.13, c, 0.75)
+			_cy(p, 0, 0.42, 0, 0.15, 0.03, 0.15, c.lightened(0.1))
+			_sp(p, 0, 0.56, 0, 0.12, 0.1, 0.12, c)
+		"bicicletario": # 2 x 1: quatro arcos de aço para prender bicicleta
+			_b(p, 0, 0.015, 0, 1.9, 0.03, 0.12, c.darkened(0.2))
+			for k in 4:
+				var bx := -0.72 + k * 0.48
+				for sz in [-1, 1]:
+					_cy(p, bx, 0.3, 0.2 * sz, 0.045, 0.6, 0.045, c)
+				_b(p, bx, 0.62, 0, 0.045, 0.045, 0.36, c)
+				for sz in [-1, 1]:
+					_rb(p, bx, 0.6, 0.18 * sz, 0.045, 0.08, 0.045, c, Basis(Vector3.RIGHT, -0.6 * sz))
+		"floreira_calcada": # 2 x 1: floreira grande de calçada com arbustos e flores
+			_b(p, 0, 0.27, 0, 1.9, 0.54, 0.8, c)
+			_b(p, 0, 0.56, 0, 1.96, 0.05, 0.86, c.lightened(0.08))
+			_b(p, 0, 0.04, 0, 1.86, 0.08, 0.76, c.darkened(0.2))
+			_b(p, 0, 0.555, 0, 1.8, 0.04, 0.7, Color("5a4434"))
+			for k in 3:
+				_sp(p, -0.6 + k * 0.6, 0.76, -0.08, 0.5, 0.42, 0.45, Color("4f8a3a").lerp(Color("6f9a4a"), _rnd(k)), 10)
+			for k in 8:
+				var fx := -0.82 + k * 0.235
+				_sp(p, fx, 0.66, 0.24, 0.14, 0.12, 0.14, Color(FLOWERS[k % FLOWERS.size()]), 8)
+		"oliveira_vaso": # 1 x 1: oliveira em vaso de barro
+			_cy(p, 0, 0.2, 0, 0.5, 0.4, 0.5, c, 1.2)
+			_cy(p, 0, 0.42, 0, 0.62, 0.05, 0.62, c.lightened(0.08))
+			_cy(p, 0, 0.42, 0, 0.56, 0.02, 0.56, Color("5a4434"))
+			_cy(p, 0, 0.75, 0, 0.08, 0.7, 0.08, Color("6b5440"), 0.7)
+			_rb(p, 0.08, 1.05, 0, 0.05, 0.3, 0.05, Color("6b5440"), Basis(Vector3.BACK, -0.5))
+			for k in 6:
+				var a := k * TAU / 6.0
+				_sp(p, cos(a) * 0.22, 1.25 + _rnd(k) * 0.2, sin(a) * 0.22, 0.42, 0.3, 0.42, Color("8a9a6a").lerp(Color("a8b48a"), _rnd(k + 9)), 8)
+			_sp(p, 0, 1.45, 0, 0.45, 0.32, 0.45, Color("94a676"), 8)
+		"topiaria": # 0,5 x 0,5: buxinho em bola num vaso quadrado
+			_b(p, 0, 0.17, 0, 0.36, 0.34, 0.36, c)
+			_b(p, 0, 0.35, 0, 0.4, 0.04, 0.4, c.darkened(0.08))
+			_cy(p, 0, 0.5, 0, 0.04, 0.3, 0.04, Color("6b5440"))
+			_sp(p, 0, 0.78, 0, 0.42, 0.42, 0.42, Color("3f7a36"), 12)
+		"banca_jornal": # 2 x 2: banca de jornal com revistas na frente e nos lados
+			_b(p, 0, 0.66, -0.2, 1.8, 1.32, 1.3, c)
+			_b(p, 0, 1.38, 0, 2.02, 0.08, 1.96, c.darkened(0.25))
+			_b(p, 0, 1.45, 0, 1.8, 0.06, 1.7, c.darkened(0.35))
+			_b(p, 0, 1.2, 0.46, 1.8, 0.22, 0.03, Color("f4f1ea"))
+			for k in 7:
+				_b(p, -0.6 + k * 0.2, 1.2, 0.48, 0.12 + _rnd(k) * 0.05, 0.08, 0.01, c.darkened(0.3))
+			_b(p, 0, 0.92, 0.46, 1.5, 0.36, 0.01, Color("3a2e24"))
+			_b(p, 0, 0.72, 0.62, 1.7, 0.04, 0.3, Color("a8794a"))
+			for k in 5:
+				_b(p, -0.6 + k * 0.3, 0.76, 0.62, 0.22, 0.03, 0.28, Color("e8e4da"))
+			for sx in [-1, 1]:
+				_b(p, 0.88 * sx, 0.66, 0.6, 0.06, 1.32, 0.06, c.darkened(0.25))
+			for row in 2:
+				for k in 8:
+					_rb(p, -0.77 + k * 0.22, 0.25 + row * 0.24, 0.48, 0.17, 0.22, 0.02, Color(MAGS[(k + row * 3) % MAGS.size()]), Basis(Vector3.RIGHT, -0.15))
+				for sx in [-1, 1]:
+					for k in 5:
+						_rb(p, 0.915 * sx, 0.3 + row * 0.3, -0.7 + k * 0.24, 0.02, 0.24, 0.18, Color(MAGS[(k + row + 2) % MAGS.size()]), Basis(Vector3.BACK, 0.12 * sx))
+		"relogio_rua": # 1 x 1: relógio de rua de ferro, mostrador dos dois lados
+			_b(p, 0, 0.06, 0, 0.42, 0.12, 0.42, c.darkened(0.1))
+			_cy(p, 0, 0.2, 0, 0.26, 0.18, 0.26, c, 0.6)
+			_cy(p, 0, 0.95, 0, 0.09, 1.4, 0.09, c)
+			_cy(p, 0, 1.68, 0, 0.16, 0.06, 0.16, c)
+			_cy(p, 0, 1.95, 0, 0.5, 0.16, 0.5, c, 1.0, 16, Basis(Vector3.RIGHT, PI / 2.0))
+			for s in [-1, 1]:
+				_cy(p, 0, 1.95, 0.085 * s, 0.42, 0.01, 0.42, Color("f4f1ea"), 1.0, 16, Basis(Vector3.RIGHT, PI / 2.0))
+				_b(p, 0.0, 2.02, 0.092 * s, 0.02, 0.15, 0.006, dark)
+				_b(p, 0.05, 1.95, 0.092 * s, 0.11, 0.02, 0.006, dark)
+				for h in 12:
+					var ha := h * TAU / 12.0
+					_b(p, sin(ha) * 0.17, 1.95 + cos(ha) * 0.17, 0.092 * s, 0.015, 0.015, 0.004, dark)
+			_sp(p, 0, 2.25, 0, 0.08, 0.1, 0.08, gold)
+		"caixa_postal": # 0,5 x 0,5: caixa de correio de rua, com a boca das cartas
+			_cy(p, 0, 0.3, 0, 0.12, 0.6, 0.12, c.darkened(0.3))
+			_b(p, 0, 0.82, 0, 0.42, 0.5, 0.36, c)
+			_cy(p, 0, 1.07, 0, 0.42, 0.36, 0.2, c, 1.0, 14, Basis(Vector3.BACK, PI / 2.0))
+			_b(p, 0, 0.96, 0.18, 0.24, 0.035, 0.02, dark)
+			_b(p, 0, 0.72, 0.181, 0.2, 0.12, 0.005, Color("2e4a6b"))
+			_b(p, 0, 0.6, 0, 0.44, 0.03, 0.38, c.darkened(0.15))
+		"aquecedor_externo": # 0,5 x 0,5: aquecedor de varanda (a grade acende e esquenta a luz)
+			_b(p, 0, 1.55, 0, 0.18, 0.16, 0.18, Color("ff9a4a"))
+			_cy(p, 0, 0.04, 0, 0.42, 0.08, 0.42, c, 0.8)
+			_cy(p, 0, 0.3, 0, 0.3, 0.45, 0.3, c, 0.8)
+			_cy(p, 0, 1.0, 0, 0.06, 1.1, 0.06, c)
+			_cy(p, 0, 1.68, 0, 0.8, 0.12, 0.8, c, 0.15, 16)
+			_cy(p, 0, 1.77, 0, 0.1, 0.06, 0.1, c)
+		"divisoria_cafe": # 2 x 1: cerquinha de varanda de café, com lona e jardineira em cima
+			for sx in [-1, 0, 1]:
+				_b(p, 0.92 * sx, 0.4, 0, 0.07, 0.8, 0.07, c.darkened(0.3))
+			_b(p, 0, 0.4, 0, 1.8, 0.56, 0.02, c)
+			for k in 5:
+				_b(p, -0.72 + k * 0.36, 0.4, 0.012, 0.14, 0.56, 0.004, Color("f4f1ea"))
+			_b(p, 0, 0.84, 0, 1.9, 0.12, 0.22, Color("8a6a46"))
+			for k in 9:
+				_sp(p, -0.84 + k * 0.21, 0.94, 0, 0.2, 0.14, 0.2, Color("4f8a3a") if k % 2 == 0 else Color(FLOWERS[k % FLOWERS.size()]), 8)
+		"cardapio_pedestal": # 0,5 x 0,5: púlpito de cardápio com a luzinha em cima (a peça 0 acende)
+			_b(p, 0, 1.24, 0.02, 0.12, 0.05, 0.08, Color("ffe2a8"))
+			_cy(p, 0, 0.03, 0, 0.36, 0.06, 0.36, dark)
+			_cy(p, 0, 0.5, 0, 0.05, 0.9, 0.05, dark)
+			_rb(p, 0, 1.0, 0.04, 0.42, 0.5, 0.04, c, Basis(Vector3.RIGHT, -0.45))
+			_rb(p, 0, 1.0, 0.065, 0.34, 0.42, 0.005, Color("f4ecd8"), Basis(Vector3.RIGHT, -0.45))
+			for k in 5:
+				_rb(p, -0.03 + (k % 2) * 0.03, 1.12 - k * 0.06, 0.07 + k * 0.026, 0.2, 0.015, 0.004, Color("6b4a2b"), Basis(Vector3.RIGHT, -0.45))
+			_b(p, 0, 1.28, -0.12, 0.02, 0.06, 0.2, dark)
+		"expositor_paes": # 2 x 1: expositor de padaria, três prateleiras inclinadas com cestos de pão
+			for sx in [-1, 1]:
+				_b(p, 0.94 * sx, 0.72, 0, 0.06, 1.44, 0.6, c.darkened(0.15))
+			_b(p, 0, 1.42, 0, 1.94, 0.05, 0.64, c)
+			for st in 3:
+				var sy := 0.3 + st * 0.42
+				_rb(p, 0, sy, 0.02, 1.82, 0.04, 0.56, c, Basis(Vector3.RIGHT, 0.22))
+				for k in 4:
+					var bx := -0.66 + k * 0.44
+					_rb(p, bx, sy + 0.07, 0.04, 0.38, 0.1, 0.4, Color("c49a5a"), Basis(Vector3.RIGHT, 0.22))
+					for q in 3:
+						var bread := Color("c98a42").lerp(Color("e0b070"), _rnd(st * 12 + k * 3 + q))
+						if (st + k) % 3 == 0: # baguetes
+							_rb(p, bx - 0.1 + q * 0.1, sy + 0.14, 0.02, 0.06, 0.06, 0.36, bread, Basis(Vector3.RIGHT, 0.22))
+						else:
+							_sp(p, bx - 0.11 + q * 0.11, sy + 0.15, 0.04 - q * 0.04, 0.13, 0.08, 0.1, bread, 8)
+		"balcao_loja": # 2 x 1 (tampo em 0,85): balcão de loja de madeira almofadada
+			_b(p, 0, 0.41, -0.02, 1.96, 0.82, 0.86, c)
+			_b(p, 0, 0.84, 0, 2.02, 0.04, 0.96, c.darkened(0.2))
+			_b(p, 0, 0.04, 0.02, 1.96, 0.08, 0.86, c.darkened(0.3))
+			for k in 4:
+				_b(p, -0.72 + k * 0.48, 0.44, 0.415, 0.38, 0.6, 0.02, c.lightened(0.08))
+				_b(p, -0.72 + k * 0.48, 0.44, 0.425, 0.32, 0.54, 0.01, c.darkened(0.08))
+		"estante_mercearia": # 2 x 1: estante de mercearia com potes, latas e pacotes
+			_b(p, 0, 0.75, -0.24, 1.96, 1.5, 0.04, c.darkened(0.2))
+			for sx in [-1, 1]:
+				_b(p, 0.96 * sx, 0.75, -0.02, 0.05, 1.5, 0.48, c)
+			_b(p, 0, 1.52, -0.02, 2.0, 0.06, 0.5, c)
+			for st in 4:
+				var sy := 0.1 + st * 0.36
+				_b(p, 0, sy, -0.02, 1.88, 0.03, 0.46, c)
+				for k in 9:
+					var gx := -0.8 + k * 0.2
+					var r := _rnd(st * 9 + k)
+					match (st + k) % 3:
+						0: # pote de vidro com tampa
+							_cy(p, gx, sy + 0.1, 0.02, 0.13, 0.17, 0.13, Color(JARS[(k + st) % JARS.size()]))
+							_cy(p, gx, sy + 0.2, 0.02, 0.14, 0.03, 0.14, gold)
+						1: # latas
+							_cy(p, gx - 0.04, sy + 0.07, 0.04, 0.08, 0.12, 0.08, Color(TINS[(k + st) % TINS.size()]))
+							_cy(p, gx + 0.05, sy + 0.07, 0.0, 0.08, 0.12, 0.08, Color(TINS[(k + st + 1) % TINS.size()]))
+						_: # pacote
+							_b(p, gx, sy + 0.11 + r * 0.03, 0.02, 0.15, 0.2 + r * 0.06, 0.08, Color(TINS[(k * 2 + st) % TINS.size()]).lightened(0.2))
+		"arara_roupas": # 2 x 1: arara de roupas de rodinha, cabides com roupas de várias cores
+			for sx in [-1, 1]:
+				_cy(p, 0.9 * sx, 0.72, 0, 0.04, 1.34, 0.04, metal)
+				_b(p, 0.9 * sx, 0.06, 0, 0.06, 0.04, 0.5, metal)
+				for sz in [-1, 1]:
+					_sp(p, 0.9 * sx, 0.03, 0.23 * sz, 0.06, 0.06, 0.06, dark)
+			_cy(p, 0, 1.38, 0, 0.035, 1.84, 0.035, metal, 1.0, 8, Basis(Vector3.BACK, PI / 2.0))
+			for k in 11:
+				var hx := -0.76 + k * 0.152
+				var cc := Color(CLOTHES[k % CLOTHES.size()])
+				_b(p, hx, 1.33, 0, 0.012, 0.08, 0.012, dark)
+				_b(p, hx, 1.3, 0, 0.02, 0.025, 0.34, dark)
+				_rb(p, hx, 1.0 - (k % 3) * 0.06, 0, 0.06, 0.58 + (k % 3) * 0.12, 0.38, cc, Basis(Vector3.BACK, 0.06 * ((k % 2) * 2 - 1)))
+		"manequim": # 0,5 x 0,5: manequim de vitrine vestido
+			_cy(p, 0, 0.02, 0, 0.36, 0.04, 0.36, dark)
+			_cy(p, 0, 0.35, 0, 0.03, 0.66, 0.03, dark)
+			_cy(p, 0, 0.88, 0, 0.36, 0.46, 0.22, c, 0.62)
+			_cy(p, 0, 1.2, 0, 0.26, 0.2, 0.17, Color("e8dcc4"), 0.7)
+			_cy(p, 0, 1.34, 0, 0.06, 0.08, 0.06, Color("e8dcc4"))
+			_sp(p, 0, 1.43, 0, 0.13, 0.15, 0.13, Color("e8dcc4"))
+			_cy(p, 0, 0.98, 0, 0.22, 0.07, 0.16, c.darkened(0.2), 1.0)
+		"carrinho_sorvete": # 2 x 1: carrinho de sorvete com guarda-sol listrado
+			_b(p, 0, 0.55, 0, 1.3, 0.6, 0.7, Color("f4f1ea"))
+			_b(p, 0, 0.55, 0.351, 1.2, 0.22, 0.01, c)
+			_b(p, 0, 0.87, 0, 1.34, 0.04, 0.74, Color("cfd6dd"))
+			for k in 3:
+				_b(p, -0.4 + k * 0.4, 0.9, 0, 0.34, 0.02, 0.5, Color("b8c0c8"))
+			for sx in [-1, 1]:
+				_cy(p, 0.5 * sx, 0.18, 0.37, 0.32, 0.32, 0.05, dark, 1.0, 14, Basis(Vector3.RIGHT, PI / 2.0))
+				_cy(p, 0.5 * sx, 0.18, 0.4, 0.12, 0.12, 0.02, Color("cfd6dd"), 1.0, 10, Basis(Vector3.RIGHT, PI / 2.0))
+			_b(p, 0.85, 0.85, 0, 0.4, 0.03, 0.03, dark)
+			_cy(p, -0.55, 1.4, -0.2, 0.04, 1.1, 0.04, Color("cfd6dd"))
+			for k in 8:
+				var a := k * TAU / 8.0
+				_rb(p, -0.55 + sin(a) * 0.35, 1.9, -0.2 + cos(a) * 0.35, 0.36, 0.03, 0.5, c if k % 2 == 0 else Color("f4f1ea"), Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, 0.35))
+			_sp(p, 0.3, 0.95, 0.05, 0.1, 0.1, 0.1, Color("f8bbd0"), 8)
+			_cy(p, 0.3, 0.9, 0.05, 0.06, 0.08, 0.06, Color("d9a35a"), 0.3)
+		# --- na parede (mount "wall": a parede fica em z = -0,125) ---
+		"toldo": # 1 x 0,5 na parede: toldo listrado inclinado, com braços e sanefa recortada
+			_awning(p, 1.0, c)
+		"toldo_largo": # 2 x 0,5 na parede
+			_awning(p, 2.0, c)
+		"letreiro_loja": # 2 x 0,25 na parede: letreiro de madeira com letras douradas e duas luminárias (peças 0 e 1 acendem)
+			for sx in [-1, 1]:
+				_b(p, 0.62 * sx, 0.4, 0.13, 0.12, 0.05, 0.08, Color("ffe2a8"))
+			_b(p, 0, 0.17, -0.1, 1.9, 0.34, 0.05, c)
+			_b(p, 0, 0.17, -0.07, 1.8, 0.26, 0.02, c.darkened(0.25))
+			_b(p, 0, 0.35, -0.09, 1.96, 0.04, 0.08, c.lightened(0.1))
+			_b(p, 0, -0.01, -0.09, 1.96, 0.04, 0.08, c.lightened(0.1))
+			var lx := -0.6
+			for k in 8: # "letras": traços de alturas e larguras variadas
+				var lw := 0.08 + _rnd(k) * 0.07
+				_b(p, lx + lw / 2.0, 0.17, -0.055, lw, 0.14 if k % 3 else 0.17, 0.01, gold)
+				lx += lw + 0.03
+			for sx in [-1, 1]:
+				_b(p, 0.62 * sx, 0.44, 0.0, 0.02, 0.02, 0.26, dark)
+				_b(p, 0.62 * sx, 0.39, -0.1, 0.02, 0.1, 0.02, dark)
+		"letreiro_toldo": # 2 x 0,5 na parede: fachada de loja com letreiro em cima e toldo embaixo
+			_b(p, 0, 0.42, -0.1, 1.96, 0.3, 0.05, c.darkened(0.3))
+			_b(p, 0, 0.42, -0.07, 1.84, 0.22, 0.02, Color("f4ecd8"))
+			var lx2 := -0.62
+			for k in 9:
+				var lw := 0.07 + _rnd(k + 30) * 0.06
+				_b(p, lx2 + lw / 2.0, 0.42, -0.055, lw, 0.12, 0.01, c.darkened(0.3))
+				lx2 += lw + 0.03
+			_b(p, 0, 0.59, -0.09, 2.0, 0.04, 0.09, c.darkened(0.4))
+			_awning(p, 2.0, c, -0.08)
+		"placa_cafe": # 0,5 x 0,25 na parede: placa de bandeira com xícara
+			_hanging_sign(p, c)
+			for s in [-1, 1]:
+				_cy(p, 0.05 * s, 0.0, 0.25, 0.012, 0.12, 0.12, Color("f4f1ea"), 0.8, 10, Basis(Vector3.BACK, PI / 2.0))
+				_b(p, 0.05 * s, 0.0, 0.33, 0.012, 0.05, 0.04, Color("f4f1ea"))
+				_b(p, 0.05 * s, -0.07, 0.25, 0.012, 0.015, 0.2, Color("f4f1ea"))
+		"placa_padaria": # 0,5 x 0,25 na parede: placa de bandeira com pão
+			_hanging_sign(p, c)
+			for s in [-1, 1]:
+				_sp(p, 0.05 * s, 0.0, 0.25, 0.03, 0.1, 0.22, Color("d9a35a"), 10)
+				for k in 3:
+					_b(p, 0.065 * s, 0.03, 0.19 + k * 0.06, 0.01, 0.02, 0.03, Color("8a5a2b"))
+		"placa_flores": # 0,5 x 0,25 na parede: placa de bandeira com flor
+			_hanging_sign(p, c)
+			for s in [-1, 1]:
+				for k in 5:
+					var a := k * TAU / 5.0
+					_sp(p, 0.05 * s, 0.03 + cos(a) * 0.045, 0.25 + sin(a) * 0.045, 0.02, 0.06, 0.06, Color("e57373"), 8)
+				_sp(p, 0.055 * s, 0.03, 0.25, 0.02, 0.04, 0.04, Color("fdd835"), 8)
+				_b(p, 0.05 * s, -0.07, 0.25, 0.012, 0.12, 0.015, Color("4f8a3a"))
+		"floreira_janela": # 1 x 0,25 na parede: floreira embaixo da janela, com gerânios caindo
+			for sx in [-1, 1]:
+				_b(p, 0.35 * sx, 0.0, -0.06, 0.03, 0.1, 0.13, dark)
+			_b(p, 0, 0.08, -0.02, 0.92, 0.14, 0.2, Color("b5654a"))
+			_b(p, 0, 0.155, -0.02, 0.96, 0.02, 0.22, Color("c47a5a"))
+			for k in 7:
+				var fx := -0.39 + k * 0.13
+				_sp(p, fx, 0.22, -0.03, 0.16, 0.13, 0.16, Color("3f7a36").lerp(Color("5a9a4a"), _rnd(k)), 8)
+				_sp(p, fx + 0.02, 0.29, 0.0, 0.08, 0.07, 0.08, c.lightened(_rnd(k + 5) * 0.15), 8)
+				if k % 2 == 0:
+					_b(p, fx, 0.04, 0.085, 0.05, 0.12, 0.03, Color("4f8a3a"))
+		"lampiao_parede": # 0,5 x 0,25 na parede: lampião de ferro (a peça 0 acende)
+			_b(p, 0, 0.0, 0.12, 0.14, 0.18, 0.14, Color("ffe2a8"))
+			_b(p, 0, 0.0, -0.11, 0.12, 0.24, 0.03, c)
+			_b(p, 0, 0.12, 0.0, 0.025, 0.025, 0.24, c)
+			for sx in [-1, 1]:
+				for sz in [-1, 1]:
+					_b(p, 0.075 * sx, 0.0, 0.12 + 0.075 * sz, 0.02, 0.2, 0.02, c)
+			_cy(p, 0, 0.13, 0.12, 0.22, 0.08, 0.22, c, 0.3, 4, Basis(Vector3.UP, PI / 4.0))
+			_cy(p, 0, -0.11, 0.12, 0.16, 0.04, 0.16, c, 1.0, 4, Basis(Vector3.UP, PI / 4.0))
+			_sp(p, 0, 0.19, 0.12, 0.04, 0.04, 0.04, c)
+		"condensadora": # 0,75 x 0,5 na parede: ar-condicionado de fora, nas mãos-francesas, com o cano
+			for sx in [-1, 1]:
+				_b(p, 0.28 * sx, -0.02, 0.0, 0.03, 0.03, 0.4, dark)
+				_rb(p, 0.28 * sx, -0.12, -0.04, 0.03, 0.03, 0.26, dark, Basis(Vector3.RIGHT, -0.75))
+			_b(p, 0, 0.2, 0.03, 0.7, 0.4, 0.3, c)
+			_cy(p, -0.08, 0.2, 0.18, 0.3, 0.02, 0.3, Color("8d939b"), 1.0, 14, Basis(Vector3.RIGHT, PI / 2.0))
+			for k in 4:
+				_b(p, -0.08, 0.08 + k * 0.08, 0.19, 0.3, 0.01, 0.01, Color("6f747b"))
+			_b(p, 0.24, 0.2, 0.185, 0.12, 0.3, 0.01, c.darkened(0.12))
+			_b(p, 0.36, 0.1, -0.06, 0.03, 0.03, 0.14, Color("e8e4da"))
+			_b(p, 0.36, -0.1, -0.1, 0.03, 0.4, 0.03, Color("e8e4da"))
+		"sacada_ferro": # 1 x 0,5 na parede: sacadinha de ferro com piso de pedra e mãos-francesas
+			_b(p, 0, 0.03, 0.1, 1.0, 0.06, 0.46, Color("cfc8bb"))
+			for sx in [-1, 1]:
+				_rb(p, 0.4 * sx, -0.1, -0.03, 0.04, 0.04, 0.3, Color("cfc8bb"), Basis(Vector3.RIGHT, -0.8))
+			_b(p, 0, 0.58, 0.31, 1.0, 0.04, 0.04, c)
+			_b(p, 0, 0.1, 0.31, 1.0, 0.025, 0.025, c)
+			for sx in [-1, 1]:
+				_b(p, 0.48 * sx, 0.58, 0.1, 0.04, 0.04, 0.44, c)
+				_b(p, 0.48 * sx, 0.31, 0.31, 0.04, 0.56, 0.04, c)
+				for k in 4:
+					_b(p, 0.48 * sx, 0.33, -0.06 + k * 0.1, 0.02, 0.48, 0.02, c)
+			for k in 13:
+				_b(p, -0.42 + k * 0.07, 0.33, 0.31, 0.016, 0.48, 0.016, c)
+			for k in 3:
+				_cy(p, -0.3 + k * 0.3, 0.33, 0.315, 0.12, 0.12, 0.016, c, 1.0, 10, Basis(Vector3.RIGHT, PI / 2.0))
+			for k in 2:
+				var vx := -0.32 + k * 0.64
+				_cy(p, vx, 0.15, 0.12, 0.14, 0.18, 0.14, Color("b5654a"), 1.2)
+				_sp(p, vx, 0.3, 0.12, 0.2, 0.16, 0.2, Color("3f7a36"), 8)
+				_sp(p, vx + 0.03, 0.36, 0.14, 0.08, 0.06, 0.08, Color(FLOWERS[k + 1]), 8)
+		"cardapio_parede": # 0,75 x 0,25 na parede: quadro-negro de cardápio com moldura
+			_b(p, 0, 0.3, -0.1, 0.66, 0.6, 0.04, c)
+			_b(p, 0, 0.3, -0.077, 0.56, 0.5, 0.01, Color("2f3a33"))
+			_b(p, 0, 0.5, -0.07, 0.3, 0.05, 0.004, Color("e8e4da"))
+			for k in 6:
+				_b(p, -0.05 + (k % 2) * 0.04, 0.42 - k * 0.055, -0.07, 0.3 - (k % 3) * 0.06, 0.02, 0.004, Color("e8e4da") if k % 3 else Color("f4c430"))
+				_b(p, 0.2, 0.42 - k * 0.055, -0.07, 0.05, 0.02, 0.004, Color("e8e4da"))
+		"relogio_bandeira": # 0,5 x 0,25 na parede: relógio de dupla face saindo da parede
+			_b(p, 0, 0.1, -0.11, 0.1, 0.3, 0.03, c)
+			_b(p, 0, 0.18, 0.02, 0.03, 0.03, 0.26, c)
+			_b(p, 0, 0.02, 0.02, 0.03, 0.03, 0.26, c)
+			_cy(p, 0, 0.1, 0.32, 0.36, 0.1, 0.36, c, 1.0, 16, Basis(Vector3.BACK, PI / 2.0))
+			for s in [-1, 1]:
+				_cy(p, 0.052 * s, 0.1, 0.32, 0.3, 0.008, 0.3, Color("f4f1ea"), 1.0, 16, Basis(Vector3.BACK, PI / 2.0))
+				_b(p, 0.058 * s, 0.14, 0.32, 0.004, 0.09, 0.015, dark)
+				_b(p, 0.058 * s, 0.1, 0.35, 0.004, 0.015, 0.07, dark)
+			_sp(p, 0, 0.3, 0.32, 0.05, 0.06, 0.05, gold)
+		"vaso_pendurado": # 0,5 x 0,25 na parede: vaso pendurado num braço de ferro, com folhagem caindo
+			_b(p, 0, 0.3, -0.11, 0.06, 0.16, 0.02, dark)
+			_b(p, 0, 0.36, 0.06, 0.02, 0.02, 0.36, dark)
+			_rb(p, 0, 0.27, 0.0, 0.015, 0.015, 0.26, dark, Basis(Vector3.RIGHT, 0.75))
+			for k in 3:
+				var a := k * TAU / 3.0
+				_rb(p, cos(a) * 0.05, 0.24, 0.2 + sin(a) * 0.05, 0.006, 0.24, 0.006, dark, Basis(Vector3.FORWARD, cos(a) * 0.2) * Basis(Vector3.RIGHT, sin(a) * 0.2))
+			_cy(p, 0, 0.08, 0.2, 0.2, 0.14, 0.2, c, 1.25)
+			_sp(p, 0, 0.17, 0.2, 0.26, 0.12, 0.26, Color("3f7a36"), 10)
+			for k in 6:
+				var a := k * TAU / 6.0
+				_b(p, cos(a) * 0.12, 0.04 - _rnd(k) * 0.08, 0.2 + sin(a) * 0.12, 0.05, 0.22 + _rnd(k) * 0.12, 0.05, Color("4f8a3a").lerp(Color("6f9a4a"), _rnd(k + 3)))
+		"poste_barbearia": # 0,25 x 0,25 na parede: poste listrado de barbearia
+			_b(p, 0, 0.2, -0.11, 0.08, 0.5, 0.02, Color("c7ccd2"))
+			_cy(p, 0, -0.03, 0.02, 0.13, 0.05, 0.13, Color("c7ccd2"))
+			_cy(p, 0, 0.47, 0.02, 0.13, 0.05, 0.13, Color("c7ccd2"))
+			for k in 9:
+				_cy(p, 0, 0.02 + k * 0.045 + 0.0225, 0.02, 0.1, 0.045, 0.1, Color(["c0392b", "f4f1ea", "2e4a8a"][k % 3]))
+			_sp(p, 0, 0.53, 0.02, 0.1, 0.1, 0.1, Color("c7ccd2"))
 		_:
 			var sz2 := Catalog.size_tiles(type)
 			var h: float = def.get("h", 0.8)
 			_b(p, 0, h / 2.0, 0, sz2.x, h, sz2.y, c)
 	return p
+
+
+# ---------- peças redondas e inclinadas (malhas pequenas, juntadas no bloco como os modelos de arquivo) ----------
+
+const FLOWERS := ["e57373", "f8bbd0", "fdd835", "ba68c8", "f4f1ea", "ff8a65", "f06292"]
+const FRUITS := ["e8873a", "c0392b", "7cb342", "f4c430", "8e3a59", "e57373"]
+const BOOKS := ["2e5a8a", "c0504d", "e6c27a", "3d6b4a", "6b4a6b", "f4f1ea", "a8473a"]
+const MAGS := ["e57373", "4f7ea8", "f4c430", "f4f1ea", "7cb342", "ba68c8", "ff8a65"]
+const JARS := ["c0392b", "e8873a", "f4c430", "8e3a59", "7cb342"]
+const TINS := ["c0392b", "2e5a8a", "e8c14a", "3d6b4a", "f4f1ea", "a8473a"]
+const CLOTHES := ["c0504d", "f4f1ea", "4f7ea8", "e6c27a", "3d6b4a", "d99aa8", "2b2b2e", "8d939b"]
+
+static var _units := {}
+
+
+## Malha unitária (lado 1, centrada na origem): "box", "cyl:lados:topo" (cilindro em pé; topo =
+## raio de cima / raio de baixo, menor que 1 vira cone) ou "ball:lados". Triângulos soltos com a
+## frente no sentido horário, como as malhas do jogo.
+static func _unit(key: String) -> Dictionary:
+	if _units.has(key):
+		return _units[key]
+	var tris: Array = [] # [a, b, c, na, nb, nc]
+	var kind := key.get_slice(":", 0)
+	if kind == "box":
+		for ax in 3:
+			for sg in [-1.0, 1.0]:
+				var nrm := Vector3.ZERO
+				nrm[ax] = sg
+				var u := Vector3.ZERO
+				u[(ax + 1) % 3] = 0.5
+				var w := Vector3.ZERO
+				w[(ax + 2) % 3] = 0.5
+				var c := nrm * 0.5
+				tris.append([c - u - w, c + u - w, c + u + w, nrm, nrm, nrm])
+				tris.append([c - u - w, c + u + w, c - u + w, nrm, nrm, nrm])
+	elif kind == "cyl":
+		var n := int(key.get_slice(":", 1))
+		var top := float(key.get_slice(":", 2))
+		var slope := 1.0 - top
+		for i in n:
+			var a0 := TAU * i / n
+			var a1 := TAU * (i + 1) / n
+			var b0 := Vector3(cos(a0) * 0.5, -0.5, sin(a0) * 0.5)
+			var b1 := Vector3(cos(a1) * 0.5, -0.5, sin(a1) * 0.5)
+			var t0 := Vector3(b0.x * top, 0.5, b0.z * top)
+			var t1 := Vector3(b1.x * top, 0.5, b1.z * top)
+			var n0 := Vector3(cos(a0), slope * 0.5, sin(a0)).normalized()
+			var n1 := Vector3(cos(a1), slope * 0.5, sin(a1)).normalized()
+			tris.append([b0, b1, t1, n0, n1, n1])
+			if top > 0.0:
+				tris.append([b0, t1, t0, n0, n1, n0])
+				tris.append([Vector3(0, 0.5, 0), t0, t1, Vector3.UP, Vector3.UP, Vector3.UP])
+			tris.append([Vector3(0, -0.5, 0), b1, b0, Vector3.DOWN, Vector3.DOWN, Vector3.DOWN])
+	else: # ball
+		var n := int(key.get_slice(":", 1))
+		var rings := maxi(3, n / 2)
+		var pt := func(i: int, j: int) -> Vector3:
+			var th := PI * j / rings
+			var ph := TAU * i / n
+			return Vector3(sin(th) * cos(ph), cos(th), sin(th) * sin(ph)) * 0.5
+		for i in n:
+			for j in rings:
+				var a: Vector3 = pt.call(i, j)
+				var b: Vector3 = pt.call(i + 1, j)
+				var c: Vector3 = pt.call(i + 1, j + 1)
+				var d: Vector3 = pt.call(i, j + 1)
+				if j > 0:
+					tris.append([a, b, c, a * 2.0, b * 2.0, c * 2.0])
+				if j < rings - 1:
+					tris.append([a, c, d, a * 2.0, c * 2.0, d * 2.0])
+	var v := PackedVector3Array()
+	var nn := PackedVector3Array()
+	for t in tris:
+		var a: Vector3 = t[0]
+		var b: Vector3 = t[1]
+		var c: Vector3 = t[2]
+		var na: Vector3 = t[3]
+		var nb: Vector3 = t[4]
+		var nc: Vector3 = t[5]
+		if (b - a).cross(c - a).dot(na + nb + nc) > 0.0: # a frente é no sentido horário
+			v.append_array([a, c, b])
+			nn.append_array([na, nc, nb])
+		else:
+			v.append_array([a, b, c])
+			nn.append_array([na, nb, nc])
+	_units[key] = {"v": v, "n": nn}
+	return _units[key]
+
+
+## Peça de malha: a unitária `key` esticada em w x h x d, girada por `basis`, com centro em (x, y, z).
+static func _mp(p: Array, x: float, y: float, z: float, w: float, h: float, d: float, col: Color, key: String, basis := Basis.IDENTITY) -> void:
+	var u := _unit(key)
+	var m := basis * Basis.from_scale(Vector3(w, h, d))
+	var nm := m.inverse().transposed()
+	var src: PackedVector3Array = u["v"]
+	var srcn: PackedVector3Array = u["n"]
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	v.resize(src.size())
+	n.resize(src.size())
+	var box := AABB()
+	for i in src.size():
+		v[i] = m * src[i]
+		n[i] = (nm * srcn[i]).normalized()
+		box = box.expand(v[i])
+	p.append([Vector3(x, y, z), box.size.max(Vector3.ONE * 0.004), col, "", {"v": v, "n": n}])
+
+
+## Cilindro (ou cone, com `top` < 1) w x h x d, em pé; `basis` deita ou gira.
+static func _cy(p: Array, x: float, y: float, z: float, w: float, h: float, d: float, col: Color, top := 1.0, seg := 12, basis := Basis.IDENTITY) -> void:
+	_mp(p, x, y, z, w, h, d, col, "cyl:%d:%.2f" % [seg, top], basis)
+
+
+## Bola (elipsoide) w x h x d.
+static func _sp(p: Array, x: float, y: float, z: float, w: float, h: float, d: float, col: Color, seg := 10) -> void:
+	_mp(p, x, y, z, w, h, d, col, "ball:%d" % seg)
+
+
+## Caixa girada (toldos, encostos, revistas inclinadas).
+static func _rb(p: Array, x: float, y: float, z: float, w: float, h: float, d: float, col: Color, basis: Basis) -> void:
+	_mp(p, x, y, z, w, h, d, col, "box", basis)
+
+
+## Maço de flores num balde: folhagem e cabecinhas de uma cor.
+static func _bouquet(p: Array, x: float, y: float, z: float, seed: int) -> void:
+	_sp(p, x, y, z, 0.24, 0.16, 0.22, Color("4f8a3a"), 8)
+	var c := Color(FLOWERS[absi(seed) % FLOWERS.size()])
+	for q in 5:
+		var a := q * TAU / 5.0 + seed
+		_sp(p, x + cos(a) * 0.06, y + 0.08 + (q % 2) * 0.03, z + sin(a) * 0.06, 0.08, 0.07, 0.08, c.lightened((q % 3) * 0.08), 6)
+
+
+## Caixote de feira (w x d, fundo na altura y) cheio da fruta `fruit` (full = false: vazio).
+static func _crate(p: Array, x: float, y: float, z: float, w: float, d: float, fruit: Color, seed: int, full := true) -> void:
+	var wood := Color("b08a5a")
+	_b(p, x, y + 0.01, z, w, 0.02, d, wood.darkened(0.15))
+	for s in [-1, 1]:
+		for k in 2:
+			_b(p, x, y + 0.05 + k * 0.08, z + s * (d / 2.0 - 0.01), w, 0.05, 0.02, wood)
+			_b(p, x + s * (w / 2.0 - 0.01), y + 0.05 + k * 0.08, z, 0.02, 0.05, d, wood)
+		_b(p, x + s * (w / 2.0 - 0.02), y + 0.09, z + (d / 2.0 - 0.02), 0.04, 0.18, 0.04, wood.darkened(0.1))
+		_b(p, x + s * (w / 2.0 - 0.02), y + 0.09, z - (d / 2.0 - 0.02), 0.04, 0.18, 0.04, wood.darkened(0.1))
+	if not full:
+		return
+	var nx := int(w / 0.1)
+	var nz := int(d / 0.1)
+	for i in nx:
+		for j in nz:
+			var r := _rnd(seed * 31 + i * 7 + j)
+			_sp(p, x - w / 2.0 + 0.06 + i * (w - 0.1) / maxf(1.0, nx - 1.0), y + 0.17 + r * 0.02, z - d / 2.0 + 0.06 + j * (d - 0.1) / maxf(1.0, nz - 1.0), 0.1, 0.09, 0.1, fruit.lightened(r * 0.15), 6)
+
+
+## Toldo de parede w de largura: listras inclinadas saindo da parede, sanefa recortada na ponta e
+## os braços de ferro. dy sobe ou desce tudo.
+static func _awning(p: Array, w: float, c: Color, dy := 0.0) -> void:
+	var white := Color("f4f1ea")
+	var out := 0.6
+	var drop := 0.26
+	var ang := atan2(drop, out)
+	var slope := sqrt(out * out + drop * drop)
+	var n := maxi(4, int(round(w / 0.17)))
+	var sw := w / n
+	for k in n:
+		var sx := -w / 2.0 + sw * (k + 0.5)
+		var col := c if k % 2 == 0 else white
+		_rb(p, sx, 0.21 + dy, -0.125 + out / 2.0, sw, 0.025, slope, col, Basis(Vector3.RIGHT, ang))
+		_b(p, sx, 0.02 + dy, -0.125 + out, sw, 0.14 if k % 2 == 0 else 0.1, 0.02, col)
+	for sx in [-1, 1]:
+		_rb(p, sx * (w / 2.0 - 0.04), 0.06 + dy, -0.125 + out / 2.0 - 0.02, 0.02, 0.02, out * 1.05, Color("2b2b2e"), Basis(Vector3.RIGHT, -0.15))
+	_b(p, 0, 0.34 + dy, -0.11, w, 0.04, 0.04, Color("2b2b2e"))
+
+
+## Placa de bandeira: braço de ferro saindo da parede e a placa pendurada, de lado para a calçada.
+## O desenho de cada loja vai em cima (centro da placa em y 0, z 0,25).
+static func _hanging_sign(p: Array, c: Color) -> void:
+	var dark := Color("2b2b2e")
+	_b(p, 0, 0.18, -0.11, 0.04, 0.18, 0.03, dark)
+	_b(p, 0, 0.2, 0.08, 0.025, 0.025, 0.4, dark)
+	_rb(p, 0, 0.13, -0.03, 0.015, 0.015, 0.2, dark, Basis(Vector3.RIGHT, 0.6))
+	_sp(p, 0, 0.2, 0.29, 0.03, 0.03, 0.03, Color("d4b24a"), 6)
+	for sz in [0.12, 0.38]:
+		_b(p, 0, 0.17, sz, 0.008, 0.06, 0.008, dark)
+	_b(p, 0, 0.0, 0.25, 0.06, 0.3, 0.34, c)
+	_b(p, 0, 0.0, 0.25, 0.075, 0.25, 0.29, Color("f4ecd8"))

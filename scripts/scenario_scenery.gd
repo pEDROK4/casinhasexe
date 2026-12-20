@@ -18,11 +18,16 @@ extends RefCounted
 ##   shade       sombras de contato (blots translúcidos com alpha), feitas em _finish
 ##   glows       janelas que acendem à noite {pos: Vector3, size: Vector3, yaw, light: Vector3 da lâmpada}
 ##   smoke       pontos de onde sai fumaça (chaminés)
+##   towers      prédios da cidade (ver tower): caixas com janelas, sacadas, lojas e telhado; os com
+##               "cut" escondem os andares de cima quando a câmera fica do lado deles (não tampam o lote)
+##   props       miudezas de caixas {kind: "hidrante"/"caixotes"/"bueiro", pos, yaw, y}
+##   lamps       luzes que acendem à noite (Vector3; os postes antigos entram sozinhos em _finish)
+##   walls       muros soltos {a, b, h, kind: "tijolo"/"reboco"}
 ##   bounds      até onde o centro da câmera pode ir
 ## Coordenadas em tiles, como no bairro: x = coluna, y = linha (no 3D vira z). Semente fixa:
 ## o mesmo cenário sai sempre igual.
 
-const BUILDERS := ["clareira"]
+const BUILDERS := ["clareira", "estreito"]
 
 static var _cache := {}
 
@@ -36,13 +41,15 @@ static func generate(id: String, cols: int, rows: int) -> Dictionary:
 	if _cache.has(key):
 		return _cache[key]
 	var out := {"ground": Color("7fb468"), "patches": [], "water": [], "decor": [], "hills": [], "hill_color": Color("6fa35a"),
-		"live": [], "blots": [], "shade": [], "ridges": [], "beds": [], "relief": {}, "glows": [], "smoke": [], "bounds": Rect2(0, 0, cols, rows).grow(22.0)}
+		"live": [], "blots": [], "shade": [], "ridges": [], "beds": [], "relief": {}, "glows": [], "smoke": [], "towers": [], "walls": [], "lamps": [], "props": [], "yard_lines": [], "bounds": Rect2(0, 0, cols, rows).grow(22.0)}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(id)
 	var lot := Rect2(0, 0, cols, rows)
 	match id:
 		"clareira":
 			_clareira(out, rng, lot)
+		"estreito":
+			_estreito(out, rng, lot)
 	_finish(out, rng, lot, Scenarios.find(id).get("season", "verao"))
 	_cache[key] = out
 	return out
@@ -130,7 +137,9 @@ static func _rect_dist(r: Rect2, p: Vector2) -> float:
 const SHADE := {"arvore": 0.6, "macieira": 0.6, "pinheiro": 0.5, "arbusto": 0.35, "rocha": 0.3, "tronco": 0.25,
 	"pedras": 0.15, "cabana": 0.4, "poco": 0.3, "cerca_rustica": 0.2, "lenha": 0.25, "fardos_feno": 0.25,
 	"banco_jardim": 0.25, "toco_machado": 0.2, "espantalho": 0.2, "poste_antigo": 0.15, "lanterna_pedra": 0.15,
-	"placa_trilha": 0.15, "cesta_macas": 0.15, "samambaia": 0.15}
+	"placa_trilha": 0.15, "cesta_macas": 0.15, "samambaia": 0.15,
+	"carro": 0.2, "hatch": 0.2, "van": 0.2, "carro_antigo": 0.2, "moto": 0.1, "bicicleta": 0.08, "mesa_bistro": 0.12, "lixeira_praca": 0.1,
+	"vaso": 0.08, "trepadeira_vaso": 0.08, "mangueira": 0.6, "limoeiro": 0.5, "laranjeira": 0.5, "jabuticabeira": 0.5}
 
 ## Árvores que, no outono, forram o chão embaixo com folhas da cor da copa.
 const LEAFY := ["arvore", "macieira"]
@@ -139,14 +148,21 @@ const LEAFY := ["arvore", "macieira"]
 ## Acabamento comum a todo cenário: sombras de contato e, no outono, o tapete de folhas de cada copa.
 static func _finish(out: Dictionary, rng: RandomNumberGenerator, lot: Rect2, season: String) -> void:
 	for d in out["decor"]:
+		if d["type"] == "poste_antigo": # a cúpula do modelo brilha; a luz de verdade vem daqui
+			out["lamps"].append(Vector3(d["pos"].x, d["y"] + 2.7 * float(d["scale"]), d["pos"].y))
 		if absf(d["y"]) > 0.2 or not SHADE.has(d["type"]):
 			continue
+		var top := -0.004 # sombra rente ao chão; em cima de rua ou calçada, rente a elas
+		for pt in out["patches"]:
+			var half: Vector2 = pt["size"] / 2.0
+			if absf(d["pos"].x - pt["pos"].x) < half.x and absf(d["pos"].y - pt["pos"].y) < half.y:
+				top = maxf(top, float(pt["y"]) + 0.054)
 		var f := Models.low_footprint(d["type"])
 		var sc: float = d["scale"]
 		var pad: float = SHADE[d["type"]]
 		var c: Vector2 = d["pos"] + f.get_center().rotated(-d["yaw"]) * sc
 		out["shade"].append({"pos": c, "r": f.size / 2.0 * 1.15 * sc + Vector2(pad, pad) * sc, "yaw": d["yaw"],
-			"color": Color(0.1, 0.12, 0.05), "alpha": 0.3, "soft": true, "y": -0.004, "sides": 12})
+			"color": Color(0.1, 0.12, 0.05), "alpha": 0.3, "soft": true, "y": top, "sides": 12})
 		if season == "outono" and d["type"] in LEAFY and not lot.grow(0.5).has_point(d["pos"]):
 			var p: Vector2 = d["pos"]
 			out["blots"].append({"pos": p + Vector2(rng.randfn(0, 0.2), rng.randfn(0, 0.2)), "r": Vector2(1.35, 1.05) * sc * rng.randf_range(0.85, 1.2),
@@ -633,3 +649,434 @@ static func _clareira(out: Dictionary, rng: RandomNumberGenerator, lot: Rect2) -
 	out["live"].append({"kind": "aves", "n": 4, "pos": Vector3(lot.get_center().x + 6.0, 22.0, lot.get_center().y - 8.0)})
 	out["live"].append({"kind": "borboletas", "pos": Vector3(o.x - 8.0, 1.2, 10.0), "size": Vector3(12.0, 1.4, 16.0)})
 	out["live"].append({"kind": "folhas", "pos": Vector3(lot.get_center().x, 7.0, lot.get_center().y), "size": Vector3(W + 16.0, 3.0, H + 16.0)})
+
+
+# ---------- cidade (prédios) ----------
+
+## Cores de fachada de cidade antiga: tons pastel gastos, com a moldura clara ou escura.
+const FACADES := ["e8d5b0", "d9a98a", "c9d6c0", "e6c27a", "b8c9d6", "e0b8b0", "f0e6d2", "c4b49a", "d6b98c", "a9c2b8", "e8cfa0", "cf9f84"]
+const SHUTTERS := ["3d6b4a", "2e4a6b", "7a2b2b", "8a5a2b", "4f6b6b", "6b4a6b"]
+const SHOPS := ["padaria", "cafe", "flores", "quitanda", "livraria", "barbearia"]
+const CAR_TONES := ["c98b7a", "8fa9b8", "b5a27a", "9aae8f", "d6c7a8", "7a8a99", "b07a6a", "c4b8a8", "8c9a8a", "a89878", "e0d6c4", "6f7f8c", "a3b5a0", "c2a58c"]
+
+## Um prédio: rect no chão, andares, de que lado fica a fachada (front: 0 = +y, 1 = -y, 2 = +x, 3 = -x),
+## de que lados há janelas (win, na mesma ordem), loja no térreo, telhado ("flat"/"tile") e
+## cut = direção do lote até ele (Vector2.ZERO = nunca esconde). lod 1 = longe, menos detalhe.
+static func tower(out: Dictionary, rng: RandomNumberGenerator, rect: Rect2, floors: int, front: int, opts := {}) -> Dictionary:
+	var win := [false, false, false, false]
+	win[front] = true
+	var t := {"rect": rect, "floors": floors, "fh": 2.9, "front": front, "win": opts.get("win", win),
+		"wall": Color(FACADES[rng.randi() % FACADES.size()]), "trim": Color(["f4efe4", "f4efe4", "efe3c8", "5a4a3a"][rng.randi() % 4]),
+		"shutter": Color(SHUTTERS[rng.randi() % SHUTTERS.size()]), "roof": "tile" if rng.randf() < 0.55 else "flat",
+		"roof_col": Color(["b0573f", "a34a36", "9a5a3e", "b86a48"][rng.randi() % 4]), "shop": "",
+		"balcony": rng.randf() < 0.55, "shutters": rng.randf() < 0.7, "cut": Vector2.ZERO, "lod": 0, "seed": rng.randi(), "ivy": [], "small": []}
+	if floors >= 2 and front < 2 and rng.randf() < 0.45:
+		t["shop"] = SHOPS[rng.randi() % SHOPS.size()]
+	t.merge(opts, true)
+	out["towers"].append(t)
+	return t
+
+
+## Fileira de prédios colados ao longo de uma rua: de x0 a x1, fachada na linha y (front 0 = olha
+## para +y, a rua está em y maior; 1 = olha para -y). Devolve os prédios.
+static func tower_row(out: Dictionary, rng: RandomNumberGenerator, x0: float, x1: float, y: float, front: int, dmin: float, dmax: float,
+		fmin: int, fmax: int, lod := 0) -> Array:
+	var made: Array = []
+	var x := x0
+	while x < x1 - 3.0:
+		var w := minf(rng.randf_range(6.0, 11.0), x1 - x)
+		if x1 - x - w < 4.0:
+			w = x1 - x
+		var d := rng.randf_range(dmin, dmax)
+		var r := Rect2(x, y - d, w, d) if front == 0 else Rect2(x, y, w, d)
+		made.append(tower(out, rng, r, rng.randi_range(fmin, fmax), front, {"lod": lod}))
+		x += w
+	return made
+
+
+## Rua de paralelepípedo com calçadas dos dois lados (de y0 a y1 no sentido do comprimento, ao longo
+## de x se along_x). Calçada de 2 tiles com meio-fio.
+## cross = as ruas que cruzam esta ([início, fim] de cada uma): lá a calçada se interrompe.
+static func street(out: Dictionary, a: float, b: float, y0: float, y1: float, along_x: bool, cross: Array = []) -> void:
+	var road := Color("8d857a")
+	var walk := Color("cbc3b4")
+	var spans: Array = [] # trechos de calçada, entre os cruzamentos
+	var s0 := a
+	var cuts := cross.duplicate()
+	cuts.sort_custom(func(p, q): return p[0] < q[0])
+	for c in cuts:
+		if c[0] > s0 and c[0] < b:
+			spans.append([s0, c[0]])
+		s0 = maxf(s0, c[1])
+	if s0 < b:
+		spans.append([s0, b])
+	var parts := [[y0 + 2.0, y1 - 2.0, road, -0.03 if not along_x else -0.035, [[a, b]]], [y0, y0 + 2.0, walk, 0.0, spans], [y1 - 2.0, y1, walk, 0.0, spans]]
+	for pr in parts:
+		var c := (float(pr[0]) + float(pr[1])) / 2.0
+		var s := float(pr[1]) - float(pr[0])
+		for sp in pr[4]:
+			var mid := (float(sp[0]) + float(sp[1])) / 2.0
+			var len := float(sp[1]) - float(sp[0])
+			out["patches"].append({"pos": Vector2(mid, c) if along_x else Vector2(c, mid), "size": Vector2(len, s) if along_x else Vector2(s, len),
+				"yaw": 0.0, "color": pr[2], "y": pr[3], "tex": "pedra:0.55:0.85" if pr[2] == road else "portuguesa:0.4:0.55"})
+			if pr[2] == walk: # meio-fio do lado da rua
+				var e := float(pr[1]) if float(pr[0]) == y0 else float(pr[0])
+				out["patches"].append({"pos": Vector2(mid, e) if along_x else Vector2(e, mid), "size": Vector2(len, 0.16) if along_x else Vector2(0.16, len),
+					"yaw": 0.0, "color": Color("a9a294"), "y": 0.012})
+
+
+## Terreno entre prédios: uma faixa de terra entre duas empenas altas, no meio de um centro antigo
+## de ruas de paralelepípedo. Muro de tijolo no fundo, o quintal do vizinho com uma árvore por
+## cima do muro, varais cruzando lá no alto, bicicleta encostada e poste antigo na calçada.
+static func _estreito(out: Dictionary, rng: RandomNumberGenerator, lot: Rect2) -> void:
+	out["ground"] = Color("b9ae9a")
+	out["hill_color"] = Color("8a9a7a")
+	var W := lot.size.x
+	var H := lot.size.y
+	out["bounds"] = Rect2(-15.0, -12.0, W + 30.0, H + 28.0) # o centro da câmera vai até o meio da rua
+	# ruas: a da frente (paralelepípedo), a de trás e duas transversais; mais longe, outras paralelas
+	var hs := [[H, H + 10.0], [-21.5, -15.5], [70.0, 78.0], [-58.0, -51.0], [112.0, 119.0], [-98.0, -91.0]]
+	var vs := [[-48.0, -40.0], [56.0, 64.0], [-118.0, -110.0], [126.0, 134.0]]
+	var X0 := -170.0
+	var X1 := 180.0
+	for h in hs:
+		street(out, X0, X1, h[0], h[1], true, vs)
+	for v in vs:
+		street(out, -140.0, 150.0, v[0], v[1], false, hs)
+	# quadras entre as ruas: duas fileiras costas com costas (fachada para cada rua)
+	var xs := [X0]
+	for v in vs:
+		xs.append_array([v[0], v[1]])
+	xs.append(X1)
+	xs.sort()
+	var ys := [-140.0]
+	for h in hs:
+		ys.append_array([h[0], h[1]])
+	ys.append(150.0)
+	ys.sort()
+	var near_rows: Array = []
+	var yard_rows: Array = [] # [fileira, linha do meio da quadra]: cada prédio ganha um quintal até ela
+	for j in range(0, ys.size() - 1, 2):
+		var ya: float = ys[j]
+		var yb: float = ys[j + 1]
+		var half := (yb - ya) / 2.0
+		for i in range(0, xs.size() - 1, 2):
+			var xa: float = xs[i]
+			var xb: float = xs[i + 1]
+			var far_b := absf((ya + yb) / 2.0 - H / 2.0) > 60.0 or (xb < -100.0 or xa > 110.0)
+			var lod := 1 if far_b else 0
+			var fmax := 5 if far_b else 4
+			if ya < 0.0 and yb >= H and xa < 0.0 and xb > W: # a quadra do terreno: as fileiras abrem para o lote e os vizinhos
+				var fl := tower_row(out, rng, xa, -10.0, yb, 0, 11.0, 17.0, 2, 4)
+				var fr := tower_row(out, rng, 21.0, xb, yb, 0, 11.0, 17.0, 2, 4)
+				near_rows += fl + fr
+				yard_rows += [[fl, 5.0], [fr, 5.0]]
+				var back := tower_row(out, rng, xa, xb, ya, 1, 10.0, 13.0, 2, 4)
+				for t in back: # atrás do lote: chegam até o muro do fundo
+					var r: Rect2 = t["rect"]
+					if r.end.x > -1.0 and r.position.x < W + 1.0:
+						r.size.y = -1.2 - ya
+						t["rect"] = r
+						t["cut"] = Vector2(0, -1)
+						t["floors"] = mini(t["floors"], 3)
+						t["win"] = [true, true, false, false]
+				near_rows += back
+				yard_rows.append([back.filter(func(t): return t["cut"] == Vector2.ZERO), 5.0])
+			else:
+				var rows_a := tower_row(out, rng, xa, xb, ya, 1, half * 0.55, half * 0.9, 2, fmax, lod)
+				var rows_b := tower_row(out, rng, xa, xb, yb, 0, half * 0.55, half * 0.9, 2, fmax, lod)
+				if not far_b:
+					near_rows += rows_a + rows_b
+					yard_rows += [[rows_a, (ya + yb) / 2.0], [rows_b, (ya + yb) / 2.0]]
+	# os dois vizinhos do lote: empenas cegas para o terreno, com poucas janelinhas e a hera subindo
+	var L := tower(out, rng, Rect2(-10.0, 13.0, 9.8, H - 13.0), 4, 0, {"cut": Vector2(-1, 0), "wall": Color("e0b8a0"),
+		"shop": "cafe", "roof": "tile", "small": [[2, 1, 4.0], [2, 2, 6.0], [2, 2, 12.5], [2, 3, 9.0]], "ivy": [[2, 3.0, 7.5, 0.0]]})
+	var A := tower(out, rng, Rect2(-10.0, -1.2, 9.8, 14.2), 2, 3, {"cut": Vector2(-1, 0), "wall": Color("d9cbb0"), "roof": "flat",
+		"win": [false, false, false, true], "shop": "", "small": [[2, 1, 4.0], [2, 1, 9.0]], "ivy": [[2, 0.5, 5.0, 0.0], [2, 9.0, 12.5, 0.0]]})
+	var R := tower(out, rng, Rect2(W + 0.2, 9.0, 8.8, H - 9.0), 3, 0, {"cut": Vector2(1, 0), "wall": Color("b8c9c0"),
+		"shop": "flores", "roof": "flat", "small": [[3, 1, 14.0], [3, 2, 11.5], [3, 2, 15.0]], "ivy": [[3, 16.0, 20.5, 0.0]]})
+	# fundo: muro de tijolo; à direita, o muro do quintal do vizinho com a mangueira por cima
+	out["walls"] += [{"a": Vector2(-0.2, -0.2), "b": Vector2(W + 0.2, -0.2), "h": 2.6, "kind": "tijolo"},
+		{"a": Vector2(W + 0.2, -0.2), "b": Vector2(W + 0.2, 9.0), "h": 2.4, "kind": "reboco"}]
+	var yard := Rect2(W + 0.4, -1.0, 8.6, 10.0)
+	_add(out, "mangueira", yard.position + Vector2(3.0, 4.0), 0.4, 1.15)
+	out["live"].append({"kind": "varal", "poles": true, "sag": 0.15, "lines": [[Vector3(yard.position.x + 5.6, 1.9, 1.0), Vector3(yard.position.x + 5.6, 1.9, 7.8)]]})
+	_add(out, "vaso", yard.position + Vector2(1.0, 8.8), 0.0, 1.1)
+	_add(out, "gato", Vector2(W + 0.2, 4.5), PI / 2.0, 1.0, 2.4)
+	# calçada da frente do lote: poste antigo, bicicleta encostada no café, lixeira e vasos
+	_add(out, "poste_antigo", Vector2(W - 0.8, H + 1.4), 0.0)
+	_add(out, "bicicleta", Vector2(-3.2, H + 0.55), PI / 2.0)
+	_add(out, "lixeira_praca", Vector2(W + 1.4, H + 0.7), 0.0, 0.9)
+	_add(out, "trepadeira_vaso", Vector2(-0.8, H + 0.45), 0.0, 1.0)
+	# varais cruzando o vão lá no alto, de janela a janela
+	out["live"].append({"kind": "varal", "lines": [[Vector3(-0.2, 7.2, 25.5), Vector3(W + 0.2, 6.6, 24.0)],
+		[Vector3(-0.2, 7.8, 19.0), Vector3(W + 0.2, 7.0, 20.5)]]})
+	# calçada: postes, carros estacionados e mesinhas na frente das lojas
+	for k in range(-9, 11):
+		var x := k * 13.0 + 3.0
+		if x > -2.0 and x < W + 2.0:
+			continue
+		_add(out, "poste_antigo", Vector2(x, H + 1.4), 0.0)
+		_add(out, "poste_antigo", Vector2(x + 6.5, H + 8.6), PI)
+	for side in 2: # carros parados em vagas de 6,5 tiles (um não entra no outro); nada na frente do lote
+		var x := -38.0 + side * 3.0
+		while x < 54.0:
+			if absf(x - W / 2.0) > 11.0 and rng.randf() < 0.55:
+				var kind: String = ["carro_antigo", "hatch", "carro", "van", "moto", "hatch"][rng.randi() % 6]
+				_add(out, kind, Vector2(x + rng.randf_range(-0.3, 0.3), H + 3.0 if side == 0 else H + 7.0), PI / 2.0 if side == 0 else -PI / 2.0)
+				if kind != "moto": # tons foscos, pastel e terrosos; alguns com o farol aceso
+					out["decor"][-1]["color"] = Color(CAR_TONES[rng.randi() % CAR_TONES.size()])
+					out["decor"][-1]["lit"] = rng.randf() < 0.4
+			x += 6.5
+	for t in near_rows + [L, R]:
+		var r: Rect2 = t["rect"]
+		if t["shop"] in ["cafe", "padaria"] and t["front"] == 0 and absf(r.end.y - H) < 0.1:
+			for k in 2: # mesinha com duas cadeiras
+				var tp := Vector2(r.position.x + r.size.x * (0.35 + k * 0.35), H + 1.1)
+				_add(out, "mesa_bistro", tp, 0.0, 0.9)
+				_add(out, "cadeira_bistro", tp + Vector2(-0.75, 0.0), -PI / 2.0, 0.9)
+				_add(out, "cadeira_bistro", tp + Vector2(0.75, 0.0), PI / 2.0, 0.9)
+	street_life(out, rng, lot, near_rows + [L, R], vs)
+	# quintais no miolo das quadras de perto (o do anexo e o do vizinho da direita já existem)
+	var taken := Rect2(-10.5, -1.5, W + 21.5, H + 2.0)
+	for yr in yard_rows:
+		backyards(out, rng, yr[0], yr[1], taken)
+	if not out["yard_lines"].is_empty(): # varais dos quintais: roupa balançando com o vento
+		out["live"].append({"kind": "varal", "poles": true, "sag": 0.12, "lines": out["yard_lines"]})
+	# chaminés dos fornos (padarias e cafés de perto) soltando fumaça
+	for t in near_rows + [L]:
+		if not t["shop"] in ["padaria", "cafe"]:
+			continue
+		var r: Rect2 = t["rect"]
+		var y1: float = t["floors"] * t["fh"]
+		var cp := Vector2(r.position.x + r.size.x * 0.75, r.get_center().y if t["roof"] == "tile" else r.position.y + r.size.y * 0.3)
+		var span: float = r.size.y if t["front"] < 2 else r.size.x
+		var top := y1 + 0.24 + span / 2.0 * tan(deg_to_rad(24.0)) + 0.9 if t["roof"] == "tile" else y1 + 1.8
+		t["chimney"] = {"pos": cp, "top": top}
+		out["smoke"].append(Vector3(cp.x, top + 0.25, cp.y))
+	# luzinhas de festa cruzando a rua entre as sacadas, e uma no alto do lote, perto da rua
+	var strands: Array = []
+	for x in [-22.0, -13.0, W + 9.0, W + 18.0, W + 27.0]:
+		strands.append([Vector3(x, 4.7, H + 0.05), Vector3(x + 3.0, 4.5, H + 9.95)])
+	strands.append([Vector3(-0.2, 8.6, H - 2.0), Vector3(W + 0.2, 8.3, H - 3.0)])
+	out["live"].append({"kind": "varal", "bulbs": true, "sag": 0.45, "lines": strands})
+	# horizonte: colinas com mata e casinhas subindo a encosta, e uma serra clara mais longe
+	ridges(out, rng, lot, [[245.0, 22.0, 48.0, "86a07a", ["7a9a6a", "8aa878", "6e8e60", "94aa80"]], [330.0, 45.0, 90.0, "a9b6aa"]])
+	ridge_trees(out, rng, 0, 520, [["arvore", 3.0, 4.6], ["pinheiro", 3.0, 4.6], ["arvore", 2.6, 3.8]])
+	for v in 9: # vilarejos na encosta: grupos de casinhas de telhado vermelho
+		var a := TAU * (v + rng.randf_range(0.1, 0.7)) / 9.0
+		for k in rng.randi_range(8, 16):
+			var aa := a + rng.randf_range(-0.07, 0.07)
+			var p := ridge_point(out["ridges"][0], aa, rng.randf_range(0.05, 0.45))
+			var sz := Vector2(rng.randf_range(5.0, 8.0), rng.randf_range(4.5, 7.0))
+			var th := tower(out, rng, Rect2(Vector2(p.x, p.z) - sz / 2.0, sz), rng.randi_range(1, 3), [0, 1, 2, 3][rng.randi() % 4],
+				{"lod": 1, "roof": "tile" if rng.randf() < 0.85 else "flat", "shop": "", "balcony": false, "y0": p.y - 0.6})
+			th["fh"] = 3.2
+	out["live"].append({"kind": "aves", "n": 5, "pos": Vector3(W / 2.0, 18.0, H / 2.0)})
+	# fiação cruzando a rua de fachada a fachada, e um varal de lampadinhas sobre as mesas do café
+	var sag := 0.35
+	var wires := [[Vector3(-6.0, 6.4, H + 0.05), Vector3(-4.5, 6.0, H + 9.95)], [Vector3(17.5, 6.2, H + 0.05), Vector3(19.0, 6.5, H + 9.95)],
+		[Vector3(29.0, 6.6, H + 0.05), Vector3(27.5, 6.1, H + 9.95)]]
+	out["live"].append({"kind": "varal", "bare": true, "sag": sag, "lines": wires})
+	out["live"].append({"kind": "varal", "bulbs": true, "sag": 0.3, "lines": [[Vector3(-1.2, 3.3, H + 0.05), Vector3(-9.8, 2.85, H + 1.4)]]})
+	# pombos: na fiação, no muro do fundo, no muro do quintal, nas platibandas do outro lado da rua
+	# e ciscando na calçada do café
+	var spots: Array = []
+	for wi in 2:
+		var w0: Vector3 = wires[wi][0]
+		var w1: Vector3 = wires[wi][1]
+		var u := rng.randf_range(0.25, 0.4)
+		for k in 3:
+			var q := w0.lerp(w1, u) - Vector3(0, sag * 4.0 * u * (1.0 - u), 0)
+			spots.append({"pos": q, "yaw": PI / 2.0 if rng.randf() < 0.5 else -PI / 2.0})
+			u += rng.randf_range(0.04, 0.09)
+	for x in [3.2, 3.7, 8.6]:
+		spots.append({"pos": Vector3(x, 2.72, -0.2), "yaw": rng.randf_range(-0.6, 0.6)})
+	for z in [7.0, 7.5]:
+		spots.append({"pos": Vector3(W + 0.2, 2.52, z), "yaw": -PI / 2.0 + rng.randf_range(-0.5, 0.5)})
+	for t in near_rows:
+		var r: Rect2 = t["rect"]
+		if t["front"] == 1 and absf(r.position.y - (H + 10.0)) < 0.1 and t["roof"] == "flat" and r.end.x > -14.0 and r.position.x < W + 14.0:
+			for k in rng.randi_range(1, 3):
+				spots.append({"pos": Vector3(r.position.x + rng.randf_range(0.6, r.size.x - 0.6), t["floors"] * t["fh"] + 0.9, r.position.y + 0.1), "yaw": PI + rng.randf_range(-0.4, 0.4)})
+	for k in 5:
+		spots.append({"pos": Vector3(rng.randf_range(-9.0, -3.0), 0.05, H + rng.randf_range(0.4, 1.9)), "yaw": rng.randf() * TAU, "ground": true})
+	out["live"].append({"kind": "pombos", "spots": spots})
+	# mais vida na calçada: vasos nas portas, patinete, banco e um gato tomando sol
+	for t in near_rows + [L, R]:
+		var r: Rect2 = t["rect"]
+		if t["front"] == 0 and absf(r.end.y - H) < 0.1 and r.end.x > -30.0 and r.position.x < W + 30.0 and rng.randf() < 0.6:
+			_add(out, ["vaso", "trepadeira_vaso", "vaso_pequeno", "samambaia"][rng.randi() % 4], Vector2(r.position.x + 0.35, H + 0.35), rng.randf() * TAU, rng.randf_range(0.8, 1.0))
+	_add(out, "banco_jardim", Vector2(W + 5.0, H + 1.5), PI)
+	_add(out, "gato", Vector2(W + 3.6, H + 0.5), 0.8)
+	_add(out, "patinete", Vector2(-11.5, H + 0.5), PI / 2.0)
+
+
+## Miolo das quadras: atrás de cada prédio da fileira, um quintal até a linha do meio (mid), com
+## muro dos lados e no fundo, chão de grama, cimentado ou terra, e o que a família tem lá: árvore
+## de fruta, horta, telheiro, varal, mesa, churrasqueira, cachorro, vasos.
+static func backyards(out: Dictionary, rng: RandomNumberGenerator, row: Array, mid: float, taken: Rect2) -> void:
+	for i in row.size():
+		var t: Dictionary = row[i]
+		var r: Rect2 = t["rect"]
+		var down: bool = t["front"] == 0 # fachada para +y: o quintal fica atrás, em y menor
+		var y: Rect2 = Rect2(r.position.x, mid, r.size.x, r.position.y - mid) if down else Rect2(r.position.x, r.end.y, r.size.x, mid - r.end.y)
+		if y.size.y < 2.0 or y.intersects(taken):
+			continue
+		# chão
+		var roll := rng.randf()
+		if roll < 0.5:
+			out["patches"].append({"pos": y.get_center(), "size": y.size - Vector2(0.3, 0.3), "yaw": 0.0,
+				"color": Color(["86b06a", "7aa35e", "93b872"][rng.randi() % 3]), "y": -0.075, "tex": "grama:0.25:0.6"})
+		elif roll < 0.78:
+			out["patches"].append({"pos": y.get_center(), "size": y.size - Vector2(0.3, 0.3), "yaw": 0.0, "color": Color("c9c1b2"), "y": -0.075, "tex": "cimento:0.3:0.7"})
+		# muros: lado esquerdo (e o direito no último da fileira) e o fundo, do lado de cima da quadra só
+		var h := rng.randf_range(1.7, 2.2)
+		var kind := "tijolo" if rng.randf() < 0.45 else "reboco"
+		var far_y := y.position.y if down else y.end.y
+		out["walls"].append({"a": Vector2(y.position.x, y.position.y), "b": Vector2(y.position.x, y.end.y), "h": h, "kind": kind, "weeds": 1.5})
+		if i == row.size() - 1:
+			out["walls"].append({"a": Vector2(y.end.x, y.position.y), "b": Vector2(y.end.x, y.end.y), "h": h, "kind": kind, "weeds": 1.5})
+		if down:
+			out["walls"].append({"a": Vector2(y.position.x, far_y), "b": Vector2(y.end.x, far_y), "h": h, "kind": kind, "weeds": 1.5})
+		# o que tem no quintal: cada coisa num canto livre
+		var inner := y.grow(-0.9)
+		var used: Array = []
+		var spot := func(size: Vector2) -> Vector2:
+			for k in 20:
+				var p := Vector2(rng.randf_range(inner.position.x + size.x / 2.0, inner.end.x - size.x / 2.0),
+					rng.randf_range(inner.position.y + size.y / 2.0, inner.end.y - size.y / 2.0))
+				var box := Rect2(p - size / 2.0, size)
+				if inner.encloses(box) and used.all(func(u): return not u.intersects(box)):
+					used.append(box)
+					return p
+			return Vector2.INF
+		var face := 0.0 if down else PI # de frente para a casa
+		if rng.randf() < 0.6:
+			var p: Vector2 = spot.call(Vector2(3.0, 3.0))
+			if p != Vector2.INF:
+				_add(out, ["mangueira", "limoeiro", "laranjeira", "jabuticabeira", "arvore", "bananeira"][rng.randi() % 6], p, rng.randf() * TAU, rng.randf_range(0.8, 1.05))
+		if rng.randf() < 0.3: # telheiro no fundo
+			var p: Vector2 = spot.call(Vector2(3.0, 2.6))
+			if p != Vector2.INF:
+				tower(out, rng, Rect2(p - Vector2(1.3, 1.0), Vector2(2.6, 2.0)), 1, 0 if not down else 1,
+					{"fh": 2.3, "roof": "tile", "win": [false, false, false, false], "shop": "", "plain": true, "balcony": false})
+		if rng.randf() < 0.35: # horta: canteiro de terra com pés de tomate, pimenta e morango
+			var p: Vector2 = spot.call(Vector2(3.2, 1.6))
+			if p != Vector2.INF:
+				out["patches"].append({"pos": p, "size": Vector2(3.0, 1.3), "yaw": 0.0, "color": Color("7a5a3e"), "y": -0.03})
+				for k in 4:
+					_add(out, ["tomateiro", "pimenteira", "morangueiro", "tomateiro"][k], p + Vector2(-1.1 + k * 0.73, 0.0), rng.randf() * TAU, 0.75)
+		if rng.randf() < 0.4:
+			var p: Vector2 = spot.call(Vector2(1.2, 3.4))
+			if p != Vector2.INF:
+				out["yard_lines"].append([Vector3(p.x, 1.8, p.y - 1.5), Vector3(p.x, 1.8, p.y + 1.5)])
+		var extra := rng.randf()
+		if extra < 0.22:
+			var p: Vector2 = spot.call(Vector2(2.6, 2.6))
+			if p != Vector2.INF:
+				_add(out, "mesa_rustica", p, 0.0, 0.9)
+		elif extra < 0.34:
+			var p: Vector2 = spot.call(Vector2(1.6, 1.4))
+			if p != Vector2.INF:
+				_add(out, "churrasqueira", p, face)
+		elif extra < 0.46:
+			var p: Vector2 = spot.call(Vector2(2.4, 1.6))
+			if p != Vector2.INF:
+				_add(out, "casinha_cachorro", p, face)
+				_add(out, "cachorro", p + Vector2(1.1, 0.3), rng.randf() * TAU)
+		for k in rng.randi_range(0, 3): # vasos encostados no muro
+			var p := Vector2(y.position.x + 0.5, rng.randf_range(y.position.y + 0.6, y.end.y - 0.6))
+			_add(out, ["vaso", "vaso_pequeno", "samambaia", "trepadeira_vaso"][rng.randi() % 4], p, rng.randf() * TAU, rng.randf_range(0.8, 1.1))
+
+
+## Acabamento da rua da frente e do lote: faixas de pedestre, bueiros e tampas de esgoto,
+## rachaduras, sujeira e folhas no meio-fio, sombra no pé das fachadas, hidrantes, caixotes,
+## bicicletas e lixeiras; no lote, musgo junto às paredes e manchas de desgaste.
+static func street_life(out: Dictionary, rng: RandomNumberGenerator, lot: Rect2, rows: Array, vs: Array) -> void:
+	var W := lot.size.x
+	var H := lot.size.y
+	var road_top := -0.035 + 0.05
+	var walk_top := 0.05
+	var zebra := func(c: Vector2, along_x: bool, width: float, span: float) -> void: # faixas de pedestre
+		var n := int(span / 0.7)
+		for k in n:
+			var o := -span / 2.0 + (k + 0.5) * span / n
+			out["patches"].append({"pos": c + (Vector2(0, o) if along_x else Vector2(o, 0)), "size": Vector2(width, 0.4) if along_x else Vector2(0.4, width),
+				"yaw": 0.0, "color": Color("e9e5da"), "y": -0.028})
+	zebra.call(Vector2(W + 3.5, H + 5.0), true, 2.6, 5.6) # na frente do lote, perto da floricultura
+	for v in vs:
+		if v[0] > -60.0 and v[1] < 70.0:
+			zebra.call(Vector2((v[0] + v[1]) / 2.0, H - 2.0), false, 2.6, v[1] - v[0] - 4.0)
+			zebra.call(Vector2((v[0] + v[1]) / 2.0, H + 12.0), false, 2.6, v[1] - v[0] - 4.0)
+	# tampas de esgoto (redondas) e bueiros (grelha junto ao meio-fio)
+	for k in 9:
+		var x := -34.0 + k * 10.0 + rng.randf_range(-2.0, 2.0)
+		var z := H + 5.0 + rng.randf_range(-1.2, 1.2)
+		out["blots"].append({"pos": Vector2(x, z), "r": Vector2(0.38, 0.38), "yaw": 0.0, "color": Color("4d4943"), "y": road_top + 0.004, "sides": 14})
+		out["blots"].append({"pos": Vector2(x, z), "r": Vector2(0.3, 0.3), "yaw": 0.0, "color": Color("66615a"), "y": road_top + 0.005, "sides": 14})
+		for e in [0, 1]:
+			out["props"].append({"kind": "bueiro", "pos": Vector2(x + 4.0 + e * 1.5, H + 2.25 if e == 0 else H + 7.75), "yaw": 0.0, "y": road_top})
+	# rachaduras suaves no paralelepípedo e na calçada
+	for k in 40:
+		var on_walk := rng.randf() < 0.4
+		var z := (H + rng.randf_range(0.3, 1.7) if rng.randf() < 0.5 else H + rng.randf_range(8.3, 9.7)) if on_walk else H + rng.randf_range(2.6, 7.4)
+		var p := Vector2(rng.randf_range(-40.0, 54.0), z)
+		var yaw := rng.randf() * TAU
+		for q in 3: # trinca em zigue-zague
+			out["shade"].append({"pos": p, "r": Vector2(rng.randf_range(0.4, 0.8), 0.025), "yaw": yaw, "color": Color(0.12, 0.1, 0.08), "alpha": 0.35,
+				"y": (walk_top if on_walk else road_top) + 0.004, "sides": 6})
+			p += Vector2.from_angle(-yaw) * 0.6
+			yaw += rng.randf_range(-0.7, 0.7)
+	# sujeira e folhas juntando no pé do meio-fio, e sombra no pé das fachadas
+	for z in [H + 2.15, H + 7.85]:
+		var x := -40.0
+		while x < 54.0:
+			out["shade"].append({"pos": Vector2(x, z + (0.12 if z < H + 5.0 else -0.12)), "r": Vector2(rng.randf_range(0.8, 1.8), rng.randf_range(0.15, 0.3)), "yaw": 0.0,
+				"color": Color(0.25, 0.2, 0.12), "alpha": rng.randf_range(0.15, 0.3), "soft": true, "y": road_top + 0.003, "sides": 10})
+			if rng.randf() < 0.5:
+				for k in rng.randi_range(2, 5):
+					var r := rng.randf_range(0.06, 0.1)
+					out["blots"].append({"pos": Vector2(x + rng.randfn(0, 0.5), z + (0.2 if z < H + 5.0 else -0.2) + rng.randfn(0, 0.08)), "r": Vector2(r, r * 0.6),
+						"yaw": rng.randf() * TAU, "color": Color(["b08a4a", "8a9a4a", "a0703a", "c4a25a"][k % 4]), "y": road_top + 0.006, "sides": 4})
+			x += rng.randf_range(1.2, 2.6)
+	for z in [H + 0.25, H + 9.75]:
+		var x := -40.0
+		while x < 54.0:
+			if not (z < H + 1.0 and x > -0.5 and x < W + 0.5): # o lote não tem fachada
+				out["shade"].append({"pos": Vector2(x, z), "r": Vector2(0.9, 0.32), "yaw": 0.0, "color": Color(0.1, 0.1, 0.14), "alpha": 0.28, "soft": true,
+					"y": walk_top + 0.004, "sides": 10})
+			x += 1.2
+	# hidrantes, caixotes, bicicletas e lixeiras na calçada
+	for x in [-14.5, W + 7.5, 33.0]:
+		out["props"].append({"kind": "hidrante", "pos": Vector2(x, H + 1.7), "yaw": 0.0, "y": walk_top})
+	out["props"].append({"kind": "hidrante", "pos": Vector2(4.0, H + 8.3), "yaw": PI, "y": walk_top})
+	for t in rows:
+		var r: Rect2 = t["rect"]
+		var front_y := r.end.y if t["front"] == 0 else r.position.y
+		if absf(front_y - H) > 0.1 and absf(front_y - (H + 10.0)) > 0.1:
+			continue
+		var out_z := front_y + (0.55 if t["front"] == 0 else -0.55)
+		var yaw := 0.0 if t["front"] == 0 else PI
+		if t["shop"] == "padaria": # caixotes de entrega na porta
+			out["props"].append({"kind": "caixotes", "pos": Vector2(r.position.x + 0.6, out_z + (0.5 if t["front"] == 0 else -0.5)), "yaw": yaw + PI / 2.0, "y": walk_top})
+		var roll := rng.randf()
+		if roll < 0.22:
+			_add(out, "bicicleta", Vector2(r.position.x + r.size.x * rng.randf_range(0.3, 0.7), out_z), PI / 2.0, 1.0, walk_top)
+		elif roll < 0.34:
+			_add(out, "lixeira", Vector2(r.position.x + r.size.x * rng.randf_range(0.3, 0.7), out_z - (0.1 if t["front"] == 0 else -0.1)), yaw, 0.9, walk_top)
+	# lote: musgo onde a parede faz sombra, terra mais escura nos cantos e desgaste no meio
+	for k in 70:
+		var side := rng.randi() % 3
+		var p := Vector2(rng.randf_range(0.2, 1.3), rng.randf_range(0.5, H - 0.5)) if side == 0 else \
+			(Vector2(W - rng.randf_range(0.2, 1.3), rng.randf_range(0.5, H - 0.5)) if side == 1 else Vector2(rng.randf_range(0.5, W - 0.5), rng.randf_range(0.2, 1.3)))
+		out["shade"].append({"pos": p, "r": Vector2(rng.randf_range(0.5, 1.4), rng.randf_range(0.35, 0.8)), "yaw": rng.randf() * TAU,
+			"color": Color(["3a5a2c", "46663a", "50603a"][k % 3]), "alpha": rng.randf_range(0.12, 0.22), "soft": true, "y": 0.006 + (k % 3) * 0.0004, "sides": 12})
+	for k in 14:
+		out["shade"].append({"pos": Vector2(rng.randf_range(2.0, W - 2.0), rng.randf_range(2.0, H - 2.0)), "r": Vector2(rng.randf_range(1.0, 2.6), rng.randf_range(0.7, 1.8)),
+			"yaw": rng.randf() * TAU, "color": Color(["4a3a2a", "6a5a44", "8a7a62"][k % 3]), "alpha": rng.randf_range(0.08, 0.16), "soft": true, "y": 0.005, "sides": 14})
+	for e in [0.25, W - 0.25]: # sombra no pé das paredes vizinhas
+		for k in int(H / 1.2):
+			out["shade"].append({"pos": Vector2(e, 0.6 + k * 1.2), "r": Vector2(0.4, 0.9), "yaw": 0.0, "color": Color(0.08, 0.08, 0.1), "alpha": 0.3, "soft": true, "y": 0.007, "sides": 10})
+	for k in int(W / 1.2):
+		out["shade"].append({"pos": Vector2(0.6 + k * 1.2, 0.25), "r": Vector2(0.9, 0.4), "yaw": 0.0, "color": Color(0.08, 0.08, 0.1), "alpha": 0.3, "soft": true, "y": 0.007, "sides": 10})

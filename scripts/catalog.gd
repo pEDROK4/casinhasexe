@@ -28,7 +28,7 @@ const OBJECT_CATEGORIES := [
 	["sala", "Sala"], ["cozinha", "Cozinha"], ["quarto", "Quarto"],
 	["banheiro", "Banheiro"], ["teto", "Luzes de teto"], ["externa", "Área externa"], ["piscina", "Piscina"],
 	["lazer", "Lazer"], ["jardim", "Jardim"], ["pets", "Pets"],
-	["bar", "Bar"], ["restaurante", "Restaurante"], ["escola", "Escola"], ["escritorio", "Escritório"], ["garagem", "Garagem"], ["natal", "Natal"],
+	["bar", "Bar"], ["restaurante", "Restaurante"], ["escola", "Escola"], ["escritorio", "Escritório"], ["garagem", "Garagem"], ["comercio", "Lojas e rua"], ["natal", "Natal"],
 ]
 
 ## Pisos: ficam por cima do chão base e podem ser apagados (mesmo esquema de famílias).
@@ -151,6 +151,10 @@ const V_JANELA := [["Preta", "2b2b2e", ""], ["Madeira", "8a5a2b", ""], ["Verde",
 const V_RUSTICA := [["Madeira", "7a5434", ""], ["Mel", "b07a45", ""], ["Madeira escura", "4a2e1c", ""], ["Verde", "3d6b4a", ""],
 	["Vermelha", "7a2b2b", ""], ["Azul", "2e4a6b", ""], ["Branca", "f2efe8", ""]]
 
+## Fachada de loja (porta, vitrine, letreiro): cores de lojinha antiga.
+const V_FACHADA := [["Verde-garrafa", "2f5a44", ""], ["Bordô", "6b2a2e", ""], ["Azul-marinho", "2e3f63", ""], ["Preto", "2b2b2e", ""],
+	["Madeira", "8a5a2b", ""], ["Creme", "e8dcc4", ""], ["Mostarda", "b8862e", ""]]
+
 ## Tudo que vai nas arestas da grade. Portas e janelas têm estilos (ids) e cores (":N").
 const WALLS := {
 	"wall": {"name": "Parede"},
@@ -168,6 +172,10 @@ const WALLS := {
 	"window_tall": {"name": "Porta-janela", "color": "f2efe9", "variants": V_JANELA},
 	"window_slim": {"name": "Janela basculante", "color": "2b2b2e", "variants": V_JANELA},
 	"door_linked": {"name": "Porta conexa", "color": "8a5a2b", "variants": V_PORTA},
+	"door_shop": {"name": "Porta de loja", "color": "2f5a44", "variants": V_FACHADA},
+	"window_shop": {"name": "Vitrine", "color": "2f5a44", "variants": V_FACHADA},
+	"window_small": {"name": "Janela pequena", "color": "f2efe9", "variants": V_JANELA},
+	"window_arched": {"name": "Janela em arco", "color": "f2efe9", "variants": V_JANELA},
 	# aberturas sem porta (contam como porta nas regras: fecham cômodo, juntam lado a lado)
 	"door_opening": {"name": "Passagem"},
 	"door_archway": {"name": "Arco"},
@@ -238,6 +246,12 @@ const V_CARRO := [["Azul", "2e86c1", ""], ["Preto", "2b2b2e", ""], ["Branco", "e
 	["Amarelo", "f1c40f", ""], ["Laranja", "e67e22", ""], ["Roxo", "8e44ad", ""], ["Vinho", "7a2e3a", ""], ["Vermelho", "c0392b", ""]]
 ## Modelos de veículo que passam na rua e ficam nas garagens dos vizinhos.
 const CAR_MODELS := ["carro", "hatch", "suv", "picape", "van", "esportivo", "carro_antigo"]
+const V_TOLDO := [["Verde", "2f6b4a", ""], ["Vermelho", "b23a3a", ""], ["Azul", "2e5a8a", ""], ["Rosa", "d9708a", ""],
+	["Amarelo", "e0b23a", ""], ["Preto", "2b2b2e", ""], ["Terracota", "c06a45", ""], ["Bordô", "7a2e3a", ""]]
+const V_TAMPO := [["Mármore preto", "2b2b2e", ""], ["Madeira", "a8794a", ""], ["Granito", "8d939b", ""], ["Verde", "3d6b4a", ""], ["Azulejo", "4f7ea8", ""]]
+const V_PALHINHA := [["Verde", "3d6b4a", ""], ["Vermelha", "a8473a", ""], ["Preta", "2b2b2e", ""], ["Bege", "c9a574", ""], ["Amarela", "e0b23a", ""]]
+const V_HIDRANTE := [["Amarelo", "e0b23a", ""], ["Verde", "3d6b4a", ""], ["Prata", "9aa3ad", ""], ["Azul", "2e5a8a", ""]]
+const V_FLOREIRA := [["Madeira", "8a6a46", ""], ["Terracota", "b5654a", ""], ["Grafite", "4f5560", ""], ["Branca", "e8e4da", ""]]
 const V_TAPETE := [
 	["Azul", "4f7ea8", ""], ["Verde", "7f9a7a", ""], ["Bege", "d8c8ad", ""], ["Marinho", "2e3f63", ""],
 	["Mostarda", "c98b3b", ""], ["Roxo", "8e44ad", ""], ["Cinza", "8d939b", ""]]
@@ -612,6 +626,48 @@ const OBJECTS := {
 	"canteiro_flores": {"name": "Canteiro de flores", "tag": "FLOR", "size": Vector2i(1, 1), "color": "5f75cb", "cats": ["jardim", "externa"]},
 	"lixeira_praca": {"name": "Lixeira de praça", "tag": "LIXP", "size_q": Vector2i(2, 2), "color": "339c74", "cats": ["jardim", "externa"]},
 	"barril": {"name": "Barril de madeira", "tag": "BRL", "size_q": Vector2i(3, 3), "color": "b3653a", "cats": ["jardim", "externa", "bar"]},
+	# --- kit de lojas e rua (cenário entre prédios) ---
+	"mesa_cafe": {"name": "Mesinha de café", "tag": "MCAF", "size_q": Vector2i(3, 3), "color": "eeeae2", "top": 0.74, "table": true, "variants": V_TAMPO, "cats": ["comercio", "restaurante", "externa"]},
+	"cadeira_cafe": {"name": "Cadeira de café trançada", "tag": "CCAF", "size_q": Vector2i(3, 3), "color": "2e5a8a", "tuck": true, "variants": V_PALHINHA, "cats": ["comercio", "restaurante", "externa"]},
+	"ombrelone": {"name": "Ombrelone de café", "tag": "OMBR", "size_q": Vector2i(2, 2), "color": "2f6b4a", "tuck": true, "variants": V_TOLDO, "cats": ["comercio", "externa", "restaurante"]},
+	"banca_flores": {"name": "Banca de flores", "tag": "BFLO", "size": Vector2i(2, 1), "color": "9a7048", "variants": V_MADEIRA, "cats": ["comercio", "jardim"]},
+	"banca_frutas": {"name": "Banca de frutas", "tag": "BFRU", "size": Vector2i(2, 1), "color": "8a6a46", "variants": V_MADEIRA, "cats": ["comercio"]},
+	"caixotes_feira": {"name": "Caixotes de feira", "tag": "CXFE", "size": Vector2i(1, 1), "color": "b08a5a", "cats": ["comercio", "externa", "cozinha"]},
+	"carrinho_livros": {"name": "Carrinho de livros", "tag": "CLIV", "size_q": Vector2i(4, 2), "color": "6b4a2b", "variants": V_MADEIRA, "cats": ["comercio", "sala"]},
+	"hidrante": {"name": "Hidrante", "tag": "HIDR", "size_q": Vector2i(2, 2), "color": "c0392b", "variants": V_HIDRANTE, "cats": ["comercio", "externa"]},
+	"balizador": {"name": "Balizador de calçada", "tag": "BALI", "size_q": Vector2i(1, 1), "color": "2b2d33", "variants": V_METAL, "cats": ["comercio", "externa"]},
+	"bicicletario": {"name": "Bicicletário", "tag": "BICI", "size": Vector2i(2, 1), "color": "8d939b", "variants": V_METAL, "cats": ["comercio", "externa", "garagem"]},
+	"floreira_calcada": {"name": "Floreira de calçada", "tag": "FLCA2", "size": Vector2i(2, 1), "color": "c9c2b4", "variants": V_FLOREIRA, "cats": ["comercio", "externa", "jardim"]},
+	"oliveira_vaso": {"name": "Oliveira em vaso", "tag": "OLIV", "size": Vector2i(1, 1), "color": "b5654a", "variants": V_FLOREIRA, "cats": ["comercio", "jardim", "externa", "sala"]},
+	"topiaria": {"name": "Topiária em vaso", "tag": "TOPI", "size_q": Vector2i(2, 2), "color": "e8e4da", "variants": V_FLOREIRA, "cats": ["comercio", "jardim", "externa"]},
+	"banca_jornal": {"name": "Banca de jornal", "tag": "BJOR", "size": Vector2i(2, 2), "color": "2f6b4a", "variants": V_TOLDO, "cats": ["comercio", "externa"]},
+	"relogio_rua": {"name": "Relógio de rua", "tag": "RRUA", "size": Vector2i(1, 1), "color": "2b2d33", "variants": V_METAL, "cats": ["comercio", "externa", "jardim"]},
+	"caixa_postal": {"name": "Caixa de correio de rua", "tag": "CPOS", "size_q": Vector2i(2, 2), "color": "e0b23a", "variants": V_HIDRANTE, "cats": ["comercio", "externa"]},
+	"aquecedor_externo": {"name": "Aquecedor de varanda", "tag": "AQUE", "size_q": Vector2i(2, 2), "color": "5a6068", "light": {"part": 0, "range": 4.0, "energy": 0.9, "color": "ff9a4a"}, "variants": V_METAL, "cats": ["comercio", "restaurante", "externa"]},
+	"divisoria_cafe": {"name": "Cerquinha de varanda", "tag": "DCAF", "size": Vector2i(2, 1), "color": "2f6b4a", "variants": V_TOLDO, "cats": ["comercio", "restaurante", "externa"]},
+	"cardapio_pedestal": {"name": "Cardápio de pé", "tag": "CPED", "size_q": Vector2i(2, 2), "color": "6b2a2e", "light": {"part": 0, "range": 2.5, "energy": 0.6}, "variants": V_FACHADA, "cats": ["comercio", "restaurante", "bar"]},
+	"expositor_paes": {"name": "Expositor de pães", "tag": "EPAO", "size": Vector2i(2, 1), "color": "a8794a", "variants": V_MADEIRA, "cats": ["comercio", "restaurante", "cozinha"]},
+	"balcao_loja": {"name": "Balcão de loja", "tag": "BLOJ", "size": Vector2i(2, 1), "color": "6b4a2b", "top": 0.86, "table": true, "variants": V_MADEIRA, "cats": ["comercio", "restaurante", "bar"]},
+	"estante_mercearia": {"name": "Estante de mercearia", "tag": "EMER", "size": Vector2i(2, 1), "color": "a8794a", "variants": V_MADEIRA, "cats": ["comercio", "cozinha"]},
+	"arara_roupas": {"name": "Arara de roupas", "tag": "ARAR", "size": Vector2i(2, 1), "color": "c7ccd2", "cats": ["comercio", "quarto"]},
+	"manequim": {"name": "Manequim", "tag": "MANE", "size_q": Vector2i(2, 2), "color": "c0504d", "variants": V_TECIDO, "cats": ["comercio", "quarto"]},
+	"carrinho_sorvete": {"name": "Carrinho de sorvete", "tag": "CSOR", "size": Vector2i(2, 1), "color": "d9708a", "variants": V_TOLDO, "cats": ["comercio", "externa", "lazer"]},
+	# na parede
+	"toldo": {"name": "Toldo listrado", "tag": "TOLD", "size_q": Vector2i(4, 2), "color": "2f6b4a", "mount": "wall", "walls": ["wall", "high_wall", "janela", "porta"], "y": 1.28, "variants": V_TOLDO, "cats": ["comercio", "externa"]},
+	"toldo_largo": {"name": "Toldo listrado largo", "tag": "TOL2", "size_q": Vector2i(8, 2), "color": "b23a3a", "mount": "wall", "walls": ["wall", "high_wall", "janela", "porta"], "y": 1.28, "variants": V_TOLDO, "cats": ["comercio", "externa"]},
+	"letreiro_toldo": {"name": "Fachada com letreiro e toldo", "tag": "FACH", "size_q": Vector2i(8, 2), "color": "2f6b4a", "mount": "wall", "walls": ["wall", "high_wall", "janela", "porta"], "y": 1.0, "variants": V_TOLDO, "cats": ["comercio"]},
+	"letreiro_loja": {"name": "Letreiro de loja", "tag": "LETR", "size_q": Vector2i(8, 1), "color": "2f5a44", "mount": "wall", "walls": ["wall", "high_wall", "janela", "porta"], "y": 1.2, "light": {"part": 0, "range": 3.5, "energy": 0.8}, "variants": V_FACHADA, "cats": ["comercio", "bar", "restaurante"]},
+	"placa_cafe": {"name": "Placa de café", "tag": "PCAF", "size_q": Vector2i(2, 1), "color": "6b2a2e", "mount": "wall", "y": 1.05, "variants": V_FACHADA, "cats": ["comercio", "restaurante"]},
+	"placa_padaria": {"name": "Placa de padaria", "tag": "PPAD", "size_q": Vector2i(2, 1), "color": "8a5a2b", "mount": "wall", "y": 1.05, "variants": V_FACHADA, "cats": ["comercio", "restaurante"]},
+	"placa_flores": {"name": "Placa de floricultura", "tag": "PFLO", "size_q": Vector2i(2, 1), "color": "2f5a44", "mount": "wall", "y": 1.05, "variants": V_FACHADA, "cats": ["comercio", "jardim"]},
+	"floreira_janela": {"name": "Floreira de janela", "tag": "FJAN", "size_q": Vector2i(4, 1), "color": "e04a4a", "mount": "wall", "walls": ["wall", "high_wall", "janela"], "y": 0.38, "variants": V_FLOR, "cats": ["comercio", "jardim", "externa"]},
+	"lampiao_parede": {"name": "Lampião de parede", "tag": "LAMP", "size_q": Vector2i(2, 1), "color": "2b2d33", "mount": "wall", "y": 1.0, "light": {"part": 0, "range": 4.5, "energy": 1.0, "color": "ffd9a0"}, "variants": V_METAL, "cats": ["comercio", "externa"]},
+	"condensadora": {"name": "Ar-condicionado externo", "tag": "COND", "size_q": Vector2i(3, 2), "color": "eeeae2", "mount": "wall", "y": 0.85, "cats": ["comercio", "externa"]},
+	"sacada_ferro": {"name": "Sacada de ferro", "tag": "SACA", "size_q": Vector2i(4, 2), "color": "2b2d33", "mount": "wall", "walls": ["wall", "high_wall", "janela"], "y": 0.0, "variants": V_METAL, "cats": ["comercio", "externa"]},
+	"cardapio_parede": {"name": "Cardápio de parede", "tag": "CPAR", "size_q": Vector2i(3, 1), "color": "6b4a2b", "mount": "wall", "y": 0.5, "variants": V_MADEIRA, "cats": ["comercio", "restaurante", "bar", "cozinha"]},
+	"relogio_bandeira": {"name": "Relógio de fachada", "tag": "RFAC", "size_q": Vector2i(2, 1), "color": "2b2d33", "mount": "wall", "y": 1.15, "variants": V_METAL, "cats": ["comercio"]},
+	"vaso_pendurado": {"name": "Vaso pendurado", "tag": "VPEN", "size_q": Vector2i(2, 1), "color": "b5654a", "mount": "wall", "y": 0.85, "variants": V_FLOREIRA, "cats": ["comercio", "jardim", "externa"]},
+	"poste_barbearia": {"name": "Poste de barbearia", "tag": "PBAR2", "size_q": Vector2i(1, 1), "color": "c0392b", "mount": "wall", "y": 0.7, "cats": ["comercio"]},
 	# Natal (presentes e enfeites)
 	"arvore_natal": {"name": "Árvore de Natal", "tag": "ARVN", "size": Vector2i(1, 1), "color": "339c74", "cats": ["natal", "sala"]},
 	"presentes": {"name": "Pilha de presentes", "tag": "PRES", "size": Vector2i(1, 1), "color": "d9574a", "cats": ["natal", "sala"]},
@@ -686,6 +742,16 @@ const ITEM_STYLES := {
 	"arco_ruina": ["classico"], "muro_ruina": ["classico"], "lanterna_pedra": ["classico"], "moinho": ["rustico"], "poste_antigo": ["classico"],
 	"barraca_cafe": ["retro"], "rocha": ["rustico"], "tronco": ["rustico"],
 	"barril": ["rustico"],
+	"mesa_cafe": ["classico", "retro"], "cadeira_cafe": ["classico", "retro"], "ombrelone": ["classico"], "banca_flores": ["rustico"],
+	"banca_frutas": ["rustico"], "caixotes_feira": ["rustico"], "carrinho_livros": ["retro"], "hidrante": ["industrial"], "balizador": ["classico"],
+	"bicicletario": ["industrial", "moderno"], "floreira_calcada": ["moderno"], "oliveira_vaso": ["classico", "rustico"], "topiaria": ["classico"],
+	"banca_jornal": ["retro"], "relogio_rua": ["classico"], "caixa_postal": ["retro"], "aquecedor_externo": ["industrial"], "divisoria_cafe": ["classico"],
+	"cardapio_pedestal": ["classico"], "expositor_paes": ["rustico"], "balcao_loja": ["classico", "retro"], "estante_mercearia": ["rustico", "retro"],
+	"arara_roupas": ["industrial"], "manequim": ["retro"], "carrinho_sorvete": ["retro", "infantil"], "toldo": ["classico", "retro"], "toldo_largo": ["classico", "retro"],
+	"letreiro_toldo": ["classico", "retro"], "letreiro_loja": ["classico"], "placa_cafe": ["classico"], "placa_padaria": ["classico"], "placa_flores": ["classico"],
+	"floreira_janela": ["classico", "rustico"], "lampiao_parede": ["classico"], "condensadora": ["moderno"], "sacada_ferro": ["classico"],
+	"cardapio_parede": ["rustico", "retro"], "relogio_bandeira": ["classico"], "vaso_pendurado": ["rustico"], "poste_barbearia": ["retro"],
+	"door_shop": ["classico", "retro"], "window_shop": ["classico", "retro"], "window_small": ["classico", "rustico"], "window_arched": ["classico"],
 	"arvore_natal": ["infantil"],
 	"presentes": ["infantil"],
 	"boneco_neve": ["infantil"],
@@ -1018,7 +1084,7 @@ static func wall_base(id: String) -> String:
 ## janelas viram uma janela comprida e duas portas viram porta dupla. A redonda e a de
 ## celeiro ficam sempre separadas.
 static func wall_links(base: String) -> bool:
-	return (base.begins_with("door") or base.begins_with("window")) and not base in ["window_round", "door_barn"]
+	return (base.begins_with("door") or base.begins_with("window")) and not base in ["window_round", "door_barn", "window_small", "window_arched"]
 
 
 ## Cores de um estilo de porta/janela: [[nome, cor, ""], ...]; a 0 é a padrão.

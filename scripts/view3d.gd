@@ -77,6 +77,8 @@ var _pick_walls: Array = []
 var _pick_objects_ok := false
 var _pick_walls_ok := false
 var _opaque: Array = [] # [Transform3D, Color]
+var _labels: Array = [] # [Transform3D, texto, cor]: letreiros das lojas dos cenários
+var _tex: Dictionary = {} # "tex:família:escala:força" -> caixas com a cor nos vértices e o desenho da textura por cima (cenários)
 var _soft: Array = []   # caixas de móvel: iguais, com as quinas arredondadas
 var _sway: Array = []   # plantas do entorno dos cenários (malha própria): balançam com o vento
 var _glass: Array = []
@@ -85,6 +87,8 @@ var _dirty := false
 var _scen_geo: Node3D # cenário em volta: feito uma vez só (não muda quando a casa muda)
 var _scen_id := ""   # de que cenário (Scenarios) é o _scen_geo
 var _live: Array = [] # [kind, nó] dos elementos vivos do cenário (vagalumes só à noite...)
+var _scen_cut: Array = [] # [nó, direção do lote até ele]: andares de cima dos prédios vizinhos (somem com a câmera do lado)
+var _cut_pending: Array = [] # montados em _build_scenario, viram nós no rebuild
 var _cursor_geo: Node3D # prévias da ferramenta (cursor, parede, retângulo, móvel fantasma)
 var _meshes: Array = [] # malhas prontas que sobem com a casa (telhados)
 var _pick_roofs: Array = [] # triângulos de cada telhado, para a mira do mouse
@@ -573,6 +577,12 @@ func _process(dt: float) -> void:
 	for l in _live: # revoada: os pássaros dão voltas devagar
 		if l[0] == "aves":
 			(l[1] as Node3D).rotate_y(l[1].get_meta("speed") * dt)
+		elif l[0] == "varal":
+			_swing_clothes(l[1])
+		elif l[0] == "pombos":
+			_peck(l[1], dt)
+	if not _scen_cut.is_empty():
+		_update_cut_scenery()
 	if _falling != null:
 		_place_falling()
 	_lamp_timer -= dt
@@ -615,6 +625,8 @@ func rebuild() -> void:
 	if surroundings and _scen_geo == null:
 		_scen_id = data.scenario
 		_live.clear()
+		_scen_cut.clear()
+		_cut_pending.clear()
 		_smoke.clear() # chaminés do bairro anterior não podem soltar fumaça no cenário
 		_build_surroundings()
 		if season != "verao":
@@ -623,10 +635,52 @@ func rebuild() -> void:
 		_scen_geo = Node3D.new()
 		add_child(_scen_geo)
 		_scen_geo.add_child(_make_multimesh(_opaque, "opaque"))
+		for tk in _tex:
+			_scen_geo.add_child(_make_multimesh(_tex[tk], tk))
+		if not _glass.is_empty(): # vidro das vitrines
+			_scen_geo.add_child(_make_multimesh(_glass, "glass"))
+		for lb in _labels: # letreiros escritos
+			var l3 := Label3D.new()
+			l3.text = lb[1]
+			l3.font = preload("res://fonts/Fredoka.ttf")
+			l3.font_size = 64
+			l3.pixel_size = 0.006
+			l3.modulate = lb[2]
+			l3.outline_size = 0
+			l3.double_sided = false
+			l3.transform = lb[0]
+			_scen_geo.add_child(l3)
+		_labels.clear()
 		_scen_geo.add_child(_make_multimesh(_soft, "soft"))
 		if not _sway.is_empty():
 			_scen_geo.add_child(_make_multimesh(_sway, "sway"))
 		_scen_geo.add_child(_make_multimesh(_glow, "glow"))
+		for cg in _cut_pending:
+			var cut_node := Node3D.new()
+			var body := _make_multimesh(cg["opaque"], "opaque")
+			var ghost := StandardMaterial3D.new() # material próprio: o alfa muda com a câmera
+			ghost.vertex_color_use_as_albedo = true
+			ghost.roughness = 0.9
+			ghost.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+			for ch in body.get_children():
+				(ch as GeometryInstance3D).material_override = ghost
+			cut_node.add_child(body)
+			var ghosts: Array = [ghost]
+			for tk in cg["tex"]:
+				if cg["tex"][tk].is_empty():
+					continue
+				var tm := _make_multimesh(cg["tex"][tk], tk)
+				var gm := _tex_material(tk, true)
+				for ch in tm.get_children():
+					(ch as GeometryInstance3D).material_override = gm
+				cut_node.add_child(tm)
+				ghosts.append(gm)
+			var lit := _make_multimesh(cg["glow"], "glow")
+			cut_node.add_child(lit)
+			_scen_geo.add_child(cut_node)
+			_scen_cut.append([cut_node, cg["n"], ghosts, lit, cg["rect"]])
+		_cut_pending.clear()
 		if not _water.is_empty():
 			_scen_geo.add_child(_make_multimesh(_water, "water"))
 		for sp in _smoke:
@@ -711,7 +765,7 @@ func rebuild() -> void:
 
 
 func _clear_lists() -> void:
-	for list in [_opaque, _soft, _sway, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes, _glow_tint]:
+	for list in [_opaque, _soft, _sway, _glass, _glow, _surf, _tris, _slopes, _lamps, _water, _water_glass, _fixed, _meshes, _glow_tint, _tex]:
 		list.clear()
 
 
@@ -1133,7 +1187,7 @@ func _make_multimesh(items: Array, kind: String) -> Node3D:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.mesh = _soft_box() if kind == "soft" else _unit_box()
+		mm.mesh = _soft_box() if kind == "soft" else (_ball_mesh() if kind == "ball" else _unit_box())
 		mm.instance_count = list.size()
 		for i in list.size():
 			mm.set_instance_transform(i, list[i][0])
@@ -1302,6 +1356,19 @@ func _material(kind: String) -> Material:
 	if kind.begins_with("paint/"):
 		_mats[kind] = SurfaceTex.wall_material(kind.substr(6))
 		return _mats[kind]
+	if kind.begins_with("tex:"):
+		_mats[kind] = _tex_material(kind, false)
+		return _mats[kind]
+	if kind == "beam": # luz do farol no chão: mancha somada, que só aparece de noite
+		var bm := StandardMaterial3D.new()
+		bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bm.vertex_color_use_as_albedo = true
+		bm.albedo_color = Color(1, 1, 1, 0.0)
+		bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_mats[kind] = bm
+		return bm
 	if kind == "water" or kind == "water_glass":
 		var sm := ShaderMaterial.new()
 		sm.shader = _water_shader(kind == "water_glass")
@@ -1887,7 +1954,16 @@ func _opening(e: Vector3i, raw_id: String, o: Vector3, ax: Vector3, horiz: bool,
 	if id.begins_with("door"):
 		var dh := DOOR_H
 		var lintel := WALL_H - dh
-		_wbox(e, o + ax * length / 2.0 + Vector3.UP * (dh + lintel / 2.0), _sz(horiz, length, lintel, t))
+		if id == "door_shop" and lintel > 0.2: # porta de loja: bandeira de vidro em cima, no lugar da verga
+			var tc := o + ax * length / 2.0 + Vector3.UP * (dh + lintel / 2.0)
+			_wbox(e, o + ax * length / 2.0 + Vector3.UP * (WALL_H - 0.04), _sz(horiz, length, 0.08, t))
+			_box(tc + Vector3.UP * 0.0, _sz(horiz, length - t, lintel - 0.08, 0.03), GLASS_COL, true)
+			_box(o + ax * length / 2.0 + Vector3.UP * (dh + 0.03), _sz(horiz, length - t, 0.06, t + 0.04), col)
+			_box(o + ax * length / 2.0 + Vector3.UP * (WALL_H - 0.1), _sz(horiz, length - t, 0.05, t + 0.02), col)
+			for a in [t / 2.0 + 0.03, length - t / 2.0 - 0.03]:
+				_box(o + ax * a + Vector3.UP * (dh + lintel / 2.0 - 0.02), _sz(horiz, 0.06, lintel - 0.06, t + 0.02), col)
+		else:
+			_wbox(e, o + ax * length / 2.0 + Vector3.UP * (dh + lintel / 2.0), _sz(horiz, length, lintel, t))
 		if id == "door_archway": # arco sem porta: curva maior, em 4 degraus de cada lado
 			for k in 4:
 				var stp := 0.06 + k * 0.07
@@ -1954,6 +2030,20 @@ func _opening(e: Vector3i, raw_id: String, o: Vector3, ax: Vector3, horiz: bool,
 						_box(latch, thin.call(0.07, 0.16, 0.012), Color("2b2b2e"))
 						_box(latch + Vector3.UP * -0.11 + face * s * 0.02, thin.call(0.025, 0.08, 0.025), Color("2b2b2e"))
 					continue
+				"door_shop": # de loja: moldura grossa colorida, vidro grande, almofada embaixo, puxador de latão e plaquinha
+					var fs := Vector3(0.06, dh, 0.1) if horiz else Vector3(0.1, dh, 0.06)
+					var across := func(h2: float) -> Vector3:
+						return Vector3(0.06, h2, leaf_len) if horiz else Vector3(leaf_len, h2, 0.06)
+					_box(base - leaf_dir * (leaf_len / 2.0 - 0.05), fs, col)
+					_box(base + leaf_dir * (leaf_len / 2.0 - 0.05), fs, col)
+					_box(base + Vector3.UP * (dh / 2.0 - 0.05), across.call(0.1), col)
+					_box(base + Vector3.UP * (-dh / 2.0 + 0.17), across.call(0.34), col)
+					_box(base + Vector3.UP * (-dh / 2.0 + 0.17), Vector3(0.07, 0.24, leaf_len - 0.2) if horiz else Vector3(leaf_len - 0.2, 0.24, 0.07), col.darkened(0.18))
+					_box(base + Vector3.UP * 0.12, Vector3(0.02, dh - 0.44, leaf_len - 0.12) if horiz else Vector3(leaf_len - 0.12, dh - 0.44, 0.02), GLASS_COL, true)
+					for s in [-1.0, 1.0]:
+						_box(base + leaf_dir * (leaf_len / 2.0 - 0.15) + face * s * 0.055, Vector3(0.025, 0.42, 0.025), Color("d4b24a"))
+						_box(base + Vector3.UP * 0.32 + face * s * 0.02, Vector3(0.008, 0.1, 0.2) if horiz else Vector3(0.2, 0.1, 0.008), Color("f4ecd8"))
+					continue
 				"door_modern": # lisa, com puxador comprido de metal
 					_box(base, sz, col)
 					for s in [-1.0, 1.0]:
@@ -1986,6 +2076,23 @@ func _opening(e: Vector3i, raw_id: String, o: Vector3, ax: Vector3, horiz: bool,
 				_box(ctr + Vector3.UP * s * r, _sz(horiz, r * 1.2, 0.05, 0.09), col)
 				_box(ctr + ax * s * r, _sz(horiz, 0.05, r * 1.2, 0.09), col)
 			return
+		if id == "window_small": # janelinha quadrada no meio da parede, com peitoril e cruzeta
+			var gw := minf(0.46, length - t - 0.1)
+			var ctr := o + ax * length / 2.0 + mid
+			var side_w := (length - t - gw) / 2.0
+			for s in [-1.0, 1.0]:
+				_wbox(e, ctr + ax * s * (gw / 2.0 + side_w / 2.0), _sz(horiz, side_w + 0.01, wh, t))
+			_box(ctr, _sz(horiz, gw, wh, 0.03), GLASS_COL, true)
+			for s in [-1.0, 1.0]:
+				_box(ctr + ax * s * (gw / 2.0 - 0.02), _sz(horiz, 0.04, wh, 0.09), col)
+				_box(ctr + Vector3.UP * s * (wh / 2.0 - 0.02), _sz(horiz, gw, 0.04, 0.09), col)
+			_box(ctr, _sz(horiz, 0.025, wh, 0.06), col)
+			_box(ctr, _sz(horiz, gw, 0.025, 0.06), col)
+			_box(ctr - Vector3.UP * (wh / 2.0 + 0.02), _sz(horiz, gw + 0.12, 0.04, t + 0.1), Color("e8e4da"))
+			return
+		if id == "window_shop": # vitrine: rodapé almofadado na cor da fachada, peitoril e bandeira em cima
+			_box(o + ax * length / 2.0 + Vector3.UP * sill / 2.0, _sz(horiz, length - t, sill, t + 0.05), col)
+			_box(o + ax * length / 2.0 + Vector3.UP * (sill + 0.015), _sz(horiz, length - t + 0.02, 0.03, t + 0.12), col.lightened(0.12))
 		_box(o + ax * length / 2.0 + mid, _sz(horiz, length - t, wh, 0.03), GLASS_COL, true)
 		# moldura, divisórias e o que cada estilo tem a mais
 		_box(o + ax * length / 2.0 + Vector3.UP * (sill + 0.02), _sz(horiz, length - t, 0.04, 0.09), col)
@@ -2000,6 +2107,9 @@ func _opening(e: Vector3i, raw_id: String, o: Vector3, ax: Vector3, horiz: bool,
 				rows = 2
 			"window_slim":
 				rows = 1
+			"window_shop":
+				rows = 1
+				_box(o + ax * length / 2.0 + Vector3.UP * (top - 0.26), _sz(horiz, length - t, 0.05, 0.1), col) # travessa da bandeira
 			_:
 				rows = 2
 		for k in range(1, rows):
@@ -2016,6 +2126,13 @@ func _opening(e: Vector3i, raw_id: String, o: Vector3, ax: Vector3, horiz: bool,
 					_box(c2, _sz(horiz, 0.36, wh + 0.04, 0.03), col)
 					for j in 5:
 						_box(c2 + Vector3.UP * (-wh / 2.0 + wh * (j + 0.5) / 5.0) + perp * side * 0.018, _sz(horiz, 0.32, 0.02, 0.01), col.darkened(0.2))
+		if id == "window_arched": # cantos do alto em degraus, fechando um arco, e a pedra-chave
+			for k in 3:
+				var stp := 0.1 + k * 0.07
+				for s2 in [0.0, 1.0]:
+					var x := t / 2.0 + stp / 2.0 if s2 == 0.0 else length - t / 2.0 - stp / 2.0
+					_wbox(e, o + ax * x + Vector3.UP * (top - 0.045 - k * 0.07), _sz(horiz, stp, 0.09, t))
+			_box(o + ax * length / 2.0 + Vector3.UP * (top + 0.02), _sz(horiz, 0.1, 0.1, t + 0.04), Color("e8e4da"))
 		if id == "window_tall": # guarda-corpo baixo dos dois lados (porta-janela)
 			for side in [-1.0, 1.0]:
 				_box(o + ax * length / 2.0 + Vector3.UP * 0.55 + perp * side * (t / 2.0 + 0.05), _sz(horiz, length - t, 0.03, 0.03), col.darkened(0.3))
@@ -2160,8 +2277,8 @@ func _opening_trims(e: Vector3i, id: String, n: int, o: Vector3, ax: Vector3, ho
 
 ## De que altura até que altura vai o vão da janela (já com o ajuste de 9/0).
 func _window_span(id: String, woff: float) -> Array:
-	var sill: float = {"window_tall": 0.12, "window_slim": 1.0}.get(id, SILL_H)
-	var top: float = {"window_tall": 1.35, "window_slim": 1.35}.get(id, WIN_TOP)
+	var sill: float = {"window_tall": 0.12, "window_slim": 1.0, "window_shop": 0.16, "window_small": 0.72}.get(id, SILL_H)
+	var top: float = {"window_tall": 1.35, "window_slim": 1.35, "window_shop": 1.42, "window_small": 1.18}.get(id, WIN_TOP)
 	return [maxf(0.04, sill + woff), minf(WALL_H - 0.06, top + woff)]
 
 
@@ -2477,6 +2594,9 @@ func _apply_weather(day: float) -> void:
 	if sl.has("fog") and not thick: # névoa de distância na cor do cenário (pêssego no outono)
 		env.fog_light_color = env.background_color.lerp(Color(sl["fog"]), 0.55 * day) # meio céu, meio pêssego
 		env.ambient_light_color = env.ambient_light_color.lerp(Color(sl["fog"]), day * 0.2)
+	if sl.has("shadow") and not thick: # sombras azuladas: contraste de tarde de sol
+		env.ambient_light_color = env.ambient_light_color.lerp(Color(sl["shadow"]), day * 0.55)
+		light.light_energy *= 1.0 + 0.12 * day
 	env.fog_sky_affect = 0.2 if sl.has("fog") and not thick else 1.0 # céu fica azul; só a terra some no pêssego
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.0
@@ -2662,13 +2782,20 @@ func _build_scenario(g: Dictionary) -> void:
 	_box(Vector3(hx + hw / 2.0, -0.55, hz + hd + big / 4.0), Vector3(hw, 1.0, big / 2.0), gc)
 	for pt in g["patches"]:
 		var sz: Vector2 = pt["size"]
-		_opaque.append([Transform3D(Basis(Vector3.UP, pt["yaw"]) * Basis.from_scale(Vector3(sz.x, 0.1, sz.y)), Vector3(pt["pos"].x, pt["y"], pt["pos"].y)), pt["color"]])
+		var item := [Transform3D(Basis(Vector3.UP, pt["yaw"]) * Basis.from_scale(Vector3(sz.x, 0.1, sz.y)), Vector3(pt["pos"].x, pt["y"], pt["pos"].y)), pt["color"]]
+		if pt.has("tex"): # chão com desenho (paralelepípedo, pedra portuguesa, cimento...)
+			_tex_list("tex:" + pt["tex"]).append(item)
+		else:
+			_opaque.append(item)
 	for w in g["water"]:
 		var sz: Vector2 = w["size"]
 		_water.append([Transform3D(Basis(Vector3.UP, w["yaw"]) * Basis.from_scale(Vector3(sz.x, 0.06, sz.y)), Vector3(w["pos"].x, w["y"], w["pos"].y)), w["color"]])
 	for d in g["decor"]:
 		var y: float = d["y"] if d.get("abs", false) else d["y"] + ScenarioScenery.height_at(g, d["pos"])
 		var swaying: bool = d["type"] in SWAY_TYPES and not d.get("abs", false) # as das serras estão longe demais
+		if d.has("color"): # carro do cenário: cor de cenário, retrovisores, lanternas e farol
+			_scen_car(d, Vector3(d["pos"].x, y, d["pos"].y))
+			continue
 		var mark := _opaque.size()
 		_decor(d["type"], Vector3(d["pos"].x, y, d["pos"].y), d["yaw"], d["scale"], d.get("tilt", Vector2.ZERO))
 		if swaying: # peças com malha própria vão para o grupo que balança (com o pé da planta)
@@ -2684,6 +2811,36 @@ func _build_scenario(g: Dictionary) -> void:
 		var at: Vector3 = w["pos"]
 		_glow.append([Transform3D(Basis(Vector3.UP, w["yaw"]) * Basis.from_scale(w["size"]), at), Color("2b3a4a")])
 		_lamps.append([w["light"], Color("ffc070"), 4.5, 0.9])
+	for lp in g["lamps"]:
+		_lamps.append([lp + Vector3(0.0, ScenarioScenery.height_at(g, Vector2(lp.x, lp.z)), 0.0), Color("ffd9a0"), 7.0, 1.3])
+	for w in g["walls"]:
+		_scen_wall(w)
+	for pr in g["props"]:
+		_scen_prop(pr)
+	# prédios. Os vizinhos colados no lote ("cut") têm os andares de cima à parte, que ficam
+	# translúcidos aos poucos quando a câmera vai para o lado deles (não tampam o terreno)
+	for t in g["towers"]:
+		var cut: Vector2 = t["cut"]
+		var r: Rect2 = t["rect"]
+		var top: float = t["floors"] * t["fh"] + (3.5 if t["roof"] == "tile" else 1.0)
+		if cut == Vector2.ZERO:
+			_tower_lifted(t)
+			continue
+		_tower(t, 0, 1)
+		var mo := _opaque.size()
+		var mg := _glow.size()
+		var mt := {}
+		for tk in _tex:
+			mt[tk] = _tex[tk].size()
+		_tower(t, 1, t["floors"])
+		var tex_part := {}
+		for tk in _tex:
+			var from: int = mt.get(tk, 0)
+			tex_part[tk] = _tex[tk].slice(from)
+			_tex[tk].resize(from)
+		_cut_pending.append({"n": cut, "rect": r, "top": top, "opaque": _opaque.slice(mo), "glow": _glow.slice(mg), "tex": tex_part})
+		_opaque.resize(mo)
+		_glow.resize(mg)
 
 
 ## Manchas no chão dos cenários (folhas caídas, musgo, terra batida e folhinhas soltas): polígonos
@@ -2743,6 +2900,10 @@ func _live_fx(l: Dictionary) -> Node3D:
 	var kind: String = l["kind"]
 	if kind == "aves":
 		return _circling_birds(l)
+	if kind == "varal":
+		return _clothesline(l)
+	if kind == "pombos":
+		return _pigeons(l)
 	var cfg: Dictionary = {
 		"folhas": {"n": 46, "life": 9.0, "size": Vector2(0.17, 0.22), "grav": -0.35, "vel": 0.5, "cols": ["d98a32", "c65a2e", "dcae3c", "a8592d"], "glow": false, "alpha": false},
 		"petalas": {"n": 70, "life": 8.0, "size": Vector2(0.12, 0.09), "grav": -0.25, "vel": 0.6, "cols": ["f8bbd0", "f4a6c0", "ffffff"], "glow": false, "alpha": false},
@@ -3753,6 +3914,8 @@ func set_time(h: float) -> void:
 		if k == "glow" or k.begins_with("glow:"):
 			var f := float(k.get_slice(":", 2)) if ":" in k else 1.0
 			(_mats[k] as StandardMaterial3D).emission_energy_multiplier = lamp_level * 1.3 * f
+		if k == "beam":
+			(_mats[k] as StandardMaterial3D).albedo_color = Color(1, 1, 1, lamp_level)
 	if _cloud_mat != null: # nuvens: brancas de dia, rosadas no pôr do sol, cinza-azuladas à noite
 		_cloud_mat.albedo_color = Color(0.2, 0.23, 0.32).lerp(Color.WHITE, day).lerp(Color(1.0, 0.72, 0.62), low * 0.6)
 		_cloud_mat.emission = _cloud_mat.albedo_color
@@ -3764,8 +3927,10 @@ func set_time(h: float) -> void:
 			l[1].visible = lamp_level > 0.3
 		elif l[0] == "aves": # de noite (ou com os pássaros desligados) somem
 			l[1].visible = lamp_level < 0.5 and show_birds
-		elif l[0] == "borboletas":
+		elif l[0] == "borboletas" or l[0] == "pombos":
 			l[1].visible = lamp_level < 0.5
+		elif l[0] == "varal" and l[1].has_meta("bulb"): # lampadinhas acendem quando escurece
+			(l[1].get_meta("bulb") as StandardMaterial3D).emission_energy_multiplier = 0.2 + lamp_level * 2.5
 
 
 ## Acende as lâmpadas mais perto do centro da câmera (as da casa têm preferência sobre os postes).
@@ -3854,7 +4019,7 @@ func _build_clouds() -> void:
 	for i in 34:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = _unit_box()
+		mm.mesh = _cloud_puff()
 		var n := rng.randi_range(4, 8)
 		mm.instance_count = n * 2
 		var s := rng.randf_range(0.8, 1.6)
@@ -4057,3 +4222,924 @@ func _add_person(root: Node3D, parts: Array) -> void:
 		mi.material_override = mat
 		pivot.add_child(mi)
 		root.add_child(pivot)
+
+
+# ---------- Cidade dos cenários (prédios, muros, varal) ----------
+
+## Número de 0 a 1 sempre igual para a mesma combinação (janela acesa, persiana fechada...).
+static func _hrand(seed: int, a: int, b: int, c: int) -> float:
+	return float(hash([seed, a, b, c]) % 10007) / 10007.0
+
+
+## Posição local (x ao longo da face) de um ponto a `a` tiles do canto do retângulo, na face `side`.
+static func _face_x(side: int, a: float, L: float) -> float:
+	return a - L / 2.0 if side == 0 or side == 3 else L / 2.0 - a
+
+
+const SHOP_COLORS := {"padaria": "c0504d", "cafe": "3d6b4a", "flores": "d0708a", "quitanda": "e08a2e", "livraria": "2e5a8a", "barbearia": "a83232"}
+
+
+## Um prédio da cidade (ScenarioScenery.tower), dos andares f0 até f1 (o telhado vem com o último).
+func _tower(t: Dictionary, f0: int, f1: int) -> void:
+	var r: Rect2 = t["rect"]
+	var fh: float = t["fh"]
+	var floors: int = t["floors"]
+	var wall: Color = t["wall"]
+	var trim: Color = t["trim"]
+	var seed: int = t["seed"]
+	var lod: int = t["lod"]
+	var c := r.get_center()
+	var y0 := f0 * fh
+	var y1 := f1 * fh
+	var plaster := _tex_list(PLASTER)
+	plaster.append([Transform3D(Basis.from_scale(Vector3(r.size.x, y1 - y0, r.size.y)), Vector3(c.x, (y0 + y1) / 2.0, c.y)), wall])
+	if f0 == 0:
+		plaster.append([Transform3D(Basis.from_scale(Vector3(r.size.x + 0.08, 0.6, r.size.y + 0.08)), Vector3(c.x, 0.3, c.y)), wall.darkened(0.22)])
+		if floors > 1: # friso entre o térreo e o primeiro andar (só a volta: com os de cima escondidos, não vira tampa)
+			for e in [-1, 1]:
+				_box(Vector3(c.x, fh, c.y + e * r.size.y / 2.0), Vector3(r.size.x + 0.1, 0.16, 0.1), trim)
+				_box(Vector3(c.x + e * r.size.x / 2.0, fh, c.y), Vector3(0.1, 0.16, r.size.y + 0.1), trim)
+	for side in 4:
+		var n: Vector2 = [Vector2(0, 1), Vector2(0, -1), Vector2(1, 0), Vector2(-1, 0)][side]
+		var fc := c + n * (r.size / 2.0)
+		var L: float = r.size.x if side < 2 else r.size.y
+		var xf := Transform3D(Basis(Vector3.UP, atan2(n.x, n.y)), Vector3(fc.x, 0.0, fc.y))
+		if t["win"][side]:
+			var cols := maxi(1, int(L / 2.6))
+			for f in range(f0, f1):
+				if f == 0 and side == t["front"]:
+					_storefront(xf, L, t)
+					continue
+				for i in cols:
+					_city_window(xf, -L / 2.0 + (i + 0.5) * L / cols, f, t, side, i)
+			continue
+		if lod > 0 or t.get("plain", false):
+			continue
+		# empena: janelinhas soltas, cano de descida, manchas de umidade e hera subindo
+		for sw in t["small"]:
+			if sw[0] == side and sw[1] >= f0 and sw[1] < f1:
+				var lx := _face_x(side, sw[2], L)
+				var y: float = sw[1] * fh + 1.7
+				_lb(xf, lx, y, 0.03, 0.85, 0.95, 0.06, trim)
+				_lb(xf, lx, y, 0.05, 0.65, 0.75, 0.05, Color("8fb3c8"), _hrand(seed, side, sw[1], 7) < 0.6)
+				_lb(xf, lx, y - 0.52, 0.09, 0.95, 0.07, 0.18, trim)
+				_lb(xf, lx - 0.18, y - 0.4, 0.2, 0.22, 0.2, 0.22, Color("b5653f")) # vasinho no parapeito
+				_lb(xf, lx - 0.18, y - 0.22, 0.2, 0.32, 0.22, 0.3, Color("5f9a4a"))
+		_lb(xf, L / 2.0 - 0.45, (y0 + y1) / 2.0, 0.08, 0.12, y1 - y0, 0.12, Color("8a8780"))
+		for sw in t["small"]: # escorrido de chuva embaixo das janelinhas
+			if sw[0] == side and sw[1] >= f0 and sw[1] < f1:
+				var lx := _face_x(side, sw[2], L)
+				var y: float = sw[1] * fh + 1.7
+				for q in 3:
+					_lb(xf, lx - 0.25 + q * 0.25, y - 0.9 - q * 0.15, 0.011, 0.14, 0.7 + q * 0.3, 0.02, wall.darkened(0.04))
+		for iv in t["ivy"]: # hera: ramos que sobem e folhas soltas, viradas para todo lado
+			if iv[0] != side:
+				continue
+			var a0: float = iv[1]
+			var a1: float = iv[2]
+			var top := 5.5
+			for k in int((a1 - a0) * 1.6) + 2: # ramos
+				var u := (k + 0.5) / (int((a1 - a0) * 1.6) + 2)
+				var rh := top * (1.0 - absf(u - 0.5) * 0.9) * (0.6 + 0.4 * _hrand(seed, side, k, 16))
+				var lx := _face_x(side, lerpf(a0, a1, u), L)
+				var yy := 0.0
+				while yy < rh:
+					var seg := 0.5
+					if yy + seg / 2.0 >= y0 and yy + seg / 2.0 < y1:
+						var bend := sin(yy * 1.7 + k) * 0.12
+						var sxf := xf * Transform3D(Basis(Vector3.BACK, bend), Vector3(lx + sin(yy * 0.9 + k * 2.0) * 0.25, yy + seg / 2.0, 0.04))
+						_opaque.append([sxf * Transform3D(Basis.from_scale(Vector3(0.035, seg + 0.04, 0.03)), Vector3.ZERO), Color("5a5a32")])
+					yy += seg
+			for k in int((a1 - a0) * 70.0): # folhas
+				var u := _hrand(seed, side, k, 11)
+				var hy := pow(_hrand(seed, side, k, 12), 1.4) * top * (1.0 - absf(u - 0.5) * 0.9)
+				if hy < y0 or hy >= y1:
+					continue
+				var sz := 0.13 + _hrand(seed, side, k, 13) * 0.12
+				var g := Color("3f6f30").lerp(Color("86ad55"), _hrand(seed, side, k, 14))
+				var spin := _hrand(seed, side, k, 15) * TAU
+				var lean := 0.25 + _hrand(seed, side, k, 17) * 0.6 # a folha se solta da parede
+				var lxf := xf * Transform3D(Basis(Vector3.BACK, spin) * Basis(Vector3.RIGHT, -lean), Vector3(_face_x(side, lerpf(a0, a1, u), L), hy, 0.05 + _hrand(seed, side, k, 18) * 0.1))
+				_opaque.append([lxf * Transform3D(Basis.from_scale(Vector3(sz, sz * 1.15, 0.02)), Vector3.ZERO), g])
+		if t["cut"] != Vector2.ZERO or t["small"].size() > 0: # empena do lado do lote: a vida pendurada na parede
+			_wall_life(xf, t, side, L, f0, f1)
+	if f1 < floors:
+		return
+	# cornija e telhado
+	_box(Vector3(c.x, y1 + 0.12, c.y), Vector3(r.size.x + 0.3, 0.24, r.size.y + 0.3), trim)
+	if t.has("chimney"): # chaminé do forno (padaria, café): a fumaça sai de ScenarioScenery
+		var ch: Dictionary = t["chimney"]
+		var cp: Vector2 = ch["pos"]
+		var ctop: float = ch["top"]
+		_box(Vector3(cp.x, (y1 + ctop) / 2.0, cp.y), Vector3(0.7, ctop - y1, 0.7), Color("a85a44"))
+		_box(Vector3(cp.x, ctop + 0.06, cp.y), Vector3(0.85, 0.12, 0.85), Color("8a4a38"))
+	if t["roof"] == "tile":
+		var mark := _opaque.size()
+		_roof(Transform3D(Basis(), Vector3(c.x, 0.0, c.y)), r.size.x, r.size.y, y1 + 0.24, 24.0, t["front"] >= 2, t["roof_col"], wall)
+		_tex_list(TILES).append_array(_opaque.slice(mark, mark + 2)) # as duas águas com desenho de telha
+		_opaque.remove_at(mark) # tira do lugar (outras listas guardam este mesmo array)
+		_opaque.remove_at(mark)
+		return
+	for e in [-1, 1]: # platibanda
+		_box(Vector3(c.x, y1 + 0.55, c.y + e * (r.size.y / 2.0 - 0.1)), Vector3(r.size.x, 0.7, 0.2), wall)
+		_box(Vector3(c.x + e * (r.size.x / 2.0 - 0.1), y1 + 0.55, c.y), Vector3(0.2, 0.7, r.size.y), wall)
+	_tex_list(SLAB).append([Transform3D(Basis.from_scale(Vector3(r.size.x - 0.3, 0.05, r.size.y - 0.3)), Vector3(c.x, y1 + 0.26, c.y)), Color("a39d92")])
+	if lod == 0 and not t.get("plain", false):
+		_roof_clutter(t, c, r, y1 + 0.29)
+
+
+## Laje vista de cima: caixa d'água, antena, chaminé, claraboia, placas solares, varalzinho,
+## vasos e condensadoras, cada um num lugar livre (grade de 2,4 tiles, sorteada pela semente).
+func _roof_clutter(t: Dictionary, c: Vector2, r: Rect2, y: float) -> void:
+	var seed: int = t["seed"]
+	var cells: Array = []
+	var nx := int((r.size.x - 1.2) / 2.4)
+	var nz := int((r.size.y - 1.2) / 2.4)
+	for i in nx:
+		for j in nz:
+			cells.append(Vector2(r.position.x + 0.6 + (i + 0.5) * (r.size.x - 1.2) / nx, r.position.y + 0.6 + (j + 0.5) * (r.size.y - 1.2) / nz))
+	cells.sort_custom(func(a, b): return _hrand(seed, int(a.x * 10.0), int(a.y * 10.0), 1) < _hrand(seed, int(b.x * 10.0), int(b.y * 10.0), 1))
+	var kinds := ["caixa", "solar", "chamine", "vasos", "claraboia", "condensadora", "varal", "antena", "vasos", "solar"]
+	var start := int(_hrand(seed, 2, 2, 2) * kinds.size())
+	var count := mini(cells.size(), 2 + int(_hrand(seed, 3, 3, 3) * 4.0))
+	for k in count:
+		var p: Vector2 = cells[k]
+		match kinds[(start + k) % kinds.size()]:
+			"caixa":
+				_box(Vector3(p.x, y + 0.75, p.y), Vector3(1.5, 1.4, 1.5), Color("dfe3e2"))
+				_box(Vector3(p.x, y + 1.5, p.y), Vector3(1.6, 0.12, 1.6), Color("c4c9c8"))
+				for e in [-1, 1]:
+					_box(Vector3(p.x + e * 0.6, y + 0.02, p.y), Vector3(0.15, 0.1, 1.5), Color("8a8780"))
+			"solar": # duas placas inclinadas para o sol
+				for e in [-1, 1]:
+					var sxf := Transform3D(Basis(Vector3.RIGHT, -0.45), Vector3(p.x + e * 0.55, y + 0.45, p.y))
+					_opaque.append([sxf * Transform3D(Basis.from_scale(Vector3(1.0, 0.06, 1.6)), Vector3.ZERO), Color("2c3e5c")])
+					_opaque.append([sxf * Transform3D(Basis.from_scale(Vector3(1.04, 0.04, 1.64)), Vector3(0, -0.03, 0)), Color("c9ccd0")])
+				_box(Vector3(p.x, y + 0.2, p.y + 0.5), Vector3(2.0, 0.4, 0.08), Color("9a9a9a"))
+			"chamine":
+				_box(Vector3(p.x, y + 0.7, p.y), Vector3(0.6, 1.4, 0.6), Color("a85a44"))
+				_box(Vector3(p.x, y + 1.45, p.y), Vector3(0.75, 0.12, 0.75), Color("8a4a38"))
+			"vasos": # vasinhos e um banquinho: alguém cuida dessa laje
+				for k2 in 4:
+					var q := p + Vector2(-0.9 + k2 * 0.6, (_hrand(seed, k2, k, 5) - 0.5) * 0.6)
+					var hgt := 0.25 + _hrand(seed, k2, k, 6) * 0.2
+					_box(Vector3(q.x, y + hgt / 2.0, q.y), Vector3(0.32, hgt, 0.32), Color("b5653f"))
+					_box(Vector3(q.x, y + hgt + 0.2, q.y), Vector3(0.45, 0.4, 0.45), Color("5f9a4a").lerp(Color("88b85a"), _hrand(seed, k2, k, 7)))
+				_box(Vector3(p.x + 0.3, y + 0.22, p.y + 0.8), Vector3(0.9, 0.08, 0.35), Color("8a6a48"))
+			"claraboia":
+				_box(Vector3(p.x, y + 0.2, p.y), Vector3(1.4, 0.4, 1.0), Color("d8d2c4"))
+				_box(Vector3(p.x, y + 0.42, p.y), Vector3(1.2, 0.06, 0.8), Color("8fb3c8"))
+			"condensadora":
+				for e in [-1, 1]:
+					_box(Vector3(p.x + e * 0.55, y + 0.3, p.y), Vector3(0.8, 0.6, 0.35), Color("e4e4de"))
+					_box(Vector3(p.x + e * 0.55, y + 0.3, p.y + 0.18), Vector3(0.45, 0.45, 0.02), Color("6b6b6b"))
+			"varal":
+				for e in [-1, 1]:
+					_box(Vector3(p.x + e * 1.0, y + 0.8, p.y), Vector3(0.06, 1.6, 0.06), Color("8a8780"))
+				_box(Vector3(p.x, y + 1.55, p.y), Vector3(2.0, 0.02, 0.02), Color("ddd8cc"))
+				for k2 in 3:
+					_box(Vector3(p.x - 0.6 + k2 * 0.6, y + 1.25, p.y), Vector3(0.4, 0.55, 0.03), Color(["f4f1ea", "81b4d8", "f2d16b"][k2]))
+			"antena":
+				_box(Vector3(p.x, y + 1.3, p.y), Vector3(0.06, 2.6, 0.06), Color("6b6b6b"))
+				_box(Vector3(p.x, y + 2.2, p.y), Vector3(1.2, 0.05, 0.05), Color("6b6b6b"))
+				_box(Vector3(p.x, y + 1.8, p.y), Vector3(0.8, 0.05, 0.05), Color("6b6b6b"))
+
+
+## Janela de prédio: moldura, vidro (às vezes aceso à noite), persianas, parapeito, floreira ou sacada.
+func _city_window(xf: Transform3D, lx: float, f: int, t: Dictionary, side: int, i: int) -> void:
+	var seed: int = t["seed"]
+	var trim: Color = t["trim"]
+	var fh: float = t["fh"]
+	var y := f * fh + 1.55
+	var glass := Color("8fb3c8")
+	var lit := _hrand(seed, side, f, i) < 0.4
+	if t["lod"] > 0:
+		_lb(xf, lx, y, 0.03, 1.05, 1.5, 0.05, trim)
+		_lb(xf, lx, y, 0.05, 0.8, 1.3, 0.05, glass, lit)
+		return
+	var balcony: bool = t["balcony"] and side == t["front"] and f >= 1 and _hrand(seed, f, i, 21) < 0.5
+	if balcony: # porta-janela com sacada de ferro
+		var by := f * fh
+		_lb(xf, lx, by + 1.15, 0.03, 1.05, 2.3, 0.06, trim)
+		_lb(xf, lx, by + 1.1, 0.05, 0.85, 2.1, 0.05, glass, lit)
+		_lb(xf, lx, by + 0.06, 0.36, 1.6, 0.12, 0.72, trim)
+		var iron := Color("2f3236")
+		_lb(xf, lx, by + 1.0, 0.7, 1.6, 0.05, 0.05, iron)
+		for k in 7:
+			_lb(xf, lx - 0.75 + k * 0.25, by + 0.55, 0.7, 0.035, 0.9, 0.035, iron)
+		for e in [-1, 1]:
+			_lb(xf, lx + e * 0.78, by + 0.55, 0.38, 0.035, 0.9, 0.66, iron)
+		if _hrand(seed, f, i, 22) < 0.6: # vaso na sacada
+			var px := lx + (0.45 if _hrand(seed, f, i, 23) < 0.5 else -0.45)
+			_lb(xf, px, by + 0.27, 0.42, 0.26, 0.3, 0.26, Color("b5653f"))
+			_lb(xf, px, by + 0.6, 0.42, 0.42, 0.42, 0.4, Color("5f9a4a").lerp(Color("3f7a3a"), _hrand(seed, f, i, 24)))
+	else:
+		_lb(xf, lx, y, 0.03, 1.05, 1.55, 0.06, trim)
+		_lb(xf, lx, y, 0.05, 0.85, 1.35, 0.05, glass, lit)
+		_lb(xf, lx, y, 0.07, 0.05, 1.35, 0.04, trim)
+		_lb(xf, lx, y - 0.82, 0.1, 1.2, 0.08, 0.22, trim)
+		if _hrand(seed, f, i, 25) < 0.22: # floreira
+			_lb(xf, lx, y - 0.68, 0.2, 0.95, 0.2, 0.24, Color("8a5a2b"))
+			for k in 4:
+				var fc := Color(["e57373", "f48fb1", "fdd835", "ffffff"][(k + i) % 4])
+				_lb(xf, lx - 0.33 + k * 0.22, y - 0.5, 0.2, 0.18, 0.16, 0.18, fc if k % 2 == 0 else Color("5f9a4a"))
+		elif side != t["front"] and _hrand(seed, f, i, 26) < 0.15: # ar-condicionado
+			_lb(xf, lx + 0.9, y - 0.5, 0.22, 0.75, 0.5, 0.4, Color("dcdcd6"))
+	if t["shutters"]:
+		var sh: Color = t["shutter"]
+		var sy := y if not balcony else f * fh + 1.15
+		var shh := 1.5 if not balcony else 2.25
+		if not balcony and _hrand(seed, f, i, 27) < 0.15: # persiana fechada
+			_lb(xf, lx, y, 0.08, 0.9, 1.42, 0.05, sh)
+		else:
+			for e in [-1, 1]:
+				_lb(xf, lx + e * 0.76, sy, 0.05, 0.45, shh, 0.05, sh)
+
+
+## Térreo da fachada: porta e janelas, ou uma loja de frente de madeira saliente (como as lojas
+## antigas): pilastras, letreiro escrito, vitrine de vidro com o interior aparecendo (parede clara
+## que acende de noite, prateleiras, luminárias e o que a loja vende), toldo, placa de bandeira
+## e a banca na calçada.
+func _storefront(xf: Transform3D, L: float, t: Dictionary) -> void:
+	var shop: String = t["shop"]
+	var trim: Color = t["trim"]
+	var dx := -L / 2.0 + 1.0
+	_lb(xf, dx, 1.2, 0.03, 1.2, 2.45, 0.06, trim) # porta
+	_lb(xf, dx, 1.15, 0.05, 0.95, 2.3, 0.05, Color("6b4a2b") if shop == "" else Color("3a3a3a"))
+	_lb(xf, dx + 0.3, 1.1, 0.09, 0.07, 0.07, 0.05, Color("d4b24a"))
+	_lb(xf, dx, 0.06, 0.25, 1.4, 0.12, 0.5, Color("bdb9b1"))
+	if shop == "":
+		var cols := maxi(1, int((L - 2.2) / 2.6))
+		for i in cols:
+			_city_window(xf, dx + 1.4 + (i + 0.5) * (L - 2.4) / cols, 0, t, t["front"], 90 + i)
+		return
+	var acc := Color(SHOP_COLORS.get(shop, "c0504d"))
+	var wood := acc.darkened(0.25)
+	var x0 := dx + 0.75
+	var x1 := L / 2.0 - 0.2
+	var vw := x1 - x0
+	var vx := (x0 + x1) / 2.0
+	var D := 0.5 # quanto a frente de madeira sai da parede
+	if t["lod"] > 0:
+		_lb(xf, vx, 1.4, 0.06, vw, 1.7, 0.04, Color("f1e2c0"), true)
+		_lb(xf, 0, 2.7, 0.4, L - 0.4, 0.1, 0.8, acc)
+		return
+	var seed: int = t["seed"]
+	# interior: parede clara (acende à noite), prateleiras, balcão da vitrine e luminárias
+	_lb(xf, vx, 1.45, 0.03, vw - 0.2, 2.1, 0.03, Color("efe0bf"), true)
+	for sy in [1.15, 1.75]:
+		_lb(xf, vx, sy, 0.16, vw - 0.3, 0.05, 0.24, Color("8a6a48"))
+	_lb(xf, vx, 0.6, D * 0.5, vw - 0.1, 0.06, D - 0.05, Color("e8dcc4"))
+	for k in maxi(2, int(vw / 1.6)):
+		var lx := x0 + (k + 0.5) * vw / maxi(2, int(vw / 1.6))
+		_lb(xf, lx, 2.42, 0.3, 0.015, 0.3, 0.015, Color("2b2b2e"))
+		_lb(xf, lx, 2.24, 0.3, 0.22, 0.1, 0.22, Color("ffe2a8"), true)
+	_shop_goods(xf, shop, x0, x1, D, seed)
+	# a frente de madeira: rodapé, pilastras, vidro com caixilhos, bandeira, letreiro e cornija
+	_lb(xf, vx, 0.3, D / 2.0, vw, 0.6, D, wood)
+	_lb(xf, vx, 0.3, D + 0.01, vw - 0.2, 0.4, 0.02, wood.lightened(0.12)) # almofada do rodapé
+	for px in [-L / 2.0 + 0.12, x0 - 0.06, x1 + 0.06]:
+		_lb(xf, px, 1.45, D / 2.0 + 0.02, 0.24, 2.9, D + 0.08, wood)
+		_lb(xf, px, 0.12, D / 2.0 + 0.02, 0.3, 0.24, D + 0.12, wood.darkened(0.15))
+	_glass.append([xf * Transform3D(Basis.from_scale(Vector3(vw, 1.65, 0.02)), Vector3(vx, 1.45, D)), Color(0.8, 0.9, 0.96, 0.18)])
+	var panes := maxi(2, int(vw / 1.4))
+	for k in range(1, panes):
+		_lb(xf, x0 + vw * k / panes, 1.45, D, 0.05, 1.65, 0.05, wood)
+	_lb(xf, vx, 2.33, D, vw, 0.06, 0.06, wood) # travessa da bandeira
+	_lb(xf, vx, 0.62, D + 0.02, vw, 0.05, 0.08, wood.lightened(0.1))
+	_lb(xf, 0, 2.92, D / 2.0 + 0.04, L - 0.04, 0.6, D + 0.16, acc)
+	_lb(xf, 0, 2.92, D + 0.13, L - 0.6, 0.42, 0.02, acc.darkened(0.3))
+	_lb(xf, 0, 3.27, D / 2.0 + 0.06, L + 0.06, 0.1, D + 0.24, trim)
+	_labels.append([xf * Transform3D(Basis.IDENTITY, Vector3(0, 2.92, D + 0.15)), SHOP_NAMES.get(shop, shop), Color("f6ecd2")])
+	# toldo listrado, abaixo do letreiro
+	var n := maxi(4, int(vw / 0.7))
+	for k in n:
+		var sx := x0 + vw * (k + 0.5) / n
+		var axf := xf * Transform3D(Basis(Vector3.RIGHT, 0.45), Vector3(sx, 2.45, D + 0.55))
+		_lb(axf, 0, 0, 0, vw / n, 0.04, 1.1, acc if k % 2 == 0 else Color("f4f1ea"))
+	for k in n: # sanefa recortada
+		var sx := x0 + vw * (k + 0.5) / n
+		_lb(xf, sx, 2.12, D + 1.06, vw / n - 0.04, 0.2 if k % 2 == 0 else 0.14, 0.03, acc if k % 2 == 0 else Color("f4f1ea"))
+	# placa de bandeira, de lado, para quem vem pela calçada
+	var bxf := xf * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(x1 + 0.06, 3.7, 0.0))
+	_lb(bxf, -0.45, 0.3, 0, 0.9, 0.05, 0.05, Color("2b2b2e"))
+	_lb(bxf, -0.5, -0.08, 0, 0.7, 0.6, 0.06, acc)
+	_lb(bxf, -0.5, -0.08, 0, 0.58, 0.48, 0.08, Color("f4ecd8"))
+	_shop_icon(bxf * Transform3D(Basis.IDENTITY, Vector3(-0.5, -0.08, 0.0)), shop, acc)
+	# na calçada
+	match shop:
+		"flores": # escadinha de madeira com baldes de flores
+			for st in 3:
+				var sz := D + 0.35 + st * 0.4
+				_lb(xf, vx, 0.18 + st * 0.3, sz, vw * 0.8, 0.06, 0.38, Color("9a7048"))
+				_lb(xf, vx - vw * 0.4, 0.18 + st * 0.15, sz, 0.06, 0.36 + st * 0.3, 0.36, Color("7a5a38"))
+				_lb(xf, vx + vw * 0.4, 0.18 + st * 0.15, sz, 0.06, 0.36 + st * 0.3, 0.36, Color("7a5a38"))
+			for st in 3:
+				var sz := D + 1.15 - st * 0.4
+				var by := 0.21 + (2 - st) * 0.3
+				for k in int(vw * 0.8 / 0.42):
+					var fx := vx - vw * 0.38 + 0.2 + k * 0.42
+					_lb(xf, fx, by + 0.14, sz, 0.26, 0.26, 0.26, Color("8d959a"))
+					_bouquet(xf, Vector3(fx, by + 0.3, sz), seed + st * 31 + k)
+		"quitanda": # bancada inclinada com caixotes cheios
+			_lb(xf, vx, 0.35, D + 0.75, vw * 0.85, 0.7, 0.9, Color("8a6a48"))
+			for k in int(vw * 0.85 / 0.75):
+				var fx := vx - vw * 0.42 + 0.38 + k * 0.75
+				var cxf := xf * Transform3D(Basis(Vector3.RIGHT, 0.3), Vector3(fx, 0.82, D + 0.75))
+				_lb(cxf, 0, 0, 0, 0.68, 0.18, 0.8, Color("b08a5a"))
+				var fruit: String = ["e8873a", "c0392b", "7cb342", "f4c430", "8e3a59"][(seed + k) % 5]
+				for q in 12:
+					var fp := Vector3(-0.24 + (q % 4) * 0.16, 0.12, -0.25 + (q / 4) * 0.25)
+					_ball(cxf, fp, Vector3(0.15, 0.14, 0.15), Color(fruit).lightened(_hrand(seed, k, q, 9) * 0.12))
+		"livraria": # carrinho de livros
+			_lb(xf, vx, 0.55, D + 0.6, 1.4, 0.08, 0.6, Color("6b4a2b"))
+			for e in [-1, 1]:
+				_lb(xf, vx + e * 0.62, 0.28, D + 0.6, 0.06, 0.56, 0.56, Color("4a3222"))
+			for k in 14:
+				var bh := 0.2 + _hrand(seed, k, 5, 1) * 0.1
+				_lb(xf, vx - 0.62 + k * 0.09, 0.6 + bh / 2.0, D + 0.6, 0.07, bh, 0.42, Color(["2e5a8a", "c0504d", "e6c27a", "3d6b4a", "6b4a6b", "f4f1ea"][k % 6]))
+		"barbearia": # o poste listrado ao lado da porta
+			for k in 10:
+				var c := Color(["c0392b", "f4f1ea", "2e5a8a"][k % 3])
+				var pxf := xf * Transform3D(Basis(Vector3.UP, k * 0.5), Vector3(dx + 0.85, 1.4 + k * 0.08, 0.2))
+				_lb(pxf, 0, 0, 0, 0.16, 0.08, 0.16, c)
+			_ball(xf, Vector3(dx + 0.85, 2.3, 0.2), Vector3(0.2, 0.2, 0.2), Color("e0e4e8"))
+			_lb(xf, dx + 0.85, 1.25, 0.2, 0.2, 0.1, 0.2, Color("e0e4e8"))
+	if shop in ["livraria", "barbearia", "cafe", "padaria"]: # cavalete com o cardápio/as ofertas escritos a giz
+		var cx := x1 - 0.5
+		for e in [-1, 1]:
+			var cxf := xf * Transform3D(Basis(Vector3.RIGHT, e * 0.18), Vector3(cx, 0.5, D + 0.55 + e * 0.12))
+			_lb(cxf, 0, 0, 0, 0.62, 1.0, 0.05, Color("6b4a2b"))
+			_lb(cxf, 0, 0.04, e * 0.03, 0.5, 0.75, 0.02, Color("2f3a33"))
+			for k in 3:
+				_lb(cxf, 0, 0.25 - k * 0.18, e * 0.045, 0.36 - k * 0.06, 0.04, 0.01, Color("e8e4da"))
+
+
+const SHOP_NAMES := {"padaria": "Padaria", "cafe": "Café", "flores": "Flores", "quitanda": "Quitanda", "livraria": "Livraria", "barbearia": "Barbearia"}
+
+
+## O que cada loja mostra atrás do vidro (no balcão da vitrine e nas prateleiras).
+func _shop_goods(xf: Transform3D, shop: String, x0: float, x1: float, D: float, seed: int) -> void:
+	var vw := x1 - x0
+	var n := int((vw - 0.3) / 0.4)
+	for k in n:
+		var gx := x0 + 0.3 + k * 0.4
+		var r := _hrand(seed, k, 50, 0)
+		match shop:
+			"padaria":
+				if k % 3 == 2: # bolo com cereja
+					_lb(xf, gx, 0.72, D * 0.55, 0.3, 0.18, 0.3, Color("f2d6b0"))
+					_lb(xf, gx, 0.83, D * 0.55, 0.32, 0.05, 0.32, Color("f8bbd0"))
+					_ball(xf, Vector3(gx, 0.88, D * 0.55), Vector3(0.06, 0.06, 0.06), Color("c0392b"))
+				else: # pães
+					_ball(xf, Vector3(gx, 0.7, D * 0.55), Vector3(0.3, 0.15, 0.17), Color("c98a42").lerp(Color("e0b070"), r))
+				_ball(xf, Vector3(gx, 1.24, 0.16), Vector3(0.2, 0.13, 0.2), Color("d9a35a").lerp(Color("b07030"), r))
+				if k % 4 == 0: # cesto de baguetes
+					_lb(xf, gx, 1.87, 0.16, 0.3, 0.2, 0.2, Color("a8794a"))
+					for q in 3:
+						var bxf := xf * Transform3D(Basis(Vector3.BACK, (q - 1) * 0.2), Vector3(gx + (q - 1) * 0.06, 2.0, 0.16))
+						_ball(bxf, Vector3.ZERO, Vector3(0.07, 0.42, 0.07), Color("d9a35a"))
+			"cafe":
+				if k % 3 == 0: # cúpula de bolo
+					_lb(xf, gx, 0.7, D * 0.55, 0.3, 0.14, 0.3, Color("6b4a2b"))
+					_ball(xf, Vector3(gx, 0.82, D * 0.55), Vector3(0.34, 0.3, 0.34), Color("f2e6d0"))
+				else: # xícaras com pires
+					_lb(xf, gx, 0.645, D * 0.55, 0.18, 0.02, 0.18, Color("f4f1ea"))
+					_lb(xf, gx, 0.71, D * 0.55, 0.11, 0.11, 0.11, Color("f4f1ea"))
+				_lb(xf, gx, 1.29, 0.16, 0.14, 0.24, 0.14, Color(["6b4a2b", "c4853f", "3a2a1e"][k % 3])) # potes de café
+				_lb(xf, gx, 1.43, 0.16, 0.16, 0.04, 0.16, Color("d4b24a"))
+			"flores":
+				_lb(xf, gx, 0.73, D * 0.55, 0.22, 0.22, 0.22, Color("8d959a"))
+				_bouquet(xf, Vector3(gx, 0.86, D * 0.55), seed + k)
+				_lb(xf, gx, 1.27, 0.16, 0.18, 0.18, 0.18, Color("b5653f"))
+				_ball(xf, Vector3(gx, 1.46, 0.16), Vector3(0.3, 0.26, 0.26), Color("4f8a3a").lerp(Color("7aa34e"), r))
+			"quitanda":
+				_lb(xf, gx, 0.7, D * 0.55, 0.36, 0.12, 0.3, Color("b08a5a"))
+				for q in 3:
+					_ball(xf, Vector3(gx - 0.1 + q * 0.1, 0.8, D * 0.55), Vector3(0.12, 0.11, 0.12), Color(["e8873a", "c0392b", "7cb342", "f4c430"][(k + q) % 4]))
+				_ball(xf, Vector3(gx, 1.25, 0.16), Vector3(0.24, 0.18, 0.2), Color(["7cb342", "f4c430", "2f6a3a"][k % 3]))
+			"livraria":
+				for q in 4: # lombadas
+					var bh := 0.22 + _hrand(seed, k, q, 2) * 0.12
+					for sy in [1.18, 1.78]:
+						_lb(xf, gx - 0.13 + q * 0.085, sy + bh / 2.0, 0.16, 0.075, bh, 0.2, Color(["2e5a8a", "c0504d", "e6c27a", "3d6b4a", "6b4a6b", "f4f1ea"][(k * 4 + q + int(sy)) % 6]))
+				_lb(xf, gx, 0.69, D * 0.55, 0.28, 0.12 + r * 0.1, 0.2, Color(["c0504d", "2e5a8a", "e6c27a"][k % 3])) # pilhas de livros
+			"barbearia":
+				if k % 3 == 1: # cadeira de barbeiro diante do espelho
+					_lb(xf, gx, 0.9, 0.3, 0.36, 0.1, 0.36, Color("8a2a2a"))
+					_lb(xf, gx, 1.15, 0.14, 0.36, 0.45, 0.08, Color("8a2a2a"))
+					_lb(xf, gx, 0.5, 0.3, 0.1, 0.7, 0.1, Color("c8ccd0"))
+				_lb(xf, gx, 1.6, 0.05, 0.34, 0.5, 0.02, Color("b8d4e0"))
+
+
+## Maço de flores: folhagem e cabecinhas coloridas.
+func _bouquet(xf: Transform3D, at: Vector3, seed: int) -> void:
+	_ball(xf, at + Vector3(0, 0.05, 0), Vector3(0.3, 0.22, 0.3), Color("4f8a3a"))
+	var c := Color(["e57373", "f8bbd0", "fdd835", "ba68c8", "ffffff", "ff8a65", "f06292"][absi(seed) % 7])
+	for q in 5:
+		var a := q * TAU / 5.0 + seed
+		_ball(xf, at + Vector3(cos(a) * 0.08, 0.15 + (q % 2) * 0.04, sin(a) * 0.08), Vector3(0.1, 0.09, 0.1), c.lightened((q % 3) * 0.08))
+
+
+## Desenhinho da placa de bandeira de cada loja.
+func _shop_icon(xf: Transform3D, shop: String, acc: Color) -> void:
+	match shop:
+		"padaria":
+			_ball(xf, Vector3(0, 0, 0), Vector3(0.12, 0.2, 0.4), Color("c98a42"))
+		"cafe":
+			_lb(xf, 0, -0.03, 0, 0.12, 0.2, 0.2, acc.darkened(0.2))
+			_lb(xf, 0, 0.0, 0.14, 0.12, 0.08, 0.06, acc.darkened(0.2))
+			_lb(xf, 0, -0.14, 0, 0.12, 0.03, 0.32, acc.darkened(0.2))
+		"flores":
+			_ball(xf, Vector3(0, 0.03, 0), Vector3(0.12, 0.22, 0.22), Color("e57373"))
+			_lb(xf, 0, -0.13, 0, 0.11, 0.18, 0.03, Color("4f8a3a"))
+		"quitanda":
+			_ball(xf, Vector3(0, -0.02, 0), Vector3(0.12, 0.24, 0.24), Color("c0392b"))
+			_lb(xf, 0, 0.13, 0.04, 0.11, 0.06, 0.08, Color("4f8a3a"))
+		"livraria":
+			_lb(xf, 0, 0, 0, 0.12, 0.24, 0.32, Color("2e5a8a"))
+			_lb(xf, 0, 0, 0, 0.13, 0.2, 0.02, Color("f4f1ea"))
+		"barbearia":
+			for k in 4:
+				_lb(xf, 0, -0.12 + k * 0.08, 0, 0.12, 0.07, 0.1, Color(["c0392b", "f4f1ea"][k % 2]))
+
+
+## Bolinha (pão, fruta, flor): esfera facetada esticada na escala dada.
+func _ball(xf: Transform3D, at: Vector3, size: Vector3, col: Color) -> void:
+	_tex_list("ball").append([xf * Transform3D(Basis.from_scale(size), at), col])
+
+
+## Muro solto de cenário (tijolo à vista ou rebocado), com chapim por cima e pilares a cada 3 tiles.
+func _scen_wall(w: Dictionary) -> void:
+	var a: Vector2 = w["a"]
+	var b: Vector2 = w["b"]
+	var h: float = w["h"]
+	var brick: bool = w["kind"] == "tijolo"
+	var col := Color("a85a44") if brick else Color("e3d8c4")
+	var d := b - a
+	var len := d.length()
+	var yaw := atan2(d.x, d.y) - PI / 2.0
+	var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3((a.x + b.x) / 2.0, 0.0, (a.y + b.y) / 2.0))
+	_lb(xf, 0, h / 2.0, 0, len, h, 0.25, col)
+	_lb(xf, 0, h + 0.06, 0, len + 0.1, 0.12, 0.36, Color("c9c2b4"))
+	for k in int(len / 3.0) + 1:
+		_lb(xf, -len / 2.0 + minf(k * 3.0, len), h / 2.0, 0, 0.4, h, 0.34, col.darkened(0.06))
+	var seed := hash(a)
+	if brick: # fiadas mais escuras e o reboco que sobrou em alguns pontos
+		for row in int(h / 0.25):
+			for e in [-1, 1]:
+				_lb(xf, 0, 0.12 + row * 0.25, e * 0.126, len, 0.03, 0.01, col.darkened(0.18))
+		for k in 5:
+			var px := (_hrand(seed, k, 1, 0) - 0.5) * (len - 2.0)
+			_lb(xf, px, 0.5 + _hrand(seed, k, 2, 0) * (h - 1.0), 0.13, 0.8 + _hrand(seed, k, 3, 0) * 1.2, 0.5 + _hrand(seed, k, 4, 0) * 0.6, 0.02, Color("d8cbb5"))
+	for k in int(len * float(w.get("weeds", 4.0))): # mato no pé do muro
+		var px := (_hrand(seed, k, 5, 0) - 0.5) * len
+		var e := -1.0 if _hrand(seed, k, 6, 0) < 0.5 else 1.0
+		var s := 0.15 + _hrand(seed, k, 7, 0) * 0.25
+		_lb(xf, px, s / 2.0, e * (0.16 + s * 0.3), s * 1.4, s, s, Color("6f9a4a").lerp(Color("9aa85a"), _hrand(seed, k, 8, 0)))
+
+
+## Varais cruzando o vão entre dois prédios: fios com um pouco de barriga e roupas que balançam.
+func _clothesline(l: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var pivots: Array = []
+	var mats := {}
+	var cols := ["f4f1ea", "e57373", "81b4d8", "f2d16b", "9ccc65", "f48fb1", "ffffff", "b39ddb", "ffb74d", "4fc3f7", "ececec", "3d5a80"]
+	for ln in l["lines"]:
+		var a: Vector3 = ln[0]
+		var b: Vector3 = ln[1]
+		var sag: float = l.get("sag", 0.45)
+		var pt := func(u: float) -> Vector3: return a.lerp(b, u) - Vector3(0, sag * 4.0 * u * (1.0 - u), 0)
+		if l.get("poles", false): # varal de quintal: dois postes de madeira com travessa
+			for e in [a, b]:
+				for pc in [[Vector3(e.x, e.y / 2.0, e.z), Vector3(0.1, e.y + 0.1, 0.1)], [Vector3(e.x, e.y, e.z), Vector3(0.12, 0.08, 0.7)]]:
+					var po := MeshInstance3D.new()
+					var pbm := BoxMesh.new()
+					pbm.size = pc[1]
+					po.mesh = pbm
+					po.position = pc[0]
+					po.material_override = _cloth_mat(mats, Color("8a6a48"))
+					root.add_child(po)
+		for k in 12: # fio
+			var p0: Vector3 = pt.call(k / 12.0)
+			var p1: Vector3 = pt.call((k + 1) / 12.0)
+			var seg := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(p0.distance_to(p1) + 0.02, 0.025, 0.025)
+			seg.mesh = bm
+			seg.material_override = _cloth_mat(mats, Color("ddd8cc"))
+			var xdir := (p1 - p0).normalized()
+			var zdir := xdir.cross(Vector3.UP).normalized()
+			seg.transform = Transform3D(Basis(xdir, zdir.cross(xdir), zdir), (p0 + p1) / 2.0)
+			root.add_child(seg)
+		var dir := (b - a)
+		var base := Basis(Vector3.UP, atan2(-dir.z, dir.x))
+		if l.get("bulbs", false): # lampadinhas de festa penduradas
+			var bm := StandardMaterial3D.new()
+			bm.albedo_color = Color("fff1c4")
+			bm.emission_enabled = true
+			bm.emission = Color("ffd27a")
+			bm.emission_energy_multiplier = 0.2 + lamp_level * 2.5
+			root.set_meta("bulb", bm)
+			for k in int(dir.length() / 0.55):
+				var bulb := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.06
+				sm.height = 0.14
+				sm.radial_segments = 6
+				sm.rings = 3
+				bulb.mesh = sm
+				bulb.material_override = bm
+				bulb.position = pt.call((k + 0.5) * 0.55 / dir.length()) - Vector3(0, 0.1, 0)
+				root.add_child(bulb)
+			_lamps.append([a.lerp(b, 0.5) - Vector3(0, 0.4, 0), Color("ffc27a"), 5.0, 0.8]) # vira lâmpada do cenário no rebuild
+		if l.get("bare", false) or l.get("bulbs", false):
+			continue
+		var u := 0.07
+		while u < 0.93:
+			var kind := rng.randi() % 6
+			var col := Color(cols[rng.randi() % cols.size()])
+			var w: float = [0.55, 0.5, 0.45, 1.3, 0.14, 0.5][kind] * rng.randf_range(0.9, 1.1)
+			var h: float = [0.6, 0.85, 0.9, 1.0, 0.28, 0.95][kind] * rng.randf_range(0.9, 1.1)
+			if kind == 3 and rng.randf() < 0.6: # lençol é mais raro
+				kind = 1
+				w = 0.5
+				h = 0.85
+			var pv := Node3D.new()
+			pv.position = pt.call(u) - Vector3(0, 0.02, 0)
+			pv.basis = base
+			var pieces: Array = []
+			match kind:
+				0: # camiseta: corpo e mangas
+					pieces = [[Vector3(0, -h * 0.5, 0), Vector3(w, h * 0.85, 0.03)], [Vector3(0, -h * 0.16, 0), Vector3(w * 1.6, h * 0.24, 0.03)]]
+				2: # calça: cós e pernas
+					pieces = [[Vector3(0, -0.07, 0), Vector3(w, 0.14, 0.03)], [Vector3(-w * 0.26, -h / 2.0, 0), Vector3(w * 0.44, h, 0.03)],
+						[Vector3(w * 0.26, -h / 2.0, 0), Vector3(w * 0.44, h, 0.03)]]
+				4: # par de meias
+					pieces = [[Vector3(-0.1, -h / 2.0, 0), Vector3(w, h, 0.03)], [Vector3(0.1, -h / 2.0, 0), Vector3(w, h, 0.03)]]
+				_: # toalha, lençol, vestido
+					pieces = [[Vector3(0, -h / 2.0, 0), Vector3(w, h, 0.03)]]
+			for pc in pieces:
+				var mi := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = pc[1]
+				mi.mesh = bm
+				mi.position = pc[0]
+				mi.material_override = _cloth_mat(mats, col)
+				pv.add_child(mi)
+			for e in [-1, 1]: # prendedores
+				var pg := MeshInstance3D.new()
+				var pm := BoxMesh.new()
+				pm.size = Vector3(0.03, 0.1, 0.05)
+				pg.mesh = pm
+				pg.position = Vector3(e * w * 0.4, 0.0, 0)
+				pg.material_override = _cloth_mat(mats, Color("c8a070"))
+				pv.add_child(pg)
+			pv.set_meta("b", base)
+			pv.set_meta("ph", rng.randf() * TAU)
+			pv.set_meta("f", rng.randf_range(1.1, 1.8))
+			pv.set_meta("amp", rng.randf_range(0.12, 0.25) * (0.6 if kind == 3 else 1.0))
+			root.add_child(pv)
+			pivots.append(pv)
+			u += (w * 1.1 + rng.randf_range(0.15, 0.5)) / dir.length()
+	root.set_meta("pivots", pivots)
+	return root
+
+
+func _cloth_mat(cache: Dictionary, c: Color) -> StandardMaterial3D:
+	var key := c.to_html()
+	if not cache.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.roughness = 1.0
+		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		cache[key] = m
+	return cache[key]
+
+
+## As roupas do varal balançam com a brisa (cada peça no seu ritmo).
+func _swing_clothes(node: Node3D) -> void:
+	if not node.visible:
+		return
+	var tt := Time.get_ticks_msec() * 0.001
+	for pv: Node3D in node.get_meta("pivots"):
+		var gust := 0.75 + 0.25 * sin(tt * 0.37 + pv.position.x * 0.2)
+		pv.basis = (pv.get_meta("b") as Basis) * Basis(Vector3.RIGHT, sin(tt * float(pv.get_meta("f")) + float(pv.get_meta("ph"))) * float(pv.get_meta("amp")) * gust)
+
+
+## Vizinhos colados ao lote: com a câmera do lado de um deles, os andares de cima somem (como as
+## paredes recortadas da casa) para ele não tampar o terreno. O varal, preso neles, some junto.
+func _update_cut_scenery() -> void:
+	var off := cam.position - target
+	var hv := Vector2(off.x, off.z)
+	var dir := hv.normalized() if hv.length() > 0.01 else Vector2.ZERO
+	var high := smoothstep(deg_to_rad(58.0), deg_to_rad(78.0), pitch) # olhando de cima, nada tampa
+	for cn in _scen_cut: # o alfa acompanha o ângulo da câmera, sem pular
+		# só tampa quem está ao lado da câmera: da rua, olhando o prédio de frente, ele fica sólido
+		var n: Vector2 = cn[1]
+		var rr: Rect2 = cn[4]
+		var along := Vector2(absf(n.y), absf(n.x)) # eixo da parede encostada no lote
+		var c := Vector2(cam.position.x, cam.position.z).dot(along)
+		var lo := rr.position.dot(along)
+		var hi := rr.end.dot(along)
+		var beside := 1.0 - smoothstep(0.0, 12.0, maxf(lo - c, c - hi))
+		var fade := smoothstep(0.1, 0.55, dir.dot(n)) * (1.0 - high) * beside
+		var a := 1.0 - 0.72 * fade
+		var m: StandardMaterial3D = cn[2][0]
+		if absf(m.albedo_color.a - a) > 0.005:
+			m.albedo_color = Color(1, 1, 1, a)
+			for k in range(1, cn[2].size()):
+				(cn[2][k] as ShaderMaterial).set_shader_parameter("alpha", a)
+			(cn[0] as Node3D).visible = a > 0.02
+		(cn[3] as Node3D).visible = a > 0.7 # janelas acesas: só com a parede quase sólida
+
+
+## Pombos pousados (muros, fios, platibandas) e ciscando no chão. Cada um é um nó com a cabeça à
+## parte: os do chão bicam o chão, os pousados viram a cabeça de vez em quando.
+func _pigeons(l: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91
+	var mats := {}
+	var birds: Array = []
+	for sp in l["spots"]:
+		var b := Node3D.new()
+		b.position = sp["pos"]
+		b.rotation.y = sp["yaw"]
+		var tone := Color("8a8f99").lerp(Color("6f7480"), rng.randf())
+		if rng.randf() < 0.15:
+			tone = Color("c9c4bc") # um mais claro
+		for pc in [[Vector3(0, 0.1, 0), Vector3(0.15, 0.13, 0.25), tone], [Vector3(0, 0.12, -0.17), Vector3(0.09, 0.03, 0.13), tone.darkened(0.3)],
+				[Vector3(0, 0.11, -0.02), Vector3(0.16, 0.08, 0.18), tone.darkened(0.12)], # asas
+				[Vector3(-0.03, 0.02, 0.02), Vector3(0.02, 0.05, 0.02), Color("c0605a")], [Vector3(0.03, 0.02, 0.02), Vector3(0.02, 0.05, 0.02), Color("c0605a")]]:
+			b.add_child(_bird_box(mats, pc[0], pc[1], pc[2]))
+		var head := Node3D.new()
+		head.position = Vector3(0, 0.17, 0.1)
+		head.add_child(_bird_box(mats, Vector3(0, 0.0, 0.02), Vector3(0.085, 0.09, 0.1), tone.darkened(0.15)))
+		head.add_child(_bird_box(mats, Vector3(0, -0.05, 0.0), Vector3(0.1, 0.05, 0.08), Color("5f7a72"))) # pescoço furta-cor
+		head.add_child(_bird_box(mats, Vector3(0, -0.005, 0.085), Vector3(0.025, 0.02, 0.04), Color("d8b48a")))
+		b.add_child(head)
+		b.set_meta("head", head)
+		b.set_meta("ground", sp.get("ground", false))
+		b.set_meta("home", b.position)
+		b.set_meta("t", rng.randf() * 3.0)
+		b.set_meta("phase", 0.0)
+		root.add_child(b)
+		birds.append(b)
+	root.set_meta("birds", birds)
+	return root
+
+
+func _bird_box(cache: Dictionary, at: Vector3, size: Vector3, c: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.position = at
+	mi.material_override = _cloth_mat(cache, c)
+	return mi
+
+
+## Bicadas no chão (e passinhos), olhadas para os lados nos pousados.
+func _peck(node: Node3D, dt: float) -> void:
+	if not node.visible:
+		return
+	for b: Node3D in node.get_meta("birds"):
+		var t: float = b.get_meta("t") - dt
+		var head: Node3D = b.get_meta("head")
+		var ground: bool = b.get_meta("ground")
+		var ph: float = b.get_meta("phase")
+		if ph > 0.0: # no meio de um gesto
+			ph = maxf(0.0, ph - dt * 3.0)
+			var k := sin(ph * PI)
+			if ground:
+				head.rotation.x = k * 0.9
+				head.position.z = 0.1 + k * 0.04
+			else:
+				head.rotation.y = k * (0.8 if int(b.get_meta("t") * 10.0) % 2 == 0 else -0.8)
+			b.set_meta("phase", ph)
+		if t <= 0.0:
+			b.set_meta("phase", 1.0)
+			t = randf_range(0.6, 2.5) if ground else randf_range(2.0, 6.0)
+			if ground and randf() < 0.35: # passinho e meia-volta
+				var home: Vector3 = b.get_meta("home")
+				b.rotation.y += randf_range(-0.9, 0.9)
+				if b.position.distance_to(home) > 1.2: # não se afasta do lugar dele
+					b.rotation.y = atan2(home.x - b.position.x, home.z - b.position.z)
+				b.position += Vector3(sin(b.rotation.y), 0, cos(b.rotation.y)) * 0.12
+		b.set_meta("t", t)
+
+
+# ---------- Texturas com a cor nos vértices (cidade dos cenários) ----------
+
+const PLASTER := "tex:w_cimento:0.5:0.35" # reboco das fachadas
+const TILES := "tex:t_colonial:0.5:0.8"    # telhas
+const SLAB := "tex:cimento:0.3:0.7"        # lajes
+
+## O desenho (claro/escuro e relevo) de uma textura do jogo por cima da cor de cada caixa, projetado
+## no mundo: de cima nas faces deitadas, de frente nas de pé. kind = "tex:família:escala:força".
+const TEXVC_SHADER := """
+shader_type spatial;
+render_mode specular_disabled%s;
+uniform sampler2D mask : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D bumps : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float scale = 0.25;
+uniform float strength = 1.0;
+uniform float alpha = 1.0;
+varying vec3 wpos;
+varying vec3 wnrm;
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	vec3 n = normalize(wnrm);
+	vec3 t = vec3(1.0, 0.0, 0.0);
+	vec3 u = vec3(0.0, 0.0, -1.0);
+	vec2 uv;
+	if (abs(n.y) > 0.5) {
+		uv = wpos.xz * scale;
+	} else {
+		t = normalize(vec3(-n.z, 0.0, n.x));
+		u = vec3(0.0, 1.0, 0.0);
+		uv = vec2(dot(wpos, t), -wpos.y) * scale;
+	}
+	vec3 m = texture(mask, uv).rgb;
+	vec3 c = COLOR.rgb * mix(1.0, m.r * 2.0, strength) * (1.0 - m.g * 0.22 * strength);
+	ALBEDO = c;
+	ROUGHNESS = mix(0.95, m.b, 0.5);
+	vec2 b = (texture(bumps, uv).rg * 2.0 - 1.0) * strength;
+	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n * sqrt(max(1.0 - dot(b, b), 0.05)) + t * b.x + u * b.y), 0.0)).xyz);
+	%s
+}
+"""
+
+static var _texvc := {} # opaco/translúcido -> Shader
+
+
+func _tex_list(kind: String) -> Array:
+	if not _tex.has(kind):
+		_tex[kind] = []
+	return _tex[kind]
+
+
+func _tex_material(kind: String, ghost: bool) -> ShaderMaterial:
+	if not _texvc.has(ghost):
+		var sh := Shader.new()
+		sh.code = TEXVC_SHADER % ([", blend_mix, depth_prepass_alpha", "ALPHA = alpha;"] if ghost else ["", ""])
+		_texvc[ghost] = sh
+	var parts := kind.split(":")
+	var m := ShaderMaterial.new()
+	m.shader = _texvc[ghost]
+	m.set_shader_parameter("mask", SurfaceTex._texture(parts[1]))
+	m.set_shader_parameter("bumps", SurfaceTex._texture(parts[1] + "_n"))
+	m.set_shader_parameter("scale", float(parts[2]) if parts.size() > 2 else 0.25)
+	m.set_shader_parameter("strength", float(parts[3]) if parts.size() > 3 else 1.0)
+	return m
+
+
+## Miudezas da rua feitas de caixas (o que não tem modelo no catálogo).
+func _scen_prop(pr: Dictionary) -> void:
+	var p: Vector2 = pr["pos"]
+	var y: float = pr.get("y", 0.0)
+	var xf := Transform3D(Basis(Vector3.UP, pr.get("yaw", 0.0)), Vector3(p.x, y, p.y))
+	match pr["kind"]:
+		"hidrante": # coluna vermelha com tampa e as duas bocas
+			var red := Color("b8423a")
+			_lb(xf, 0, 0.05, 0, 0.36, 0.1, 0.36, Color("8a8780"))
+			_lb(xf, 0, 0.38, 0, 0.24, 0.6, 0.24, red)
+			_lb(xf, 0, 0.7, 0, 0.3, 0.06, 0.3, red.darkened(0.2))
+			_lb(xf, 0, 0.8, 0, 0.18, 0.14, 0.18, red)
+			_lb(xf, 0, 0.9, 0, 0.06, 0.06, 0.06, Color("d4b24a"))
+			for e in [-1, 1]:
+				_lb(xf, e * 0.17, 0.45, 0, 0.12, 0.1, 0.1, red.darkened(0.1))
+		"caixotes": # feira: caixotes de madeira empilhados, com frutas por cima
+			for k in 3:
+				var cx := -0.45 + k * 0.45
+				_lb(xf, cx, 0.17, 0, 0.42, 0.34, 0.34, Color("a8794a").darkened(0.05 * k))
+				_lb(xf, cx, 0.36, 0, 0.36, 0.06, 0.28, Color(["e8873a", "c0392b", "7cb342"][k]))
+			_lb(xf, -0.22, 0.52, 0, 0.42, 0.34, 0.34, Color("9a6a3e"))
+			_lb(xf, -0.22, 0.71, 0, 0.36, 0.06, 0.28, Color("f4c430"))
+		"bueiro": # grelha de ferro rente ao chão
+			_lb(xf, 0, 0.0, 0, 0.8, 0.02, 0.45, Color("3a3834"))
+			for k in 5:
+				_lb(xf, -0.28 + k * 0.14, 0.012, 0, 0.05, 0.01, 0.38, Color("57534c"))
+
+
+## Empena voltada para o lote: calha no alto, condensadoras de ar com o escorrido embaixo e a
+## fiação da rua correndo pela parede até a caixa do medidor.
+func _wall_life(xf: Transform3D, t: Dictionary, side: int, L: float, f0: int, f1: int) -> void:
+	var seed: int = t["seed"]
+	var fh: float = t["fh"]
+	var wall: Color = t["wall"]
+	if f1 == t["floors"]: # calha
+		_lb(xf, 0, f1 * fh - 0.12, 0.1, L - 0.2, 0.14, 0.16, Color("8a8780"))
+	for f in range(maxi(f0, 1), f1):
+		for k in 2:
+			if _hrand(seed, side, f * 3 + k, 40) > 0.45:
+				continue
+			var lx := (_hrand(seed, side, f * 3 + k, 41) - 0.5) * (L - 3.0)
+			var y := f * fh + 0.9
+			_lb(xf, lx, y, 0.22, 0.82, 0.56, 0.38, Color("e2e2dc"))
+			_lb(xf, lx + 0.12, y, 0.42, 0.48, 0.42, 0.02, Color("8a8a86")) # grade do ventilador
+			for e in [-1, 1]:
+				_lb(xf, lx + e * 0.3, y - 0.32, 0.2, 0.05, 0.05, 0.42, Color("6b6b6b")) # mão-francesa
+			_lb(xf, lx - 0.25, y - 0.9, 0.011, 0.12, 1.2, 0.02, wall.darkened(0.05)) # escorrido
+			_lb(xf, lx - 0.3, y + 0.25, 0.08, 0.03, 0.03, 0.2, Color("dcdcd6")) # cano até a janela
+	if f0 == 0: # fiação: corre pela parede, desce até o medidor
+		var wy := 2.55
+		_lb(xf, 0, wy, 0.04, L - 0.6, 0.03, 0.03, Color("2b2b2e"))
+		_lb(xf, 0, wy - 0.18, 0.04, L * 0.7, 0.025, 0.025, Color("3a3a3a"))
+		for k in int(L / 2.0): # grampos
+			_lb(xf, -L / 2.0 + 0.6 + k * 2.0, wy, 0.05, 0.06, 0.08, 0.04, Color("bdb9b1"))
+		var mx := L / 2.0 - 1.3
+		_lb(xf, mx, (wy + 1.4) / 2.0, 0.04, 0.035, wy - 1.4, 0.03, Color("2b2b2e"))
+		_lb(xf, mx, 1.3, 0.08, 0.45, 0.55, 0.16, Color("c9c4b8")) # caixa do medidor
+		_lb(xf, mx, 1.35, 0.17, 0.25, 0.2, 0.02, Color("8fb3c8"))
+
+
+static var _puff: Mesh
+
+
+## Bola achatada e facetada para as nuvens (as caixas deixavam o contorno quadrado).
+static func _cloud_puff() -> Mesh:
+	if _puff == null:
+		var sm := SphereMesh.new()
+		sm.radius = 0.62
+		sm.height = 1.0
+		sm.radial_segments = 12
+		sm.rings = 6
+		_puff = sm
+	return _puff
+
+
+## Tamanho (largura, altura, comprimento) dos carros do kit, para pôr os retrovisores e as lanternas.
+const CAR_DIMS := {"carro": Vector3(1.8, 1.3, 3.0), "hatch": Vector3(1.7, 1.2, 2.8), "van": Vector3(1.85, 1.5, 3.0),
+	"carro_antigo": Vector3(1.5, 1.25, 2.9), "suv": Vector3(1.85, 1.45, 3.0), "picape": Vector3(1.8, 1.4, 3.0), "esportivo": Vector3(1.75, 1.1, 2.9)}
+
+
+## Carro parado num cenário: na cor dada (tons foscos), com retrovisores e lanternas traseiras;
+## os "lit" estão com o farol aceso (acende de noite e joga uma mancha de luz no chão à frente).
+func _scen_car(d: Dictionary, at: Vector3) -> void:
+	var type: String = d["type"]
+	var col: Color = d["color"]
+	var lit: bool = d.get("lit", false)
+	var xf := Transform3D(Basis(Vector3.UP, d["yaw"]).scaled(Vector3.ONE * float(d["scale"])), at)
+	for part in Models.parts_colored(type, col.to_html(false)):
+		var item := _item(xf, part, part[2])
+		(_glow if lit and part[2] == Color("fff3c4") else _opaque).append(item)
+	if not CAR_DIMS.has(type):
+		return
+	var dm: Vector3 = CAR_DIMS[type]
+	for e in [-1, 1]:
+		_lb(xf, e * (dm.x / 2.0 + 0.02), dm.y * 0.58, dm.z * 0.16, 0.1, 0.04, 0.04, Color("2b2b2e"))   # haste
+		_lb(xf, e * (dm.x / 2.0 + 0.09), dm.y * 0.6, dm.z * 0.15, 0.06, 0.1, 0.13, col.darkened(0.15)) # retrovisor
+		var tail := [xf * Transform3D(Basis.from_scale(Vector3(0.24, 0.1, 0.04)), Vector3(e * dm.x * 0.34, dm.y * 0.42, -dm.z / 2.0 + 0.02)), Color("c0392b")]
+		_tex_list("glow:ff3a2a:0.9").append(tail)
+	if lit:
+		for ly in [[1.3, 2.0, 0.5], [2.0, 3.4, 0.28], [2.8, 4.8, 0.16]]: # camadas somadas: forte perto do carro, some longe
+			var bw: float = ly[0]
+			var bl: float = ly[1]
+			var bc := Color(1.0, 0.86, 0.62) * float(ly[2])
+			_tex_list("beam").append([xf * Transform3D(Basis.from_scale(Vector3(bw, 0.01, bl)), Vector3(0, 0.04 / float(d["scale"]), dm.z / 2.0 + 0.1 + bl / 2.0)), Color(bc, 1.0)])
+		_lamps.append([xf * Vector3(0, 0.6, dm.z / 2.0 + 1.5), Color("ffe6b0"), 5.0, 0.7])
+
+
+## Prédio com o pé fora do chão (casinhas na encosta das serras): desenha e sobe tudo o que entrou.
+func _tower_lifted(t: Dictionary) -> void:
+	var lift: float = t.get("y0", 0.0)
+	if lift == 0.0:
+		_tower(t, 0, t["floors"])
+		return
+	var lists: Array = [_opaque, _glow]
+	for tk in _tex:
+		lists.append(_tex[tk])
+	var marks := lists.map(func(l): return l.size())
+	_tower(t, 0, t["floors"])
+	for tk in _tex: # listas novas (a primeira telha, por exemplo)
+		if not lists.has(_tex[tk]):
+			lists.append(_tex[tk])
+			marks.append(0)
+	for i in lists.size():
+		var l: Array = lists[i]
+		for k in range(marks[i], l.size()):
+			var xf: Transform3D = l[k][0]
+			xf.origin.y += lift
+			l[k][0] = xf
+
+
+static var _ball_m: Mesh
+
+
+## Esfera facetada de diâmetro 1 (pães, frutas, flores das lojas).
+static func _ball_mesh() -> Mesh:
+	if _ball_m == null:
+		var sm := SphereMesh.new()
+		sm.radius = 0.5
+		sm.height = 1.0
+		sm.radial_segments = 8
+		sm.rings = 4
+		_ball_m = sm
+	return _ball_m

@@ -63,9 +63,17 @@ func _spec(kind: String, id: String) -> Dictionary:
 			d.force_place(id, pos, 0) # sem regras: a miniatura não tem piscina, mas a boia precisa aparecer
 			var h := Models.height(id)
 			var elev := d.elevation_for(id, pos, 0) # itens de parede ficam no alto
-			return {"data": d, "terrain": false, "center": Vector3(2, elev + h / 2.0, 2),
+			var ctr := Vector3(2, elev + h / 2.0, 2)
+			var rad := 0.5 * sqrt(sz.x * sz.x + sz.y * sz.y + h * h)
+			var box := AABB()
+			for part in Models.parts(id):
+				box = box.merge(AABB(part[0] - part[1] / 2.0, part[1]))
+			if box.size.x > sz.x + 0.25 or box.size.z > sz.y + 0.25: # sai bem do lugar que ocupa (toldo, placa de bandeira, ombrelone)
+				ctr = Vector3(2, elev, 2) + box.get_center()
+				rad = box.size.length() / 2.0
+			return {"data": d, "terrain": false, "center": ctr,
 				"pitch": -14.0 if Catalog.mount(id) == "ceiling" else 32.0, # luminária de teto se vê de baixo
-				"radius": 0.5 * sqrt(sz.x * sz.x + sz.y * sz.y + h * h)}
+				"radius": rad}
 		"ceil": # canto de um cômodo visto de baixo
 			var d := BuildData.new(4, 4)
 			var up := d._empty_level()

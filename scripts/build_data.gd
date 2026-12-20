@@ -2085,13 +2085,15 @@ static func wall_kinds(type: String) -> Array:
 
 ## A parede `id` serve para um item que aceita `kinds` ("janela" = qualquer janela)?
 static func _edge_kind_ok(id: String, kinds: Array) -> bool:
-	return id in kinds or ("janela" in kinds and is_window(id))
+	return id in kinds or ("janela" in kinds and is_window(id)) or ("porta" in kinds and Catalog.wall_base(id).begins_with("door"))
 
 
 func _wall_rule(type: String, pos: Vector2i, rot: int) -> String:
 	var kinds := wall_kinds(type)
 	var msg := "Esse item precisa ficar encostado numa parede inteira (sem porta, janela ou cerca)."
-	if "janela" in kinds: # cortinas
+	if "porta" in kinds: # toldos e letreiros de loja
+		msg = "Esse item precisa de parede, porta ou janela atrás (sem cerca)."
+	elif "janela" in kinds: # cortinas
 		msg = "A cortina precisa de parede ou janela atrás (sem porta nem cerca)."
 	elif kinds != SOLID_WALLS:
 		msg = "Essa trepadeira precisa de uma parede, muro ou cerca atrás (sem porta nem janela)."

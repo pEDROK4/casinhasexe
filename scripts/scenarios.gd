@@ -33,7 +33,8 @@ const LIST := [
 		"desc": "Dunas suaves em volta de um poço d'água com palmeiras e cactos floridos."},
 	{"id": "vila", "name": "Rua de vila antiga", "size": [20, 15], "ground": "terra", "season": "outono", "weather": "limpo", "time": 17.5, "live": "fumaca",
 		"desc": "Um lote entre duas casinhas numa rua de paralelepípedos, postes antigos e um café ao lado."},
-	{"id": "estreito", "name": "Terreno entre prédios", "size": [12, 30], "ground": "terra", "season": "verao", "weather": "nublado", "time": 14.0, "live": "varal",
+	{"id": "estreito", "name": "Terreno entre prédios", "size": [12, 30], "ground": "terra", "season": "verao", "weather": "limpo", "time": 14.0, "live": "varal",
+		"light": {"sun": "ffe0b0", "shadow": "9fb4dc", "drop": 6.0},
 		"desc": "Uma faixa estreita e comprida entre duas fachadas, com um poste antigo e uma bicicleta encostada."},
 	{"id": "ruinas", "name": "Ruínas com árvore gigante", "size": [40, 28], "ground": "grama", "season": "verao", "weather": "limpo", "time": 16.5, "live": "folhas",
 		"desc": "Arcos de pedra quebrados, colunas com hera e uma árvore gigante que já faz parte do lugar."},
@@ -57,7 +58,8 @@ static func fixed(id: String) -> bool:
 
 
 ## Luz própria do cenário (vazio = a de sempre): sun = cor do sol de dia, fog = cor da névoa
-## de distância (no lugar do azul do céu), drop = graus a menos na altura do sol (sombras longas).
+## de distância (no lugar do azul do céu), drop = graus a menos na altura do sol (sombras longas),
+## shadow = tom das sombras (a luz ambiente puxa para ele: azulado deixa a tarde mais ensolarada).
 static func light(id: String) -> Dictionary:
 	return find(id).get("light", {}) if id != BAIRRO else {}
 

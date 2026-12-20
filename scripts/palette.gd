@@ -961,6 +961,7 @@ func _build_catalog() -> void:
 			["wall", "door_barn", "Porta de celeiro", "a8473a"],
 			["wall", "door_arch", "Porta em arco", "8a5a2b"],
 			["wall", "door_rustic", "Porta rústica", "7a5434"],
+			["wall", "door_shop", "Porta de loja", "2f5a44"],
 			["wall", "door_linked", "Porta conexa", "8a5a2b"],
 			["wall", "door_opening", "Passagem", "c9c1b3"],
 			["wall", "door_archway", "Arco", "c9c1b3"],
@@ -972,6 +973,9 @@ func _build_catalog() -> void:
 			["wall", "window_round", "Janela redonda", "8fd3ff"],
 			["wall", "window_tall", "Porta-janela", "8fd3ff"],
 			["wall", "window_slim", "Janela basculante", "8fd3ff"],
+			["wall", "window_shop", "Vitrine", "2f5a44"],
+			["wall", "window_small", "Janela pequena", "8fd3ff"],
+			["wall", "window_arched", "Janela em arco", "8fd3ff"],
 			["wall", "window_linked", "Janela conexa", "8fd3ff"],
 		],
 		"telhados": [
