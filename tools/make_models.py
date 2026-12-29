@@ -3906,6 +3906,1290 @@ def cerca_rustica():
     return p
 
 
+# ---------- helpers extra (V2 low-poly) ----------
+
+def _rot_y(pieces, deg, pivot=(0, 0, 0)):
+    """Gira peças em volta do eixo y (graus), passando por pivot."""
+    t = np.radians(deg)
+    c, s_ = np.cos(t), np.sin(t)
+    m = np.array([[c, 0, s_], [0, 1, 0], [-s_, 0, c]])
+    pv = np.array(pivot, float)
+    return [(q[0], (q[1] - pv) @ m.T + pv, q[2] @ m.T, *q[3:]) for q in pieces]
+
+
+def _extrude_x(color, poly_yz, x0, x1):
+    """Extruda um polígono convexo [(y, z)] no eixo x, de x0 a x1."""
+    poly = [np.array(q, float) for q in poly_yz]
+    c = np.mean(poly, 0)
+    vs, ns = [], []
+    pairs = list(zip(poly, poly[1:] + poly[:1]))
+    for x, nx in ((x0, -1), (x1, 1)):
+        for a, b in pairs:
+            for q in (c, a, b):
+                vs.append((x, q[0], q[1]))
+                ns.append((nx, 0, 0))
+    for a, b in pairs:
+        e = b - a
+        n2 = np.array([e[1], -e[0]], float)
+        n2 /= np.linalg.norm(n2) + 1e-12
+        if n2.dot((a + b) / 2.0 - c) < 0:
+            n2 = -n2
+        q = [(x0, a[0], a[1]), (x1, a[0], a[1]), (x1, b[0], b[1]), (x0, b[0], b[1])]
+        for idx in (0, 1, 2, 0, 2, 3):
+            vs.append(q[idx])
+            ns.append((0, n2[0], n2[1]))
+    return [(color, np.array(vs, float), np.array(ns, float))]
+
+
+def _curved_strip_x(color, pts_yz, x0, x1):
+    """Folha curva fina ao longo de [(y, z)], de x0 a x1 (vidro frontal de vitrine)."""
+    vs, ns = [], []
+    pts = [np.array(q, float) for q in pts_yz]
+    norms = []
+    for i in range(len(pts)):
+        p_prev, p_next = pts[max(0, i - 1)], pts[min(len(pts) - 1, i + 1)]
+        t = p_next - p_prev
+        n2 = np.array([t[1], -t[0]], float)
+        n2 /= np.linalg.norm(n2) + 1e-12
+        if n2[1] < -0.2 and n2[0] < 0:
+            n2 = -n2
+        norms.append(n2)
+    for (a, na), (b, nb) in zip(zip(pts, norms), zip(pts[1:], norms[1:])):
+        q = [(x0, a[0], a[1]), (x1, a[0], a[1]), (x1, b[0], b[1]), (x0, b[0], b[1])]
+        qn = [(0, na[0], na[1]), (0, na[0], na[1]), (0, nb[0], nb[1]), (0, nb[0], nb[1])]
+        for idx in (0, 1, 2, 0, 2, 3):
+            vs.append(q[idx])
+            ns.append(qn[idx])
+    return [(color, np.array(vs, float), np.array(ns, float))]
+
+
+# ---------- V2 low-poly: bar, restaurante, lojas, escola, escritório e diversos ----------
+
+@item
+def vitrine_doces():
+    """Vitrine de doces low-poly (2 x 1): base limpa, vidro curvo e doces de leitura clara."""
+    gold, dsteel = "#d4ad5a", "#8b949e"
+    p = rbox("#2d3036", (0, 0, 0), (1.92, 0.08, 0.72), 0.015)
+    p += rbox("main", (0, 0.07, 0), (1.96, 0.62, 0.78), 0.03)
+    for k in range(3):
+        p += rbox("main:-0.14", (-0.6 + k * 0.6, 0.16, 0.382), (0.5, 0.44, 0.03), 0.012)
+    p += rbox("#f4f1ea", (0, 0.69, 0), (2.0, 0.06, 0.84), 0.018)
+    for sx in (-0.68, 0.68):
+        p += tube(STEEL, (sx, 0.75, -0.14), (sx, 1.02, -0.14), 0.018, sides=6)
+    p += box("#d9eeff70", (0, 1.02, -0.06), (1.78, 0.02, 0.38))
+    # Bolos e croissants (prateleira de baixo)
+    p += disc("#f4f1ea", (-0.58, 0.75, 0.04), 0.18, 0.035, "y", 10)
+    p += disc("#f6b4c8", (-0.58, 0.785, 0.04), 0.15, 0.13, "y", 10)
+    p += disc("#f4f1ea", (-0.58, 0.905, 0.04), 0.156, 0.03, "y", 10)
+    p += disc(gold, (0.0, 0.75, 0.04), 0.17, 0.03, "y", 10)
+    p += disc("#5c3824", (0.0, 0.78, 0.04), 0.145, 0.12, "y", 10)
+    p += disc("#3d2215", (0.0, 0.895, 0.04), 0.15, 0.028, "y", 10)
+    p += rbox(dsteel, (0.58, 0.75, 0.04), (0.46, 0.025, 0.32), 0.008)
+    for cx, cz, yw in ((-0.11, -0.02, 18), (0.1, 0.04, -14)):
+        p += blob("#d99a4a", (0.58 + cx, 0.80, 0.04 + cz), (0.16, 0.06, 0.09), yaw=yw, sides=6)
+    # Cupcakes e torta (prateleira de cima)
+    for i, fc in enumerate(("#f8bbd0", "#fff3c4", "#a5d6a7")):
+        cx = -0.58 + i * 0.24
+        p += lathe("#d8a878", (cx, 1.03, -0.06), [(0, 0), (0.05, 0), (0.065, 0.065), (0, 0.065)], 7)
+        p += blob(fc, (cx, 1.115, -0.06), (0.13, 0.075, 0.13), sides=7)
+    p += disc("#d4a15e", (0.48, 1.03, -0.06), 0.14, 0.06, "y", 10)
+    p += disc("#f6d956", (0.48, 1.085, -0.06), 0.12, 0.018, "y", 10)
+    # Vidro curvo de 5 segmentos
+    arc = [(0.75, 0.37), (0.95, 0.33), (1.13, 0.24), (1.26, 0.11), (1.31, -0.06), (1.31, -0.37)]
+    p += rbox(STEEL, (0, 1.305, -0.22), (1.96, 0.04, 0.32), 0.01)
+    side_poly = [(0.75, -0.37)] + arc
+    for sx in (-1, 1):
+        gx = 0.945 * sx
+        p += _extrude_x(GLASS, side_poly, gx - 0.012, gx + 0.012)
+        for a, b in zip(arc, arc[1:]):
+            p += tube(dsteel, (gx, a[0], a[1]), (gx, b[0], b[1]), 0.016, sides=5)
+    p += _curved_strip_x(GLASS, arc, -0.94, 0.94)
+    return p
+
+
+@item
+def chopeira():
+    """Chopeira low-poly (0,5 x 0,25, em cima de móveis): torre em T, 2 torneiras e copo."""
+    gold, dsteel, dark = "#d4ad5a", "#8b949e", "#2d3036"
+    p = rbox(dark, (0, 0, 0.03), (0.42, 0.032, 0.16), 0.008)
+    p += rbox(dsteel, (0, 0.03, 0.035), (0.35, 0.01, 0.11), 0.004)
+    p += lathe(gold, (0, 0.025, -0.045), [(0, 0), (0.072, 0), (0.056, 0.03), (0, 0.03)], 8)
+    p += lathe(STEEL, (0, 0.055, -0.045), [(0, 0), (0.048, 0), (0.052, 0.28), (0, 0.28)], 8)
+    p += tube(STEEL, (-0.15, 0.305, -0.045), (0.15, 0.305, -0.045), 0.042, sides=8)
+    for sx in (-1, 1):
+        p += disc(gold, (0.15 * sx, 0.305, -0.045), 0.042, 0.022 * sx, "x", 8)
+    p += disc(gold, (0, 0.305, 0.0), 0.042, 0.01, "z", 8)
+    p += disc("main", (0, 0.305, 0.008), 0.032, 0.008, "z", 8)
+    for sx, hcol in ((-1, "main"), (1, dark)):
+        fx = 0.095 * sx
+        p += tube(gold, (fx, 0.295, 0.0), (fx, 0.295, 0.048), 0.013, sides=6)
+        p += tube(gold, (fx, 0.295, 0.045), (fx, 0.24, 0.068), 0.011, 0.008, sides=6)
+        h = lathe(hcol, (0, 0, 0), [(0, 0), (0.01, 0), (0.019, 0.095), (0.014, 0.115), (0, 0.115)], 6)
+        p += moved(tilt(h, -10, "x"), (fx, 0.32, 0.032))
+    p += lathe("#d99326", (-0.095, 0.038, 0.068), [(0, 0), (0.025, 0), (0.032, 0.09), (0, 0.09)], 8)
+    p += lathe("#f8f5ee", (-0.095, 0.125, 0.068), [(0, 0), (0.033, 0), (0.028, 0.026), (0, 0.026)], 8)
+    return p
+
+
+@item
+def carrinho_sorvete():
+    """Carrinho de sorvete low-poly (2 x 1): faixa main, rodas de 4 raios e guarda-sol listrado."""
+    gold, dsteel, dark, white = "#d4ad5a", "#8b949e", "#2d3036", "#f4f1ea"
+    p = rbox(white, (0, 0.28, 0), (1.34, 0.56, 0.72), 0.045)
+    p += rbox("main", (0, 0.44, 0), (1.36, 0.2, 0.74), 0.02)
+    p += rbox(STEEL, (0, 0.83, 0), (1.42, 0.055, 0.8), 0.02)
+    for sx in (-1, 1):
+        p += rbox("#dfe5ea", (-0.22 + sx * 0.22, 0.885, -0.08), (0.36, 0.03, 0.42), 0.01)
+    p += box(GLASS, (-0.08, 0.99, 0.24), (0.96, 0.22, 0.22))
+    for k, gc in enumerate(("#f6a6b8", "#a9d6a0", "#f7e4b2")):
+        p += blob(gc, (-0.34 + k * 0.26, 0.94, 0.24), (0.19, 0.1, 0.14), sides=6)
+    for k, sc in enumerate(("#f6a6b8", "#f7e4b2")):
+        cz = 0.04 + k * 0.13
+        p += lathe("#d9a35a", (0.54, 0.885, cz), [(0, 0), (0.012, 0), (0.045, 0.115), (0, 0.115)], 6)
+        p += ball(sc, (0.54, 1.015, cz), 0.044, 6)
+    for sz in (-1, 1):
+        cx, cy, cz, R = -0.26, 0.24, 0.39 * sz, 0.24
+        p += ring(dark, (cx, cy, cz), R, 0.034, 12, 6, "z")
+        p += disc(gold, (cx, cy, cz - 0.025), 0.055, 0.05, "z", 8)
+        for k in range(4):
+            a = k * np.pi / 2.0
+            p += tube(white, (cx, cy, cz), (cx + np.cos(a) * R, cy + np.sin(a) * R, cz), 0.016, sides=4)
+        p += tube(dark, (0.52, 0.0, 0.25 * sz), (0.52, 0.28, 0.25 * sz), 0.03, sides=6)
+        p += tube(dsteel, (0.67, 0.78, 0.26 * sz), (0.9, 0.86, 0.26 * sz), 0.02, sides=6)
+    p += tube("#8a5a2b", (0.9, 0.86, -0.3), (0.9, 0.86, 0.3), 0.03, sides=6)
+    px, pz = -0.58, -0.28
+    p += tube(STEEL, (px, 0.88, pz), (px, 1.98, pz), 0.028, sides=6)
+    for k in range(8):
+        a0, a1 = k * 2 * np.pi / 8, (k + 1) * 2 * np.pi / 8
+        am = (a0 + a1) / 2
+        col = "main" if k % 2 == 0 else white
+        vt = np.array([px, 1.98, pz])
+        va = np.array([px + np.sin(a0) * 0.85, 1.68, pz + np.cos(a0) * 0.85])
+        vb = np.array([px + np.sin(a1) * 0.85, 1.68, pz + np.cos(a1) * 0.85])
+        fn = np.cross(va - vt, vb - vt)
+        fn = (fn if fn[1] >= 0 else -fn) / (np.linalg.norm(fn) + 1e-12)
+        p.append((col, np.array([vt, va, vb], float), np.array([fn, fn, fn], float)))
+        flap = box(col, (0, -0.06, 0), (float(np.linalg.norm(vb - va)), 0.12, 0.022))
+        p += moved(_rot_y(flap, np.degrees(am)), (va + vb) / 2)
+    p += ball(gold, (px, 2.01, pz), 0.045, 6)
+    return p
+
+
+@item
+def banca_flores():
+    """Banca de flores low-poly (2 x 1): cavalete em A, 12 baldes robustos e placa limpa."""
+    p = []
+    for sx in (-1, 1):
+        p += tube("main:-0.16", (0.9 * sx, 0.0, 0.34), (0.9 * sx, 1.24, -0.34), 0.046, sides=4)
+        p += tube("main:-0.16", (0.9 * sx, 0.0, -0.34), (0.9 * sx, 1.24, -0.34), 0.046, sides=4)
+    tiers = [
+        (0.2, 0.24, [("#f4f1ea", "#fdd835", "c"), ("#e57373", "#f8bbd0", "c"), ("#e06078", "#f07c5a", "c"), ("", "", "l")]),
+        (0.56, -0.02, [("", "", "l"), ("", "", "s"), ("#f07c5a", "#e86a88", "c"), ("#f4f1ea", "#fdd835", "c")]),
+        (0.92, -0.26, [("", "", "s"), ("#e57373", "#f8bbd0", "c"), ("", "", "l"), ("", "", "s")]),
+    ]
+    for sy, sz, pots in tiers:
+        p += rbox("main", (0, sy, sz), (1.9, 0.055, 0.3), 0.015)
+        for k, (c1, c2, kd) in enumerate(pots):
+            bx, by = -0.66 + k * 0.44, sy + 0.052
+            p += lathe("#9aa4ad", (bx, by, sz), [(0, 0), (0.1, 0), (0.135, 0.22), (0, 0.22)], 8)
+            p += blob("#4c8c3e", (bx, by + 0.24, sz), (0.25, 0.12, 0.25), sides=6)
+            if kd == "s":
+                for ox, oy, oz in ((-0.055, 0.36, 0.02), (0.065, 0.31, 0.05)):
+                    p += disc("#f5c632", (bx + ox, by + oy, sz + oz), 0.064, 0.022, "z", 7)
+                    p += ball("#50311d", (bx + ox, by + oy, sz + oz + 0.012), 0.028, 6)
+            elif kd == "l":
+                for ox, oz, h in ((-0.05, 0.02, 0.18), (0.05, -0.02, 0.2), (0.0, 0.04, 0.16)):
+                    p += blob("#9575cd", (bx + ox, by + 0.34, sz + oz), (0.065, h, 0.065), sides=5)
+            else:
+                for ox, oy, oz, cc in ((-0.06, 0.31, 0.02, c1), (0.06, 0.32, -0.02, c2), (0.0, 0.35, 0.04, c1)):
+                    p += ball(cc, (bx + ox, by + oy, sz + oz), 0.062, 6)
+    p += rbox("main:-0.2", (0, 1.26, -0.34), (1.12, 0.28, 0.055), 0.015)
+    p += box("#2f3a33", (0, 1.4, -0.308), (1.0, 0.2, 0.012))
+    p += box("#f4f1ea", (0, 1.425, -0.298), (0.58, 0.028, 0.006))
+    p += box("#e8c14a", (0, 1.37, -0.298), (0.4, 0.016, 0.006))
+    return p
+
+
+@item
+def letreiro_neon():
+    """Letreiro neon 'BAR' (1,5 x 0,25 na parede): a parte 0 é o neon que acende."""
+    segs = {
+        "B": [(0, 0, 0, 1), (0, 1, 0.78, 1), (0, 0.5, 0.78, 0.5), (0, 0, 0.78, 0), (0.78, 0.5, 0.78, 1), (0.78, 0, 0.78, 0.5)],
+        "A": [(0, 0, 0.4, 1), (0.4, 1, 0.8, 0), (0.16, 0.4, 0.64, 0.4)],
+        "R": [(0, 0, 0, 1), (0, 1, 0.75, 1), (0.75, 1, 0.75, 0.55), (0, 0.55, 0.75, 0.55), (0.25, 0.55, 0.8, 0)],
+    }
+    lit = tube("main", (-0.48, 0.12, -0.065), (0.48, 0.12, -0.065), 0.018, sides=6)
+    for i, ch in enumerate("BAR"):
+        ox = -0.46 + i * 0.36
+        for x0, y0, x1, y1 in segs[ch]:
+            lit += tube("main", (ox + x0 * 0.24, 0.2 + y0 * 0.28, -0.065), (ox + x1 * 0.24, 0.2 + y1 * 0.28, -0.065), 0.017, sides=6)
+    # Parte 0 = lamp
+    body = rbox("#1f2026", (0, 0.05, -0.105), (1.42, 0.52, 0.05), 0.025)
+    body += rbox("#2d3036", (0, 0.07, -0.095), (1.36, 0.48, 0.02), 0.02)
+    return tag(lit, "lamp") + body
+
+
+@item
+def alvo_dardos():
+    """Alvo de dardos (0,5 x 0,25 na parede): armarinho aberto, anéis coloridos e 2 dardos."""
+    p = rbox("#6b3e26", (0, 0.02, -0.1), (0.48, 0.48, 0.06), 0.015)
+    for sx in (-1, 1):
+        # Portas encostadas nas dobradiças laterais, levemente abertas
+        door = rbox("#58321e", (0.08 * sx, 0, 0), (0.17, 0.46, 0.03), 0.01)
+        p += moved(_rot_y(door, -28 * sx), (0.235 * sx, 0.03, -0.075))
+    # Alvo concêntrico
+    for r, col, t in ((0.19, "#1f2026", 0.022), (0.155, "#c0392b", 0.026), (0.125, "#f4f1ea", 0.03), (0.075, "#2f6b4a", 0.034), (0.032, "#c0392b", 0.038)):
+        p += disc(col, (0, 0.26, -0.075), r, t, "z", 12)
+    # 2 dardos espetados
+    for x, y, col in ((0.03, 0.28, "#e0b23a"), (-0.07, 0.22, "#2e86c1")):
+        p += tube("#cfd6dc", (x, y, -0.04), (x + 0.03, y + 0.02, 0.05), 0.008, sides=5)
+        p += blob(col, (x + 0.036, y + 0.024, 0.065), (0.032, 0.032, 0.045), sides=5)
+    return p
+
+
+@item
+def jukebox():
+    """Jukebox retrô (1 x 1): parte 0 é o arco luminoso que acende."""
+    # Arco luminoso (parte 0 = lamp)
+    arc = []
+    segs = 8
+    for k in range(segs):
+        a0 = np.pi * k / segs
+        a1 = np.pi * (k + 1) / segs
+        arc += tube("#ffb347", (np.cos(a0) * 0.42, 0.96 + np.sin(a0) * 0.42, 0.27), (np.cos(a1) * 0.42, 0.96 + np.sin(a1) * 0.42, 0.27), 0.045, sides=6)
+    for sx in (-1, 1):
+        arc += tube("#ffb347", (0.42 * sx, 0.2, 0.27), (0.42 * sx, 0.96, 0.27), 0.042, sides=6)
+    body = rbox("main", (0, 0, -0.02), (0.86, 1.0, 0.58), 0.04)
+    body += _extrude_x("main", [(0.92 + np.sin(a) * 0.44, np.cos(a) * 0.001) for a in np.linspace(0, np.pi, 9)], -0.43, 0.43) if False else []
+    # Topo arqueado facetado
+    poly = [(-0.43, 0.96)] + [(np.cos(a) * 0.43, 0.96 + np.sin(a) * 0.43) for a in np.linspace(np.pi, 0, 9)] + [(0.43, 0.96)]
+    body += extrude("main", poly, -0.31, 0.27)
+    # Moldura cromada da base, janela de discos e grade de som
+    body += rbox("#2d3036", (0, 0, 0), (0.9, 0.08, 0.64), 0.02)
+    body += rbox("#e8f0f2", (0, 0.78, 0.265), (0.56, 0.34, 0.03), 0.015)
+    body += rbox("#2b2d33", (0, 0.81, 0.278), (0.48, 0.24, 0.015), 0.006)
+    for k, rc in enumerate(("#e57373", "#ffd54f", "#81c784", "#64b5f6")):
+        body += disc(rc, (-0.15 + k * 0.1, 0.92, 0.29), 0.045, 0.014, "z", 8)
+    # Grade do alto-falante
+    body += rbox("#d4ad5a", (0, 0.14, 0.268), (0.56, 0.48, 0.03), 0.02)
+    body += rbox("#6b4a2b", (0, 0.17, 0.28), (0.48, 0.4, 0.016), 0.012)
+    for k in range(5):
+        body += box("#d4ad5a", (-0.16 + k * 0.08, 0.37, 0.292), (0.022, 0.34, 0.01))
+    # Botões de seleção
+    for k in range(5):
+        body += rbox(("#f4f1ea", "#e57373", "#f4c430")[k % 3], (-0.18 + k * 0.09, 0.65, 0.278), (0.05, 0.04, 0.035), 0.006)
+    return tag(arc, "lamp") + body
+
+
+@item
+def balde_cerveja():
+    """Balde de cerveja (0,25 x 0,25, em cima de móveis): balde inox, gelo e 3 garrafas."""
+    p = lathe(STEEL, (0, 0, 0), [(0, 0), (0.08, 0), (0.11, 0.16), (0, 0.16)], 8)
+    p += ring("#8b949e", (0, 0.155, 0), 0.108, 0.009, 8, 5, "y")
+    for k in range(4):
+        a = k * np.pi / 2 + 0.3
+        p += blob("#dff2fa", (np.cos(a) * 0.045, 0.16, np.sin(a) * 0.045), (0.075, 0.055, 0.07), sides=5)
+    for ang, col in ((0, "#6d3b22"), (120, "#2e7d32"), (240, "#6d3b22")):
+        g = lathe(col, (0, 0, 0), [(0, 0), (0.026, 0), (0.026, 0.11), (0.012, 0.17), (0.013, 0.21), (0, 0.21)], 7)
+        g += disc("#d4ad5a", (0, 0.208, 0), 0.014, 0.01, "y", 6)
+        p += moved(_rot_y(tilt(g, 18, "z"), ang), (np.cos(np.radians(ang)) * 0.035, 0.08, np.sin(np.radians(ang)) * 0.035))
+    return p
+
+
+@item
+def adega_vinho():
+    """Adega de vinhos (1 x 1): estante de madeira com garrafas deitadas e taças no topo."""
+    p = rbox("main", (0, 0, -0.02), (0.86, 1.32, 0.56), 0.025)
+    p += rbox("main:-0.18", (0, 0.06, 0.245), (0.76, 1.18, 0.04), 0.01)
+    p += rbox("main:0.12", (0, 1.31, 0), (0.94, 0.06, 0.64), 0.018)
+    for row in range(4):
+        sy = 0.16 + row * 0.26
+        p += box("main", (0, sy, 0.02), (0.78, 0.03, 0.52))
+        for k in range(4):
+            bx = -0.26 + k * 0.173
+            col = ("#2e5a3a", "#6d2b2e", "#2b3a2e")[(row + k) % 3]
+            p += lathe(col, (bx, sy + 0.065, -0.02), [(0, 0), (0.046, 0), (0.046, 0.28), (0.02, 0.36), (0.02, 0.42), (0, 0.42)], 7, "z")
+            p += disc("#d4ad5a", (bx, sy + 0.065, 0.39), 0.021, 0.02, "z", 6)
+    # 2 taças no topo
+    for sx in (-1, 1):
+        tx = 0.2 * sx
+        p += lathe(GLASS, (tx, 1.37, 0.05), [(0, 0), (0.045, 0), (0.01, 0.02), (0.008, 0.09), (0.048, 0.14), (0.042, 0.21), (0, 0.21)], 8)
+    return p
+
+
+@item
+def quadro_cardapio():
+    """Cavalete de cardápio (0,5 x 0,5): lousa de calçada em A com giz."""
+    p = []
+    for sd in (-1, 1):
+        panel = rbox("main", (0, 0.0, 0), (0.48, 0.88, 0.04), 0.012)
+        panel += box("#2f3a33", (0, 0.48, 0.022 if sd > 0 else -0.022), (0.4, 0.66, 0.008))
+        fz = 0.029 if sd > 0 else -0.029
+        panel += box("#e8c14a", (0, 0.72, fz), (0.28, 0.028, 0.005))
+        for k in range(3):
+            panel += box("#f4f1ea", (-0.02, 0.6 - k * 0.1, fz), (0.26 - k * 0.03, 0.02, 0.005))
+        p += moved(tilt(panel, -12 * sd, "x"), (0, 0.0, 0.18 * sd))
+    return p
+
+
+@item
+def recepcao_restaurante():
+    """Recepção / púlpito (1 x 1): madeira clássica, livro de reservas e luminária."""
+    p = rbox("main:-0.18", (0, 0, 0), (0.76, 0.08, 0.54), 0.015)
+    p += rbox("main", (0, 0.07, 0), (0.7, 0.96, 0.48), 0.025)
+    p += rbox("main:-0.14", (0, 0.2, 0.245), (0.52, 0.64, 0.025), 0.012)
+    p += rbox("main:0.12", (0, 1.03, 0.02), (0.82, 0.06, 0.58), 0.018)
+    # Púlpito inclinado com livro aberto
+    top = rbox("main:0.1", (0, 0, 0), (0.58, 0.04, 0.4), 0.01)
+    top += rbox("#f4f1ea", (0, 0.04, 0), (0.38, 0.03, 0.26), 0.008)
+    top += box("#c0392b", (0.04, 0.072, 0), (0.02, 0.008, 0.27))
+    p += moved(tilt(top, 16, "x"), (0, 1.12, -0.02))
+    # Pequena luminária de latão
+    p += tube("#d4ad5a", (0.28, 1.08, -0.14), (0.28, 1.24, -0.1), 0.016, sides=6)
+    p += disc("#d4ad5a", (0.28, 1.23, -0.06), 0.055, 0.035, "y", 8)
+    return p
+
+
+@item
+def carteira_escolar():
+    """Carteira escolar (1 x 1): mesa e cadeira presas numa estrutura metálica (olhando para +z)."""
+    steel = "#6f7780"
+    # Base metálica e pernas
+    for sx in (-1, 1):
+        p = [] if sx == -1 else p
+        x = 0.28 * sx
+        p += tube(steel, (x, 0, 0.34), (x, 0.72, 0.34), 0.022, sides=6)
+        p += tube(steel, (x, 0, -0.34), (x, 0.44, -0.34), 0.022, sides=6)
+        p += tube(steel, (x, 0.14, -0.34), (x, 0.14, 0.34), 0.02, sides=6)
+    # Tampo inclinado leve + porta-livros
+    p += rbox("main", (0, 0.72, 0.22), (0.76, 0.05, 0.48), 0.015)
+    p += rbox("#4f5560", (0, 0.59, 0.22), (0.64, 0.12, 0.36), 0.01)
+    # Cadeira presa (encosto voltado para -z, aluno olha para +z)
+    p += rbox("main", (0, 0.43, -0.22), (0.48, 0.045, 0.4), 0.016)
+    for sx in (-1, 1):
+        p += tube(steel, (0.18 * sx, 0.44, -0.38), (0.18 * sx, 0.8, -0.4), 0.018, sides=6)
+    p += rbox("main", (0, 0.68, -0.41), (0.48, 0.16, 0.045), 0.016)
+    return p
+
+
+@item
+def mesa_infantil():
+    """Mesa infantil (2 x 2, tampo em 0,44): mesa redonda baixa e 4 cadeirinhas coloridas."""
+    p = lathe("#f2efe8", (0, 0.39, 0), [(0, 0), (0.66, 0), (0.66, 0.05), (0, 0.05)], 12)
+    for k in range(4):
+        a = k * np.pi / 2 + np.pi / 4
+        p += tube("#c9a574", (np.cos(a) * 0.44, 0, np.sin(a) * 0.44), (np.cos(a) * 0.44, 0.4, np.sin(a) * 0.44), 0.036, sides=6)
+    cols = ("#e57373", "#fdd835", "#64b5f6", "#81c784")
+    for k, cc in enumerate(cols):
+        ch = []
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                ch += tube(cc, (0.12 * sx, 0, 0.12 * sz), (0.12 * sx, 0.25 if sz > 0 else 0.5, 0.12 * sz), 0.022, sides=5)
+        ch += rbox(cc, (0, 0.24, 0), (0.34, 0.04, 0.34), 0.015)
+        ch += rbox(cc, (0, 0.4, -0.14), (0.34, 0.14, 0.04), 0.015)
+        ang = k * 90
+        rad = np.radians(ang)
+        p += moved(_rot_y(ch, ang + 180), (np.sin(rad) * 0.72, 0, np.cos(rad) * 0.72))
+    return p
+
+
+@item
+def lousa():
+    """Lousa (3 x 0,25 na parede): quadro verde com moldura, giz e apagador."""
+    p = rbox("#8a5a2b", (0, 0, -0.1), (2.92, 1.02, 0.055), 0.016)
+    p += box("main", (0, 0.51, -0.072), (2.76, 0.88, 0.012))
+    for k, (w, y) in enumerate(((1.1, 0.78), (0.85, 0.62), (1.3, 0.46), (0.7, 0.32))):
+        p += box("#f4f1ea", (-0.65 + w / 2 + (k % 2) * 0.18, y, -0.063), (w, 0.028, 0.005))
+    # Bandeja, gizes e apagador
+    p += rbox("#6f4722", (0, -0.01, -0.055), (2.76, 0.045, 0.1), 0.01)
+    p += rbox("#33353c", (0.8, 0.032, -0.05), (0.18, 0.045, 0.065), 0.008)
+    for k, cc in enumerate(("#f4f1ea", "#fdd835", "#f8bbd0")):
+        p += tube(cc, (-0.5 + k * 0.16, 0.042, -0.05), (-0.41 + k * 0.16, 0.042, -0.05), 0.01, sides=5)
+    return p
+
+
+@item
+def quadro_branco():
+    """Quadro branco (2 x 0,25 na parede): moldura de alumínio, rabiscos e canetas."""
+    p = rbox("#b8c0c8", (0, 0, -0.1), (1.92, 0.92, 0.05), 0.015)
+    p += box("#fbfbfb", (0, 0.46, -0.073), (1.82, 0.82, 0.01))
+    for k, (x, y, w, c) in enumerate(((-0.35, 0.72, 0.65, "#1e88e5"), (-0.25, 0.56, 0.9, "#2d3036"), (-0.42, 0.4, 0.5, "#e53935"), (0.35, 0.34, 0.42, "#43a047"))):
+        p += box(c, (x, y, -0.065), (w, 0.03, 0.005))
+    p += rbox("#98a3ad", (0, 0.0, -0.055), (1.6, 0.04, 0.09), 0.01)
+    for k, cc in enumerate(("#1e88e5", "#e53935")):
+        p += tube(cc, (-0.3 + k * 0.18, 0.042, -0.045), (-0.18 + k * 0.18, 0.042, -0.045), 0.012, sides=6)
+    p += rbox("#2d3036", (0.4, 0.035, -0.045), (0.16, 0.04, 0.06), 0.008)
+    return p
+
+
+@item
+def mapa_mundi():
+    """Mapa-múndi (1,5 x 0,25 na parede): oceano azul e continentes em relevo simples."""
+    p = rbox("#8a5a2b", (0, 0, -0.1), (1.46, 0.82, 0.045), 0.014)
+    p += box("#6fb2e6", (0, 0.41, -0.076), (1.36, 0.72, 0.01))
+    for cx, cy, w, h, col in (
+        (-0.44, 0.55, 0.32, 0.22, "#8bc34a"), (-0.34, 0.28, 0.16, 0.26, "#f4d03f"),
+        (0.02, 0.54, 0.22, 0.18, "#8bc34a"), (0.06, 0.31, 0.2, 0.24, "#f4d03f"),
+        (0.38, 0.52, 0.38, 0.22, "#8bc34a"), (0.48, 0.22, 0.18, 0.12, "#f4d03f"),
+    ):
+        p += rbox(col, (cx, cy - h / 2, -0.072), (w, h, 0.012), 0.02)
+    return p
+
+
+@item
+def mural_cortica():
+    """Mural de cortiça (1 x 0,25 na parede): bilhetes coloridos com alfinetes."""
+    p = rbox("#8a5a2b", (0, 0, -0.1), (0.96, 0.62, 0.045), 0.014)
+    p += box("#c9a06a", (0, 0.31, -0.076), (0.86, 0.52, 0.01))
+    notes = (
+        (-0.28, 0.42, 0.18, 0.16, "#fff59d", -5), (0.02, 0.44, 0.2, 0.18, "#f4f1ea", 4),
+        (0.28, 0.4, 0.17, 0.18, "#f8bbd0", -3), (-0.2, 0.19, 0.22, 0.14, "#b3e5fc", 3),
+        (0.16, 0.18, 0.19, 0.16, "#c5e1a5", -6),
+    )
+    for nx, ny, w, h, col, deg in notes:
+        nt = box(col, (0, 0, 0), (w, h, 0.01))
+        nt += ball("#c0392b", (0, h / 2 - 0.02, 0.012), 0.016, 6)
+        p += moved(tilt(nt, deg, "z"), (nx, ny, -0.068))
+    return p
+
+
+@item
+def cartaz_alfabeto():
+    """Cartaz do alfabeto (2 x 0,25 na parede): 8 cartões coloridos com letras estilizadas."""
+    cols = ("#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5", "#8e24aa")
+    strokes = [
+        [(0, -0.04, 0, 0.05), (0, 0.05, 0.06, 0.05), (0.06, -0.04, 0.06, 0.05), (0, 0.005, 0.06, 0.005)], # A-like
+        [(0, -0.04, 0, 0.05), (0, 0.05, 0.055, 0.05), (0, 0.005, 0.055, 0.005), (0, -0.04, 0.055, -0.04), (0.055, -0.04, 0.055, 0.05)], # B
+        [(0, -0.04, 0, 0.05), (0, 0.05, 0.055, 0.05), (0, -0.04, 0.055, -0.04)], # C
+        [(0, -0.04, 0, 0.05), (0, 0.05, 0.05, 0.03), (0.05, 0.03, 0.05, -0.02), (0.05, -0.02, 0, -0.04)], # D
+        [(0, -0.04, 0, 0.05), (0, 0.05, 0.055, 0.05), (0, 0.005, 0.045, 0.005), (0, -0.04, 0.055, -0.04)], # E
+        [(0, -0.04, 0, 0.05), (0, 0.05, 0.055, 0.05), (0, 0.005, 0.045, 0.005)], # F
+        [(0, -0.04, 0, 0.05), (0, 0.05, 0.055, 0.05), (0, -0.04, 0.055, -0.04), (0.055, -0.04, 0.055, 0.005)], # G
+        [(0, -0.04, 0, 0.05), (0.055, -0.04, 0.055, 0.05), (0, 0.005, 0.055, 0.005)], # H
+    ]
+    p = []
+    for k in range(8):
+        x = -0.84 + k * 0.24
+        p += rbox(cols[k % 6], (x, 0.0, -0.1), (0.21, 0.24, 0.036), 0.014)
+        for x0, y0, x1, y1 in strokes[k]:
+            p += tube("#f4f1ea", (x - 0.028 + x0, 0.115 + y0, -0.078), (x - 0.028 + x1, 0.115 + y1, -0.078), 0.011, sides=4)
+    return p
+
+
+@item
+def armario_escolar():
+    """Armários escolares (2 x 1): 4 lockers com venezianas, puxadores e plaquinhas."""
+    p = rbox("#2d3036", (0, 0, 0), (1.94, 0.08, 0.56), 0.015)
+    p += rbox("main", (0, 0.07, 0), (1.96, 1.44, 0.58), 0.022)
+    for k in range(4):
+        x = -0.72 + k * 0.48
+        p += rbox("main:-0.12", (x, 0.13, 0.285), (0.43, 1.32, 0.026), 0.012)
+        # Venezianas simples
+        for j in range(3):
+            p += box("main:-0.32", (x, 1.24 - j * 0.05, 0.302), (0.24, 0.02, 0.01))
+        p += box("#f4f1ea", (x, 1.37, 0.302), (0.11, 0.05, 0.01))
+        p += rbox("#cfd6dc", (x + 0.14, 0.72, 0.305), (0.032, 0.13, 0.03), 0.008)
+    return p
+
+
+@item
+def microscopio():
+    """Microscópio (0,25 x 0,25, em cima de móveis): base, braço curvo, platina e ocular."""
+    dark = "#2d3036"
+    p = rbox(dark, (0, 0, 0), (0.17, 0.032, 0.2), 0.01)
+    p += tube("main", (0, 0.03, -0.06), (0, 0.22, -0.08), 0.024, 0.02, sides=6)
+    p += tube("main", (0, 0.21, -0.08), (0, 0.27, -0.01), 0.022, sides=6)
+    p += rbox(dark, (0, 0.12, 0.02), (0.13, 0.018, 0.12), 0.006)
+    p += box("#bfe0eeaa", (0, 0.14, 0.02), (0.06, 0.006, 0.03))
+    # Tubo da ocular e objetiva
+    top = tube("main", (0, 0, 0), (0, 0.15, 0), 0.022, 0.018, sides=8)
+    top += disc(dark, (0, 0.14, 0), 0.024, 0.022, "y", 8)
+    p += moved(tilt(top, -28, "x"), (0, 0.23, 0.015))
+    p += tube("#cfd6dc", (0, 0.175, 0.02), (0, 0.23, 0.02), 0.014, sides=6)
+    return p
+
+
+@item
+def bebedouro():
+    """Bebedouro de escola (0,5 x 0,5): gabinete de inox, bica curva e botão."""
+    p = rbox("#2d3036", (0, 0, 0), (0.42, 0.06, 0.42), 0.012)
+    p += rbox("main", (0, 0.05, 0), (0.44, 0.84, 0.44), 0.03)
+    p += rbox("#cfd6dc", (0, 0.87, 0), (0.48, 0.07, 0.48), 0.022)
+    p += disc("#5d6670", (0, 0.935, 0.02), 0.16, 0.015, "y", 10)
+    p += tube("#cfd6dc", (0, 0.94, -0.14), (0, 1.03, -0.09), 0.02, sides=6)
+    p += tube("#cfd6dc", (0, 1.025, -0.09), (0, 1.0, -0.04), 0.014, sides=6)
+    p += rbox("#2e86c1", (0, 0.82, 0.222), (0.14, 0.05, 0.035), 0.01)
+    return p
+
+
+@item
+def impressora():
+    """Impressora multifuncional (1 x 1): gavetas, scanner, painel e folha saindo."""
+    p = rbox("#2d3036", (0, 0, 0), (0.76, 0.07, 0.66), 0.015)
+    p += rbox("main", (0, 0.06, 0), (0.78, 0.82, 0.68), 0.03)
+    for k in range(2):
+        p += rbox("main:-0.12", (0, 0.13 + k * 0.24, 0.34), (0.64, 0.2, 0.03), 0.01)
+        p += box("#4b525b", (0, 0.27 + k * 0.24, 0.36), (0.18, 0.028, 0.015))
+    # Fenda de saída + folha
+    p += rbox("#2d3036", (0, 0.64, 0.24), (0.58, 0.1, 0.24), 0.012)
+    p += box("#f4f1ea", (0, 0.68, 0.33), (0.36, 0.012, 0.28))
+    # Tampa scanner + painel
+    p += rbox("main:0.06", (0, 0.88, -0.02), (0.8, 0.09, 0.64), 0.022)
+    p += rbox("#2d3036", (0.2, 0.91, 0.29), (0.28, 0.08, 0.12), 0.015)
+    p += box("#64b5f6", (0.14, 0.96, 0.35), (0.11, 0.04, 0.01))
+    p += ball("#43a047", (0.27, 0.96, 0.35), 0.018, 6)
+    return p
+
+
+@item
+def bebedouro_galao():
+    """Bebedouro de galão (0,5 x 0,5): coluna branca, 2 torneiras e galão azul translúcido."""
+    p = rbox("main", (0, 0, 0), (0.4, 0.96, 0.4), 0.035)
+    p += rbox("#2d3036", (0, 0.56, 0.18), (0.28, 0.05, 0.12), 0.012)
+    for sx, cc in ((-1, "#1e88e5"), (1, "#e53935")):
+        p += rbox(cc, (0.06 * sx, 0.72, 0.195), (0.045, 0.075, 0.05), 0.01)
+    # Galão azul translúcido
+    p += disc("#cfd6dc", (0, 0.955, 0), 0.15, 0.03, "y", 10)
+    p += lathe("#6fb7e6aa", (0, 0.98, 0), [(0, 0), (0.06, 0), (0.06, 0.07), (0.165, 0.13), (0.165, 0.46), (0.14, 0.52), (0, 0.52)], 10)
+    p += disc("#3f74ad", (0, 1.49, 0), 0.055, 0.04, "y", 8)
+    return p
+
+
+@item
+def estacao_trabalho():
+    """Baia de trabalho (2 x 2): divisórias, mesa em L, monitor, teclado e post-its."""
+    # Divisórias em L
+    p = rbox("main", (0, 0, -0.88), (1.92, 1.18, 0.09), 0.025)
+    p += rbox("main", (-0.91, 0, 0), (0.09, 1.18, 1.84), 0.025)
+    p += rbox("#8b949e", (0, 1.16, -0.88), (1.94, 0.04, 0.11), 0.01)
+    p += rbox("#8b949e", (-0.91, 1.16, 0), (0.11, 0.04, 1.86), 0.01)
+    # Tampo de mesa em L
+    wood = "#c9a574"
+    p += rbox(wood, (0.04, 0.72, -0.45), (1.82, 0.055, 0.8), 0.015)
+    p += rbox(wood, (-0.48, 0.72, 0.3), (0.78, 0.055, 0.86), 0.015)
+    for lx, lz in ((0.86, -0.14), (0.86, -0.76), (-0.8, 0.64), (-0.16, 0.64)):
+        p += tube("#4b525b", (lx, 0, lz), (lx, 0.73, lz), 0.032, sides=6)
+    # Monitor, teclado e mouse
+    p += rbox("#2d3036", (0.16, 0.77, -0.62), (0.2, 0.025, 0.16), 0.008)
+    p += box("#2d3036", (0.16, 0.86, -0.64), (0.05, 0.16, 0.04))
+    p += rbox("#2d3036", (0.16, 0.9, -0.62), (0.62, 0.36, 0.04), 0.015)
+    p += box("#6fb2e6", (0.16, 1.08, -0.597), (0.56, 0.3, 0.01))
+    p += rbox("#cfd6dc", (0.16, 0.77, -0.28), (0.38, 0.022, 0.13), 0.006)
+    p += blob("#2d3036", (0.46, 0.785, -0.28), (0.06, 0.03, 0.09), sides=6)
+    # Post-its e copo de canetas
+    p += box("#fff59d", (-0.36, 0.99, -0.818), (0.12, 0.12, 0.012))
+    p += box("#f8bbd0", (-0.19, 0.94, -0.818), (0.12, 0.12, 0.012))
+    p += lathe("#5b86bd", (-0.58, 0.775, -0.52), [(0, 0), (0.045, 0), (0.05, 0.11), (0, 0.11)], 7)
+    return p
+
+
+@item
+def telefone():
+    """Telefone de mesa (0,25 x 0,25, em cima de móveis): base inclinada, botões e monofone."""
+    base = rbox("main", (0, 0, 0), (0.18, 0.06, 0.17), 0.016)
+    for r in range(3):
+        for c in range(3):
+            base += box("#cfd6dc", (-0.01 + c * 0.032, 0.064, -0.02 + r * 0.032), (0.02, 0.012, 0.02))
+    p = moved(tilt(base, 14, "x"), (0, 0.018, 0))
+    # Monofone clássico no descanso esquerdo
+    p += rbox("main:-0.18", (-0.058, 0.072, 0.0), (0.048, 0.028, 0.185), 0.012)
+    for sz in (-0.08, 0.08):
+        p += rbox("main:-0.18", (-0.058, 0.055, sz), (0.05, 0.032, 0.044), 0.014)
+    return p
+
+
+@item
+def porta_documentos():
+    """Porta-documentos (0,5 x 0,25, em cima de móveis): 3 bandejas com papéis."""
+    p = []
+    for k in range(3):
+        y = k * 0.085
+        p += rbox("main", (0, y, 0), (0.36, 0.026, 0.24), 0.008)
+        for sx in (-1, 1):
+            p += box("main:-0.15", (0.17 * sx, y + 0.03, 0), (0.02, 0.06, 0.24))
+        p += box("#f4f1ea", (0.01 * (k - 1), y + 0.035, 0.01), (0.28, 0.03, 0.19))
+    return p
+
+
+@item
+def fragmentadora():
+    """Fragmentadora (0,5 x 0,25): cesto com tiras, cabeçote cinza e folha entrando."""
+    p = rbox("#2d3036", (0, 0, 0), (0.36, 0.42, 0.24), 0.02)
+    p += box("#e8e4daaa", (0, 0.2, 0.12), (0.2, 0.22, 0.016))
+    p += rbox("main", (0, 0.41, 0), (0.39, 0.11, 0.27), 0.022)
+    p += box("#1f2026", (0, 0.518, 0.02), (0.26, 0.014, 0.028))
+    p += ball("#43a047", (0.13, 0.525, 0.08), 0.018, 6)
+    p += moved(tilt(box("#f4f1ea", (0, 0.08, 0), (0.2, 0.16, 0.008)), -12, "x"), (0, 0.52, 0.02))
+    return p
+
+
+@item
+def airfryer():
+    """Airfryer (0,5 x 0,5, em cima de móveis): corpo arredondado, cesto, alça em D e visor."""
+    p = rbox("main", (0, 0, -0.02), (0.34, 0.38, 0.36), 0.065)
+    p += rbox("main:-0.14", (0, 0.04, 0.13), (0.28, 0.18, 0.09), 0.025)
+    # Alça vertical em D na frente do cesto
+    for y in (0.085, 0.175):
+        p += tube("#cfd6dc", (0, y, 0.165), (0, y, 0.22), 0.014, sides=6)
+    p += tube("#cfd6dc", (0, 0.075, 0.22), (0, 0.185, 0.22), 0.018, sides=6)
+    p += disc("#2d3036", (0, 0.372, 0.0), 0.1, 0.022, "y", 10)
+    p += box("#64b5f6", (0, 0.31, 0.155), (0.12, 0.05, 0.014))
+    return p
+
+
+@item
+def whisky():
+    """Garrafa de whisky (0,25 x 0,25, em cima de móveis): garrafa âmbar com rótulo e copo."""
+    p = rbox("#b5651d", (-0.035, 0, 0), (0.09, 0.18, 0.09), 0.018)
+    p += lathe("#b5651d", (-0.035, 0.17, 0), [(0, 0), (0.04, 0), (0.018, 0.04), (0.018, 0.09), (0, 0.09)], 8)
+    p += disc("#2d3036", (-0.035, 0.255, 0), 0.022, 0.028, "y", 8)
+    p += box("#f3e0b0", (-0.035, 0.09, 0.046), (0.072, 0.075, 0.006))
+    # Copo baixo com whisky e gelo
+    p += lathe("#e6f2f677", (0.07, 0, 0.035), [(0, 0), (0.032, 0), (0.036, 0.078), (0, 0.078)], 8)
+    p += lathe("#c8751f", (0.07, 0.01, 0.035), [(0, 0), (0.029, 0), (0.032, 0.042), (0, 0.042)], 8)
+    return p
+
+
+@item
+def bong():
+    """Bong de vidro (0,25 x 0,25, em cima de móveis): base redonda, tubo e haste lateral."""
+    p = lathe("#9fd8e8aa", (0, 0, 0), [(0, 0), (0.075, 0), (0.088, 0.06), (0.038, 0.12), (0.036, 0.34), (0.048, 0.355), (0.048, 0.375), (0, 0.375)], 10)
+    p += tube("#7fb8c8", (0.035, 0.08, 0.01), (0.115, 0.16, 0.035), 0.014, sides=6)
+    p += lathe("#6ca3b3", (0.12, 0.15, 0.038), [(0, 0), (0.012, 0), (0.026, 0.026), (0, 0.026)], 7)
+    return p
+
+
+@item
+def baseado():
+    """Baseado (0,25 x 0,25, em cima de móveis): cinzeiro baixo com cone, piteira e brasa."""
+    p = lathe("#cfd6dc", (0, 0, 0), [(0, 0), (0.085, 0), (0.095, 0.03), (0.07, 0.032), (0.06, 0.012), (0, 0.012)], 10)
+    cig = lathe("#f4f1ea", (0, 0, 0), [(0, 0), (0.01, 0), (0.017, 0.135), (0, 0.135)], 7, "x")
+    cig += disc("#c9b48a", (-0.025, 0, 0), 0.011, 0.028, "x", 7)
+    cig += ball("#e8572a", (0.138, 0, 0), 0.016, 6)
+    p += moved(_rot_y(tilt(cig, 12, "z"), 25), (-0.04, 0.038, 0.02))
+    return p
+
+
+@item
+def painel_led():
+    """Painel de LED (1 x 0,5 no teto): parte 0 é o difusor que acende."""
+    lit = rbox("main", (0, 0.008, 0), (0.9, 0.024, 0.4), 0.01)
+    frame = rbox("#d9dde2", (0, 0.022, 0), (0.98, 0.042, 0.48), 0.014)
+    return tag(lit, "lamp") + frame
+
+
+# ---------- V2 low-poly: os 38 restantes do kit Lojas e rua ----------
+
+_LP_FRUITS = ("#e8873a", "#c0392b", "#7cb342", "#f4c430", "#8e3a59", "#e57373")
+_LP_BOOKS = ("#2e5a8a", "#c0504d", "#e6c27a", "#3d6b4a", "#6b4a6b", "#f4f1ea")
+_LP_FLOWERS = ("#e57373", "#f8bbd0", "#fdd835", "#ba68c8", "#f4f1ea", "#ff8a65")
+_LP_MAGS = ("#e57373", "#4f7ea8", "#f4c430", "#f4f1ea", "#7cb342", "#ba68c8")
+_LP_CLOTHES = ("#c0504d", "#f4f1ea", "#4f7ea8", "#e6c27a", "#3d6b4a", "#d99aa8", "#2b2b2e")
+_LP_JARS = ("#c0392b", "#e8873a", "#f4c430", "#8e3a59", "#7cb342")
+
+
+def _lp_crate(x, y, z, w, d, fruit, full=True, seed=0):
+    wood = "#b08a5a"
+    p = rbox(wood, (x, y, z), (w, 0.17, d), 0.012)
+    p += box("#8f6d43", (x, y + 0.165, z), (w - 0.05, 0.02, d - 0.05))
+    if not full:
+        return p
+    nx, nz = max(2, int(round(w / 0.14))), max(2, int(round(d / 0.14)))
+    for i in range(nx):
+        for j in range(nz):
+            fx = x - (w - 0.12) / 2 + i * (w - 0.12) / max(1, nx - 1)
+            fz = z - (d - 0.12) / 2 + j * (d - 0.12) / max(1, nz - 1)
+            p += ball(fruit, (fx, y + 0.195 + ((i + j + seed) % 2) * 0.015, fz), 0.055, 6)
+    return p
+
+
+def _lp_awning(w, color="main", dy=0.0):
+    white, dark = "#f4f1ea", "#2d3036"
+    out, drop = 0.6, 0.26
+    ang = np.degrees(np.arctan2(drop, out))
+    slope = float(np.hypot(out, drop))
+    n = max(4, int(round(w / 0.2)))
+    sw = w / n
+    p = rbox(dark, (0, 0.31 + dy, -0.11), (w, 0.05, 0.05), 0.01)
+    for k in range(n):
+        sx = -w / 2 + sw * (k + 0.5)
+        col = color if k % 2 == 0 else white
+        sl = rbox(col, (0, -0.015, 0), (sw, 0.03, slope), 0.006)
+        p += moved(tilt(sl, ang, "x"), (sx, 0.21 + dy, -0.125 + out / 2))
+        p += box(col, (sx, 0.02 + dy, -0.125 + out), (sw, 0.13 if k % 2 == 0 else 0.09, 0.024))
+    for sx in (-1, 1):
+        p += tube(dark, (sx * (w / 2 - 0.05), 0.02 + dy, -0.11), (sx * (w / 2 - 0.05), 0.09 + dy, -0.125 + out - 0.02), 0.014, sides=5)
+    return p
+
+
+def _lp_hanging_sign(color="main"):
+    dark = "#2d3036"
+    p = rbox(dark, (0, 0.09, -0.11), (0.05, 0.18, 0.04), 0.01)
+    p += tube(dark, (0, 0.2, -0.11), (0, 0.2, 0.44), 0.016, sides=6)
+    p += tube(dark, (0, 0.05, -0.11), (0, 0.2, 0.1), 0.012, sides=5)
+    p += ball("#d4ad5a", (0, 0.2, 0.45), 0.024, 6)
+    for sz in (0.12, 0.38):
+        p += tube(dark, (0, 0.14, sz), (0, 0.2, sz), 0.008, sides=4)
+    p += rbox(color, (0, -0.15, 0.25), (0.06, 0.3, 0.34), 0.015)
+    p += rbox("#f4ecd8", (0, -0.125, 0.25), (0.072, 0.25, 0.28), 0.01)
+    return p
+
+
+@item
+def mesa_cafe():
+    """Mesinha de café (0,75 x 0,75, tampo em 0,74): pé de ferro e tampo redondo de pedra."""
+    dark = "#2d3036"
+    p = lathe(dark, (0, 0, 0), [(0, 0), (0.24, 0), (0.22, 0.04), (0.12, 0.09), (0.045, 0.12), (0.04, 0.67), (0.1, 0.7), (0, 0.7)], 10)
+    p += disc("main:-0.22", (0, 0.695, 0), 0.34, 0.018, "y", 14)
+    p += disc("main", (0, 0.71, 0), 0.36, 0.032, "y", 14)
+    return p
+
+
+@item
+def cadeira_cafe():
+    """Cadeira de café trançada (0,75 x 0,75): bambu e palhinha em duas cores."""
+    bam, wv = "#b8864b", "#f4f1ea"
+    p = []
+    for sx in (-1, 1):
+        p += tube(bam, (0.16 * sx, 0, 0.15), (0.16 * sx, 0.44, 0.15), 0.022, sides=6)
+        p += tube(bam, (0.16 * sx, 0, -0.16), (0.16 * sx, 0.82, -0.16), 0.022, sides=6)
+        p += tube(bam, (0.16 * sx, 0.14, -0.16), (0.16 * sx, 0.14, 0.15), 0.014, sides=5)
+    p += tube(bam, (-0.16, 0.14, 0.15), (0.16, 0.14, 0.15), 0.014, sides=5)
+    p += rbox(bam, (0, 0.43, 0), (0.38, 0.04, 0.36), 0.012)
+    for k in range(5):
+        p += box("main" if k % 2 == 0 else wv, (0, 0.474, -0.13 + k * 0.065), (0.34, 0.012, 0.064))
+    for k in range(5):
+        p += box("main" if k % 2 == 0 else wv, (-0.13 + k * 0.065, 0.68, -0.16), (0.064, 0.19, 0.028))
+    p += rbox(bam, (0, 0.77, -0.16), (0.38, 0.036, 0.04), 0.012)
+    p += rbox(bam, (0, 0.56, -0.16), (0.36, 0.03, 0.036), 0.01)
+    return p
+
+
+@item
+def ombrelone():
+    """Ombrelone de café (base 0,5 x 0,5, copa 2,2): guarda-sol quadrado em pirâmide listrada."""
+    white = "#f4f1ea"
+    p = rbox("#7d8187", (0, 0, 0), (0.46, 0.09, 0.46), 0.02)
+    p += tube("#8a6a46", (0, 0.08, 0), (0, 1.72, 0), 0.038, sides=8)
+    # 4 lados em triângulos fatiados em listras (sem sobreposição nos cantos!)
+    top = np.array([0.0, 1.7, 0.0])
+    R, rim_y = 1.08, 1.32
+    for s in range(4):
+        side = []
+        n = 6
+        for k in range(n):
+            x0, x1 = -R + (2 * R) * k / n, -R + (2 * R) * (k + 1) / n
+            col = "main" if k % 2 == 0 else white
+            va = np.array([x0, rim_y, R])
+            vb = np.array([x1, rim_y, R])
+            fn = np.cross(va - top, vb - top)
+            fn = (fn if fn[1] >= 0 else -fn) / (np.linalg.norm(fn) + 1e-12)
+            side.append((col, np.array([top, va, vb], float), np.array([fn, fn, fn], float)))
+            # Verso visível de baixo
+            side.append((col, np.array([top, vb, va], float), np.array([-fn, -fn, -fn], float)))
+            # Babado na ponta
+            fh = 0.13 if k % 2 == 0 else 0.09
+            side += box(col, ((x0 + x1) / 2, rim_y - fh / 2, R), ((x1 - x0) * 0.99, fh, 0.024))
+        p += _rot_y(side, s * 90)
+    p += lathe("#8a6a46", (0, 1.68, 0), [(0, 0), (0.065, 0), (0.03, 0.1), (0, 0.1)], 8)
+    return p
+
+
+@item
+def banca_frutas():
+    """Banca de frutas (2 x 1): cavalete de madeira com duas fileiras de caixotes coloridos."""
+    p = []
+    for sx in (-1, 1):
+        p += tube("main:-0.2", (0.85 * sx, 0, 0.25), (0.85 * sx, 0.62, 0.25), 0.036, sides=4)
+        p += tube("main:-0.2", (0.85 * sx, 0, -0.25), (0.85 * sx, 0.84, -0.25), 0.036, sides=4)
+    p += rbox("main", (0, 0.6, 0.15), (1.9, 0.05, 0.55), 0.015)
+    p += rbox("main", (0, 0.81, -0.25), (1.9, 0.05, 0.45), 0.015)
+    p += box("main:-0.1", (0, 0.72, -0.06), (1.88, 0.2, 0.04))
+    for row, (ry, rz) in enumerate(((0.65, 0.15), (0.86, -0.25))):
+        for k in range(4):
+            cx = -0.69 + k * 0.46
+            p += _lp_crate(cx, ry, rz, 0.42, 0.38, _LP_FRUITS[(k + row * 2) % len(_LP_FRUITS)], True, k + row * 4)
+            if row == 0:
+                p += box("#f4f1ea", (cx, ry + 0.1, rz + 0.2), (0.12, 0.07, 0.012))
+    return p
+
+
+@item
+def caixotes_feira():
+    """Caixotes de feira (1 x 1): pilha low-poly com frutas variadas."""
+    p = _lp_crate(-0.18, 0.0, 0.05, 0.46, 0.4, "#e8873a", False, 1)
+    p += _lp_crate(0.24, 0.0, -0.1, 0.46, 0.4, "#7cb342", True, 2)
+    p += _lp_crate(-0.16, 0.17, 0.02, 0.44, 0.38, "#c0392b", True, 3)
+    p += _lp_crate(0.22, 0.0, 0.3, 0.4, 0.3, "#f4c430", True, 4)
+    return p
+
+
+@item
+def carrinho_livros():
+    """Carrinho de livros (1 x 0,5): duas prateleiras com livros coloridos e rodinhas."""
+    dark = "#2d3036"
+    p = []
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            p += disc(dark, (0.38 * sx, 0.06, 0.12 * sz), 0.058, 0.032, "z", 8)
+        p += rbox("main:-0.14", (0.44 * sx, 0.08, 0), (0.045, 0.7, 0.4), 0.012)
+    for sy in (0.16, 0.46):
+        p += rbox("main", (0, sy, 0), (0.9, 0.04, 0.4), 0.01)
+        for k in range(10):
+            bh = 0.16 + ((k * 3 + int(sy * 10)) % 4) * 0.022
+            p += rbox(_LP_BOOKS[(k + int(sy * 10)) % len(_LP_BOOKS)], (-0.36 + k * 0.08, sy + 0.04, 0.01), (0.068, bh, 0.27), 0.008)
+    for sx in (-1, 1):
+        p += tube("main:-0.25", (0.16 * sx, 0.48, -0.04), (0.16 * sx, 0.78, -0.04), 0.014, sides=5)
+    p += rbox("#2f3a33", (0, 0.76, -0.04), (0.42, 0.15, 0.028), 0.008)
+    p += box("#e8e4da", (0, 0.835, -0.024), (0.28, 0.028, 0.006))
+    return p
+
+
+@item
+def hidrante():
+    """Hidrante (0,5 x 0,5): corpo torneado com bocas laterais e frontal."""
+    p = lathe("main:-0.2", (0, 0, 0), [(0, 0), (0.16, 0), (0.15, 0.06), (0.115, 0.07), (0.115, 0.52), (0.145, 0.54), (0.145, 0.57), (0, 0.57)], 10)
+    p += ball("main", (0, 0.58, 0), 0.112, 8, 0.85)
+    p += disc("main:-0.3", (0, 0.66, 0), 0.038, 0.05, "y", 6)
+    for sx in (-1, 1):
+        p += tube("main:-0.1", (0.1 * sx, 0.36, 0), (0.2 * sx, 0.36, 0), 0.048, sides=8)
+        p += disc("main:-0.3", (0.2 * sx, 0.36, 0), 0.056, 0.022 * sx, "x", 6)
+    p += tube("main:-0.1", (0, 0.32, 0.1), (0, 0.32, 0.2), 0.058, sides=8)
+    p += disc("main:-0.3", (0, 0.32, 0.2), 0.068, 0.024, "z", 6)
+    return p
+
+
+@item
+def balizador():
+    """Balizador de calçada (0,25 x 0,25): frade de ferro fundido."""
+    p = lathe("main", (0, 0, 0), [(0, 0), (0.095, 0), (0.088, 0.08), (0.068, 0.1), (0.052, 0.5), (0.074, 0.52), (0.055, 0.54), (0, 0.54)], 8)
+    p += ball("main:0.1", (0, 0.56, 0), 0.062, 8)
+    return p
+
+
+@item
+def bicicletario():
+    """Bicicletário (2 x 1): quatro arcos robustos de aço."""
+    p = rbox("main:-0.2", (0, 0, 0), (1.92, 0.04, 0.16), 0.012)
+    for k in range(4):
+        bx = -0.72 + k * 0.48
+        for sz in (-1, 1):
+            p += tube("main", (bx, 0.02, 0.2 * sz), (bx, 0.56, 0.2 * sz), 0.028, sides=6)
+        p += tube("main", (bx, 0.56, -0.2), (bx, 0.62, -0.14), 0.028, sides=6)
+        p += tube("main", (bx, 0.62, -0.14), (bx, 0.62, 0.14), 0.028, sides=6)
+        p += tube("main", (bx, 0.62, 0.14), (bx, 0.56, 0.2), 0.028, sides=6)
+    return p
+
+
+@item
+def floreira_calcada():
+    """Floreira de calçada (2 x 1): caixa de pedra/madeira com arbustos e flores."""
+    p = rbox("main:-0.18", (0, 0, 0), (1.86, 0.08, 0.76), 0.016)
+    p += rbox("main", (0, 0.07, 0), (1.9, 0.48, 0.8), 0.024)
+    p += rbox("main:0.1", (0, 0.53, 0), (1.98, 0.06, 0.88), 0.018)
+    p += box("#5a4434", (0, 0.57, 0), (1.78, 0.04, 0.68))
+    for k in range(3):
+        p += blob("#4f8a3a" if k % 2 == 0 else "#659a4a", (-0.58 + k * 0.58, 0.76, -0.06), (0.52, 0.4, 0.46), sides=7)
+    for k in range(6):
+        p += ball(_LP_FLOWERS[k % len(_LP_FLOWERS)], (-0.72 + k * 0.29, 0.67, 0.22), 0.072, 6)
+    return p
+
+
+@item
+def oliveira_vaso():
+    """Oliveira em vaso (1 x 1): vaso cônico de barro e copa verde-prateada."""
+    p = lathe("main", (0, 0, 0), [(0, 0), (0.22, 0), (0.29, 0.39), (0.32, 0.41), (0.32, 0.46), (0.26, 0.46), (0.25, 0.4), (0, 0.4)], 10)
+    p += disc("#5a4434", (0, 0.4, 0), 0.26, 0.03, "y", 8)
+    p += tube("#6b5440", (0, 0.4, 0), (0.04, 1.05, 0), 0.045, 0.03, 6)
+    p += tube("#6b5440", (0.02, 0.88, 0), (0.14, 1.12, 0.04), 0.028, 0.02, 5)
+    for ox, oy, oz, sz, col in (
+        (0.0, 1.24, 0.0, (0.58, 0.42, 0.56), "#8a9a6a"),
+        (0.24, 1.18, 0.12, (0.4, 0.3, 0.38), "#a0ae82"),
+        (-0.22, 1.2, -0.14, (0.42, 0.32, 0.4), "#94a676"),
+        (0.04, 1.44, -0.02, (0.44, 0.3, 0.42), "#a8b48a"),
+    ):
+        p += blob(col, (ox, oy, oz), sz, sides=7)
+    return p
+
+
+@item
+def topiaria():
+    """Topiária em vaso (0,5 x 0,5): buxinho redondo em vaso quadrado."""
+    p = rbox("main", (0, 0, 0), (0.36, 0.34, 0.36), 0.022)
+    p += rbox("main:-0.1", (0, 0.33, 0), (0.42, 0.05, 0.42), 0.015)
+    p += tube("#6b5440", (0, 0.36, 0), (0, 0.62, 0), 0.026, sides=6)
+    p += ball("#3f7a36", (0, 0.78, 0), 0.22, 8)
+    return p
+
+
+@item
+def banca_jornal():
+    """Banca de jornal (2 x 2): quiosque com balcão, letreiro e revistas coloridas."""
+    p = rbox("main", (0, 0, -0.2), (1.8, 1.32, 1.3), 0.03)
+    p += rbox("main:-0.25", (0, 1.32, 0), (2.02, 0.1, 1.96), 0.025)
+    p += rbox("main:-0.35", (0, 1.41, 0), (1.8, 0.06, 1.7), 0.018)
+    p += rbox("#f4f1ea", (0, 1.07, 0.465), (1.76, 0.22, 0.04), 0.01)
+    for k in range(5):
+        p += box("main:-0.3", (-0.52 + k * 0.26, 1.18, 0.49), (0.16, 0.07, 0.01))
+    p += box("#3a2e24", (0, 0.88, 0.46), (1.52, 0.34, 0.024))
+    p += rbox("#a8794a", (0, 0.69, 0.62), (1.72, 0.05, 0.32), 0.012)
+    for k in range(4):
+        p += box("#e8e4da", (-0.54 + k * 0.36, 0.755, 0.62), (0.24, 0.03, 0.25))
+    for sx in (-1, 1):
+        p += tube("main:-0.25", (0.88 * sx, 0, 0.6), (0.88 * sx, 1.34, 0.6), 0.036, sides=4)
+    for row in range(2):
+        for k in range(6):
+            mg = box(_LP_MAGS[(k + row * 3) % len(_LP_MAGS)], (0, 0, 0), (0.2, 0.24, 0.022))
+            p += moved(tilt(mg, -10, "x"), (-0.65 + k * 0.26, 0.22 + row * 0.27, 0.47))
+    return p
+
+
+@item
+def relogio_rua():
+    """Relógio de rua (1 x 1): poste de ferro com mostrador de dupla face."""
+    dark = "#2d3036"
+    p = rbox("main:-0.1", (0, 0, 0), (0.42, 0.12, 0.42), 0.02)
+    p += lathe("main", (0, 0.11, 0), [(0, 0), (0.14, 0), (0.08, 0.18), (0.048, 0.22), (0.048, 1.54), (0.09, 1.58), (0, 1.58)], 8)
+    p += disc("main", (0, 1.94, -0.09), 0.26, 0.18, "z", 12)
+    for s in (-1, 1):
+        p += disc("#f4f1ea", (0, 1.94, 0.09 * s), 0.21, 0.014 * s, "z", 12)
+        p += box(dark, (0, 2.01, 0.1 * s), (0.022, 0.14, 0.01))
+        p += box(dark, (0.05, 1.94, 0.1 * s), (0.11, 0.022, 0.01))
+    p += ball("#d4ad5a", (0, 2.23, 0), 0.05, 6)
+    return p
+
+
+@item
+def caixa_postal():
+    """Caixa de correio de rua (0,5 x 0,5): poste, topo arredondado e boca de cartas."""
+    p = tube("main:-0.28", (0, 0, 0), (0, 0.6, 0), 0.06, sides=8)
+    p += rbox("main", (0, 0.58, 0), (0.42, 0.48, 0.36), 0.025)
+    p += disc("main", (-0.21, 1.05, 0), 0.18, 0.42, "x", 10)
+    p += box("#2d3036", (0, 0.94, 0.182), (0.26, 0.04, 0.022))
+    p += box("#2e4a6b", (0, 0.72, 0.182), (0.22, 0.13, 0.012))
+    return p
+
+
+@item
+def aquecedor_externo():
+    """Aquecedor de varanda (0,5 x 0,5): parte 0 é a grade acesa que esquenta a luz."""
+    lit = rbox("#ff9a4a", (0, 1.44, 0), (0.2, 0.2, 0.2), 0.04)
+    body = lathe("main", (0, 0, 0), [(0, 0), (0.22, 0), (0.19, 0.08), (0.16, 0.1), (0.13, 0.52), (0.036, 0.56), (0.036, 1.46), (0, 1.46)], 10)
+    body += lathe("main", (0, 1.62, 0), [(0, 0), (0.42, 0), (0.08, 0.12), (0.05, 0.16), (0, 0.16)], 12)
+    return tag(lit, "lamp") + body
+
+
+@item
+def divisoria_cafe():
+    """Cerquinha de varanda (2 x 1): postes escuros, lona listrada e jardineira."""
+    p = []
+    for sx in (-1, 0, 1):
+        p += rbox("main:-0.3", (0.92 * sx, 0, 0), (0.08, 0.82, 0.08), 0.012)
+    for k in range(6):
+        side = -0.92 + (k + 0.5) * (1.84 / 6)
+        p += box("main" if k % 2 == 0 else "#f4f1ea", (side, 0.42, 0), (1.84 / 6, 0.58, 0.036))
+    p += rbox("#8a6a46", (0, 0.79, 0), (1.92, 0.12, 0.24), 0.016)
+    for k in range(7):
+        col = "#4f8a3a" if k % 2 == 0 else _LP_FLOWERS[k % len(_LP_FLOWERS)]
+        p += ball(col, (-0.75 + k * 0.25, 0.94, 0), 0.09, 6)
+    return p
+
+
+@item
+def cardapio_pedestal():
+    """Cardápio de pé (0,5 x 0,5): parte 0 é a luzinha de cima que acende."""
+    lit = rbox("#ffe2a8", (0, 1.22, 0.02), (0.14, 0.06, 0.09), 0.012)
+    dark = "#2d3036"
+    body = disc(dark, (0, 0, 0), 0.19, 0.06, "y", 10)
+    body += tube(dark, (0, 0.05, 0), (0, 0.96, 0), 0.028, sides=8)
+    board = rbox("main", (0, -0.24, 0), (0.44, 0.48, 0.045), 0.014)
+    board += box("#f4ecd8", (0, 0, 0.025), (0.36, 0.4, 0.01))
+    for k in range(4):
+        board += box("#6b4a2b", (0, 0.12 - k * 0.075, 0.033), (0.24 - (k % 2) * 0.05, 0.02, 0.005))
+    body += moved(tilt(board, -25, "x"), (0, 1.0, 0.03))
+    body += box(dark, (0, 1.28, -0.06), (0.03, 0.04, 0.2))
+    return tag(lit, "lamp") + body
+
+
+@item
+def expositor_paes():
+    """Expositor de pães (2 x 1): 3 prateleiras inclinadas com cestos de pães e baguetes."""
+    p = []
+    for sx in (-1, 1):
+        p += rbox("main:-0.15", (0.94 * sx, 0, 0), (0.065, 1.44, 0.6), 0.015)
+    p += rbox("main", (0, 1.4, 0), (1.96, 0.06, 0.66), 0.015)
+    for st in range(3):
+        sy = 0.28 + st * 0.4
+        sh = rbox("main", (0, 0, 0), (1.84, 0.045, 0.56), 0.01)
+        for k in range(4):
+            bx = -0.66 + k * 0.44
+            sh += rbox("#c49a5a", (bx, 0.04, 0), (0.38, 0.1, 0.42), 0.012)
+            for q in range(2):
+                bcol = "#c98a42" if (st + k + q) % 2 == 0 else "#e0b070"
+                sh += blob(bcol, (bx - 0.08 + q * 0.16, 0.16, 0.02 * (q - 0.5)), (0.11, 0.09, 0.28 if (st + k) % 2 == 0 else 0.15), sides=6)
+        p += moved(tilt(sh, 12, "x"), (0, sy, 0.02))
+    return p
+
+
+@item
+def balcao_loja():
+    """Balcão de loja (2 x 1, tampo em 0,86): madeira almofadada."""
+    p = rbox("main:-0.28", (0, 0, 0.02), (1.96, 0.08, 0.86), 0.015)
+    p += rbox("main", (0, 0.07, -0.02), (1.96, 0.76, 0.86), 0.026)
+    p += rbox("main:-0.18", (0, 0.82, 0), (2.02, 0.045, 0.96), 0.016)
+    for k in range(4):
+        p += rbox("main:0.1", (-0.72 + k * 0.48, 0.15, 0.405), (0.38, 0.58, 0.028), 0.012)
+    return p
+
+
+@item
+def estante_mercearia():
+    """Estante de mercearia (2 x 1): 4 prateleiras cheias de potes, latas e pacotes."""
+    p = rbox("main:-0.2", (0, 0, -0.24), (1.96, 1.5, 0.05), 0.015)
+    for sx in (-1, 1):
+        p += rbox("main", (0.96 * sx, 0, -0.02), (0.055, 1.5, 0.48), 0.012)
+    p += rbox("main", (0, 1.48, -0.02), (2.0, 0.065, 0.52), 0.016)
+    for st in range(4):
+        sy = 0.1 + st * 0.35
+        p += rbox("main", (0, sy, -0.02), (1.88, 0.036, 0.46), 0.01)
+        for k in range(7):
+            gx = -0.76 + k * 0.253
+            col = _LP_JARS[(k + st) % len(_LP_JARS)]
+            if (st + k) % 2 == 0:
+                p += lathe(col, (gx, sy + 0.035, 0.02), [(0, 0), (0.072, 0), (0.072, 0.16), (0, 0.16)], 8)
+                p += disc("#d4ad5a", (gx, sy + 0.195, 0.02), 0.075, 0.028, "y", 8)
+            else:
+                p += rbox(col, (gx, sy + 0.035, 0.02), (0.16, 0.21, 0.1), 0.012)
+    return p
+
+
+@item
+def arara_roupas():
+    """Arara de roupas (2 x 1): estrutura cromada com rodinhas e roupas coloridas."""
+    dark = "#2d3036"
+    p = []
+    for sx in (-1, 1):
+        p += tube(STEEL, (0.9 * sx, 0.06, 0), (0.9 * sx, 1.38, 0), 0.026, sides=6)
+        p += rbox(STEEL, (0.9 * sx, 0.04, 0), (0.06, 0.04, 0.5), 0.01)
+        for sz in (-1, 1):
+            p += ball(dark, (0.9 * sx, 0.03, 0.22 * sz), 0.034, 6)
+    p += tube(STEEL, (-0.92, 1.38, 0), (0.92, 1.38, 0), 0.022, sides=6)
+    for k in range(9):
+        hx = -0.72 + k * 0.18
+        cc = _LP_CLOTHES[k % len(_LP_CLOTHES)]
+        p += box(dark, (hx, 1.33, 0), (0.016, 0.1, 0.016))
+        p += rbox(cc, (hx, 0.72 - (k % 2) * 0.08, 0), (0.08, 0.56 + (k % 2) * 0.08, 0.38), 0.02)
+    return p
+
+
+@item
+def manequim():
+    """Manequim de vitrine (0,5 x 0,5): vestido em cor main sobre pedestal."""
+    dark, skin = "#2d3036", "#e8dcc4"
+    p = disc(dark, (0, 0, 0), 0.18, 0.045, "y", 10)
+    p += tube(dark, (0, 0.04, 0), (0, 0.68, 0), 0.022, sides=6)
+    p += lathe("main", (0, 0.64, 0), [(0, 0), (0.17, 0), (0.11, 0.28), (0.155, 0.44), (0.125, 0.48), (0, 0.48)], 10)
+    p += lathe(skin, (0, 1.1, 0), [(0, 0), (0.12, 0), (0.095, 0.18), (0.038, 0.22), (0.038, 0.28), (0, 0.28)], 8)
+    p += ball(skin, (0, 1.44, 0), 0.082, 8, 1.15)
+    return p
+
+
+@item
+def toldo():
+    """Toldo listrado (1 x 0,5 na parede)."""
+    return _lp_awning(1.0)
+
+
+@item
+def toldo_largo():
+    """Toldo listrado largo (2 x 0,5 na parede)."""
+    return _lp_awning(2.0)
+
+
+@item
+def letreiro_toldo():
+    """Fachada com letreiro e toldo (2 x 0,5 na parede)."""
+    p = rbox("main:-0.28", (0, 0.27, -0.1), (1.96, 0.3, 0.06), 0.015)
+    p += rbox("#f4ecd8", (0, 0.31, -0.07), (1.82, 0.22, 0.024), 0.008)
+    for k in range(6):
+        p += box("main:-0.3", (-0.6 + k * 0.24, 0.42, -0.052), (0.15, 0.08, 0.012))
+    p += _lp_awning(2.0, "main", -0.08)
+    return p
+
+
+@item
+def letreiro_loja():
+    """Letreiro de loja (2 x 0,25 na parede): parte 0 são as 2 luminárias que acendem."""
+    lit = rbox("#ffe2a8", (-0.62, 0.37, 0.13), (0.14, 0.06, 0.09), 0.012)
+    lit += rbox("#ffe2a8", (0.62, 0.37, 0.13), (0.14, 0.06, 0.09), 0.012)
+    body = rbox("main", (0, 0.0, -0.1), (1.92, 0.34, 0.06), 0.015)
+    body += rbox("main:-0.22", (0, 0.04, -0.07), (1.8, 0.26, 0.024), 0.01)
+    for k in range(6):
+        body += box("#d4ad5a", (-0.6 + k * 0.24, 0.17, -0.052), (0.15, 0.11, 0.012))
+    for sx in (-1, 1):
+        body += tube("#2d3036", (0.62 * sx, 0.34, -0.1), (0.62 * sx, 0.43, 0.13), 0.014, sides=5)
+    return tag(lit, "lamp") + body
+
+
+@item
+def placa_cafe():
+    """Placa de café (0,5 x 0,25 na parede): bandeira com xícara."""
+    p = _lp_hanging_sign()
+    p += rbox("#6b4a2b", (0, -0.04, 0.25), (0.095, 0.11, 0.12), 0.02)
+    p += box("#6b4a2b", (0, -0.06, 0.25), (0.095, 0.02, 0.2))
+    return p
+
+
+@item
+def placa_padaria():
+    """Placa de padaria (0,5 x 0,25 na parede): bandeira com pão dourado."""
+    p = _lp_hanging_sign()
+    p += blob("#d9a35a", (0, 0.0, 0.25), (0.11, 0.1, 0.22), sides=8)
+    for k in range(3):
+        p += box("#8a5a2b", (0, 0.035, 0.19 + k * 0.06), (0.115, 0.018, 0.02))
+    return p
+
+
+@item
+def placa_flores():
+    """Placa de floricultura (0,5 x 0,25 na parede): bandeira com flor."""
+    p = _lp_hanging_sign()
+    for sx in (-1, 1):
+        p += box("#4f8a3a", (0.042 * sx, -0.05, 0.25), (0.016, 0.12, 0.026))
+        for k in range(5):
+            a = k * 2 * np.pi / 5
+            p += ball("#e57373", (0.046 * sx, 0.04 + np.cos(a) * 0.048, 0.25 + np.sin(a) * 0.048), 0.032, 6)
+        p += ball("#fdd835", (0.052 * sx, 0.04, 0.25), 0.026, 6)
+    return p
+
+
+@item
+def floreira_janela():
+    """Floreira de janela (1 x 0,25 na parede): floreira de terracota com gerânios."""
+    for sx in (-1, 1):
+        p = [] if sx == -1 else p
+        p += box("#2d3036", (0.35 * sx, 0.0, -0.06), (0.035, 0.12, 0.13))
+    p += rbox("#b5654a", (0, 0.01, -0.02), (0.92, 0.14, 0.2), 0.016)
+    p += rbox("#c47a5a", (0, 0.14, -0.02), (0.98, 0.036, 0.24), 0.012)
+    for k in range(5):
+        fx = -0.36 + k * 0.18
+        p += blob("#3f7a36" if k % 2 == 0 else "#529144", (fx, 0.22, -0.02), (0.2, 0.14, 0.18), sides=6)
+        p += ball("main", (fx + 0.01, 0.29, 0.01), 0.052, 6)
+    return p
+
+
+@item
+def lampiao_parede():
+    """Lampião de parede (0,5 x 0,25 na parede): parte 0 é o vidro iluminado."""
+    lit = rbox("#ffe2a8", (0, -0.09, 0.12), (0.14, 0.18, 0.14), 0.015)
+    body = rbox("main", (0, -0.12, -0.11), (0.12, 0.24, 0.04), 0.01)
+    body += tube("main", (0, 0.12, -0.11), (0, 0.12, 0.12), 0.018, sides=6)
+    body += lathe("main", (0, 0.09, 0.12), [(0, 0), (0.14, 0), (0.04, 0.09), (0, 0.09)], 4)
+    body += rbox("main", (0, -0.12, 0.12), (0.16, 0.036, 0.16), 0.01)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            body += box("main", (0.072 * sx, 0.0, 0.12 + 0.072 * sz), (0.022, 0.2, 0.022))
+    return tag(lit, "lamp") + body
+
+
+@item
+def condensadora():
+    """Ar-condicionado externo (0,75 x 0,5 na parede): unidade nas mãos-francesas com cano."""
+    dark = "#2d3036"
+    p = []
+    for sx in (-1, 1):
+        p += box(dark, (0.28 * sx, -0.02, 0.0), (0.036, 0.036, 0.4))
+        p += tube(dark, (0.28 * sx, -0.22, -0.12), (0.28 * sx, -0.02, 0.14), 0.018, sides=5)
+    p += rbox("main", (0, 0.0, 0.03), (0.7, 0.42, 0.3), 0.024)
+    p += disc("#7d858d", (-0.08, 0.21, 0.175), 0.15, 0.022, "z", 12)
+    p += disc("#2d3036", (-0.08, 0.21, 0.188), 0.11, 0.012, "z", 10)
+    p += rbox("main:-0.12", (0.24, 0.06, 0.18), (0.13, 0.28, 0.018), 0.008)
+    p += tube("#e8e4da", (0.36, 0.12, -0.08), (0.36, -0.28, -0.08), 0.022, sides=6)
+    return p
+
+
+@item
+def sacada_ferro():
+    """Sacada de ferro (1 x 0,5 na parede): base de pedra, gradil e 2 vasinhos."""
+    p = rbox("#cfc8bb", (0, 0.0, 0.1), (1.02, 0.07, 0.48), 0.016)
+    for sx in (-1, 1):
+        p += tube("#cfc8bb", (0.4 * sx, -0.22, -0.1), (0.4 * sx, 0.02, 0.24), 0.026, sides=5)
+    p += rbox("main", (0, 0.56, 0.31), (1.02, 0.045, 0.045), 0.012)
+    p += rbox("main", (0, 0.08, 0.31), (1.02, 0.03, 0.03), 0.008)
+    for sx in (-1, 1):
+        p += tube("main", (0.48 * sx, 0.58, -0.11), (0.48 * sx, 0.58, 0.31), 0.022, sides=6)
+        p += tube("main", (0.48 * sx, 0.06, 0.31), (0.48 * sx, 0.58, 0.31), 0.022, sides=6)
+        for k in range(3):
+            p += box("main", (0.48 * sx, 0.32, -0.04 + k * 0.12), (0.022, 0.48, 0.022))
+    for k in range(9):
+        p += box("main", (-0.36 + k * 0.09, 0.32, 0.31), (0.02, 0.48, 0.02))
+    for sx in (-1, 1):
+        vx = 0.32 * sx
+        p += lathe("#b5654a", (vx, 0.065, 0.12), [(0, 0), (0.06, 0), (0.08, 0.16), (0, 0.16)], 8)
+        p += blob("#3f7a36", (vx, 0.28, 0.12), (0.19, 0.15, 0.19), sides=6)
+        p += ball("#e57373" if sx > 0 else "#fdd835", (vx + 0.02, 0.35, 0.14), 0.046, 6)
+    return p
+
+
+@item
+def cardapio_parede():
+    """Cardápio de parede (0,75 x 0,25): quadro-negro com moldura e linhas de giz."""
+    p = rbox("main", (0, 0.0, -0.1), (0.68, 0.62, 0.045), 0.015)
+    p += box("#2f3a33", (0, 0.31, -0.074), (0.56, 0.5, 0.01))
+    p += box("#e8c14a", (0, 0.5, -0.066), (0.32, 0.04, 0.006))
+    for k in range(4):
+        p += box("#f4f1ea", (-0.04, 0.4 - k * 0.08, -0.066), (0.3 - (k % 2) * 0.06, 0.024, 0.005))
+        p += box("#f4f1ea", (0.2, 0.4 - k * 0.08, -0.066), (0.055, 0.024, 0.005))
+    return p
+
+
+@item
+def relogio_bandeira():
+    """Relógio de fachada (0,5 x 0,25 na parede): dupla face saindo no braço de ferro."""
+    dark = "#2d3036"
+    p = rbox("main", (0, -0.05, -0.11), (0.11, 0.3, 0.04), 0.012)
+    for y in (0.02, 0.18):
+        p += tube("main", (0, y, -0.11), (0, y, 0.18), 0.018, sides=6)
+    p += disc("main", (-0.055, 0.1, 0.32), 0.18, 0.11, "x", 12)
+    for s in (-1, 1):
+        p += disc("#f4f1ea", (0.056 * s, 0.1, 0.32), 0.145, 0.012 * s, "x", 12)
+        p += box(dark, (0.066 * s, 0.14, 0.32), (0.008, 0.085, 0.016))
+        p += box(dark, (0.066 * s, 0.1, 0.35), (0.008, 0.016, 0.068))
+    p += ball("#d4ad5a", (0, 0.3, 0.32), 0.035, 6)
+    return p
+
+
+@item
+def vaso_pendurado():
+    """Vaso pendurado (0,5 x 0,25 na parede): braço de ferro e folhagem caindo."""
+    dark = "#2d3036"
+    p = rbox(dark, (0, 0.22, -0.11), (0.07, 0.18, 0.03), 0.01)
+    p += tube(dark, (0, 0.36, -0.11), (0, 0.36, 0.24), 0.014, sides=6)
+    p += tube(dark, (0, 0.22, -0.11), (0, 0.36, 0.08), 0.01, sides=5)
+    for k in range(3):
+        a = k * 2 * np.pi / 3
+        p += tube(dark, (0, 0.36, 0.2), (np.cos(a) * 0.095, 0.14, 0.2 + np.sin(a) * 0.095), 0.006, sides=4)
+    p += lathe("main", (0, 0.01, 0.2), [(0, 0), (0.075, 0), (0.11, 0.14), (0, 0.14)], 10)
+    p += blob("#3f7a36", (0, 0.17, 0.2), (0.26, 0.13, 0.26), sides=7)
+    for k in range(5):
+        a = k * 2 * np.pi / 5
+        p += blob("#4f8a3a", (np.cos(a) * 0.11, 0.04, 0.2 + np.sin(a) * 0.11), (0.07, 0.22, 0.07), sides=5)
+    return p
+
+
+@item
+def poste_barbearia():
+    """Poste de barbearia (0,25 x 0,25 na parede): cilindro listrado."""
+    p = rbox("#cfd6dc", (0, -0.04, -0.11), (0.09, 0.52, 0.035), 0.012)
+    p += lathe("#cfd6dc", (0, -0.06, 0.02), [(0, 0), (0.068, 0), (0.068, 0.055), (0, 0.055)], 10)
+    p += lathe("#cfd6dc", (0, 0.45, 0.02), [(0, 0), (0.068, 0), (0.068, 0.055), (0, 0.055)], 10)
+    cols = ("#c0392b", "#f4f1ea", "#2e4a8a")
+    for k in range(9):
+        p += lathe(cols[k % 3], (0, 0.0 + k * 0.05, 0.02), [(0, 0), (0.052, 0), (0.052, 0.05), (0, 0.05)], 10)
+    p += ball("#cfd6dc", (0, 0.53, 0.02), 0.052, 8)
+    return p
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name, f in ALL.items():

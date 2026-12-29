@@ -3,46 +3,35 @@
 Comparação com o modo construção do The Sims 4. Ordem = impacto para quem gosta de
 construir e decorar ÷ esforço. Marque `[x]` conforme for ficando pronto.
 
-## 📍 Onde paramos (17/12/2026)
-Trocando os móveis de caixas por modelos: 289 itens prontos, 30 ainda em caixas (com quinas arredondadas).
+## 📍 Onde paramos (28/12/2026)
+Catálogo com **391/391 itens (100%)** com modelo `.json` próprio em `models/` — **0 itens em caixas** e **0 pendentes** em `scripts/models.gd`!
 
-Próximos passos, nesta ordem:
-1. **Bichos e veículos** (feito): carro, hatch, SUV, picape, van e esportivo (Car Kit; também na rua e nas
-   garagens dos vizinhos, com farol que acende à noite); cachorro, gato, calopsita, bicicleta e moto feitos
-   por código em `make_models.py` (o Cube Pets foi testado e recusado: estilo "cubo com carinha"). Pelagem de
-   duas cores: partes `acc_light`/`acc_dark` (ver `Models._build`). Faltam: carro antigo, gaiolas, poleiro e
-   os cachorros que passeiam na rua (de caixas, porque as pernas balançam).
-   Quaternius (Ultimate House Interior, CC0, OBJ, lido por `obj()` em `make_models.py`): já usados colunas
-   (quadrada, redonda, clássica), lustre clássico e as cortinas novas (simples e dupla, que aceitam janela atrás:
-   `"walls": [..., "janela"]`). Ainda aproveitáveis de lá: pendentes geométricos, plantas de vaso, chuveiro
-   com cortina, lareira de mármore. KayKit (Furniture, Restaurant, Halloween): estilo de brinquedo grosso e
-   quase tudo repete o que já temos; não usado.
-2. **Redondos que estão quadrados** (feito): spot embutido, trilho com spots, pendente triplo, lustre em anéis,
-   lustre de roda, ventilador de teto, globo, chafariz, gnomo, flamingo de jardim, boia de flamingo e colchão
-   inflável. O painel de LED é reto de propósito e ficou como está.
-3. **Escadas com corrimão e área gourmet** (feito): escada reta, em L, em U (com guarda-corpo no patamar) e
-   caracol; churrasqueira, churrasqueira grande, forno de pizza, bancadas, pia gourmet (torneira com mola) e
-   frigobar (num vão da bancada, com latas e garrafas). Tijolo à vista de verdade (`brickwork` em
-   `make_models.py`). O gabinete do banheiro foi refeito com uma cuba só e torneira fina.
-4. **Sala, banheiro, lazer, bichos, área externa e jardim** (feito): piano, aquário, relógio de pêndulo,
-   xadrez, canto alemão, banheira vitoriana, chuveiro, sinuca, hidromassagem, ofurô, academia, playground,
-   gaiolas e poleiro com a calopsita, casinha de cachorro, gol, basquete, vôlei, varal, carro antigo,
-   trepadeiras, estufa etc. Feitos em código (`make_models.py`, "passo 4").
-5. **O resto** (30): bar e restaurante (chopeira, jukebox, adega, vitrine...), escola e escritório,
-   airfryer, bong, baseado. O que é naturalmente reto (lousa, mural, quadro, painel de LED) pode ficar
-   por último ou como está.
-6. Depois dos modelos: música de fundo e a parte do presente (no fim desta lista).
+### Feito em 28/12
+- **Todos os 30 itens antigos em caixas + todos os 40 itens do kit *Lojas e rua* (70 no total)** foram convertidos para modelos `.json` V2 low-poly em `tools/make_models.py` e `models/*.json`. Agora 100% dos 391 itens do `Catalog.OBJECTS` usam malha própria em `models/`.
+
+### Feito antes (17–20/12)
+- **Bairro renovado** (`f090886`): mata e dois anéis de morros no horizonte (brancos no inverno), névoa que acompanha o zoom, câmera limitada ao bairro, vizinhos encostados no terreno com cerca e quintais vivos, padaria e café na rua da frente.
+- **Cenários prontos — base + Clareira de outono** (`e6e04f0`): menu com 15 cartões (foto nos prontos; "em breve" nos demais), tamanho/chão/estação/tempo/hora fixos por cenário, save guarda o cenário (antigos abrem no bairro), partículas vivas, **31 modelos novos** de natureza e campo (`cerejeira`, `salgueiro`, `girassol`, `lavanda`, `pier`, `moinho`, `cabana`, `poco`, `ponte_madeira`, `espantalho`...), pintura **Toras de madeira** (`w_toras`), **Porta rústica**, empena acompanhando a pintura externa e correção de foco ao clicar fora da busca.
+- **Clareira polida** (`4f5acaa`): luz própria por cenário, relevo em volta do lote (shader), rio e trilhas curvos, serras em três camadas, sombras de contato falsas, folhas caindo girando, borboletas no pomar, vento nas plantas, revoada circulando, janelas da cabana que acendem, zoom máximo curto e modelo `folhas_secas`.
+- **Terreno entre prédios (`estreito`) e kit Lojas e rua** (`9a99bef`): rua com calçadas, faixas e bueiros, carros estacionados com faróis à noite, prédios laterais que somem aos poucos, lojas com vitrine e interior iluminado, quintais com varais, chaminés com fumaça, varais de luz, vilas na serra; **40 itens novos** no catálogo (`toldo`, `letreiro_loja`, `mesa_cafe`, `banca_flores`, `hidrante`, `balcao_loja`...), **porta de loja**, **vitrine**, **janela pequena** e **janela em arco**; toldos/letreiros sobre portas e janelas; miniaturas ajustadas e nuvens redondas.
+
+### Próximos passos, nesta ordem
+1. **Cenários prontos restantes (13)**: já existem o `bairro` (livre), `clareira` e `estreito`. Faltam construir os entornos de: `prado`, `cerejeiras`, `termas`, `lavanda`, `lago`, `ilhota`, `praia`, `pantano`, `oasis`, `vila`, `ruinas`, `montanha` e `ilha_ceu` (ver seção *Prioridade 7*).
+2. **Música de fundo**: o slider *"Som de fundo"* já existe nas Configurações, mas hoje só toca chuva.
+3. **Parte do presente** (no fim desta lista): tela inicial com mensagem, réplica da nossa casa, objetos especiais e easter egg.
+
+### Concluído antes (17/12)
+- **Bichos e veículos**: carro, hatch, SUV, picape, van e esportivo (Car Kit; também na rua e nas garagens dos vizinhos, com farol que acende à noite); cachorro, gato, calopsita, bicicleta e moto feitos por código em `make_models.py` (o Cube Pets foi testado e recusado: estilo "cubo com carinha"). Pelagem de duas cores: partes `acc_light`/`acc_dark` (ver `Models._build`). Faltam só os cachorros que passeiam na rua (de caixas, porque as pernas balançam). Quaternius (Ultimate House Interior, CC0, OBJ, lido por `obj()` em `make_models.py`): já usados colunas, lustre clássico e cortinas; ainda aproveitáveis: pendentes geométricos, plantas de vaso, chuveiro com cortina, lareira de mármore. KayKit descartado por repetir itens com estilo de brinquedo grosso.
+- **Redondos que estavam quadrados**: spot embutido, trilho com spots, pendente triplo, lustre em anéis, lustre de roda, ventilador de teto, globo, chafariz, gnomo, flamingo de jardim, boia de flamingo e colchão inflável.
+- **Escadas com corrimão e área gourmet**: escada reta, em L, em U e caracol; churrasqueiras, forno de pizza, bancadas, pia gourmet e frigobar; tijolo à vista (`brickwork`) e gabinete do banheiro refeito.
+- **Sala, banheiro, lazer, bichos, área externa e jardim**: piano, aquário, relógio de pêndulo, xadrez, canto alemão, banheira vitoriana, chuveiro, sinuca, hidromassagem, ofurô, academia, playground, gaiolas e poleiro com calopsita, casinha de cachorro, gol, basquete, vôlei, varal, carro antigo, trepadeiras, estufa etc.
+- **Tela de Configurações** (menu inicial e durante o jogo): tela cheia/janela, resoluções ultrawide (`aspect=expand`), tamanho da interface, VSync, limite de fps, resolução 3D, antisserrilhado, sombras, luz de preenchimento, lâmpadas, trânsito, pássaros, volumes e velocidade da câmera.
 
 Para decidir: quinas mais retas (como as do kit) ou mais arredondadas.
 
-Feito em 17/12: tela de **Configurações** (menu inicial): tela cheia/janela, resoluções ultrawide, tamanho da
-interface, VSync, limite de fps, resolução 3D, antisserrilhado, sombras, luz de preenchimento (ligada por
-padrão, pode desligar), lâmpadas, trânsito, pássaros, volumes e velocidade da câmera. O projeto passou a
-usar `aspect=expand`: em ultrawide a cena se abre para os lados.
-
 Como trocar um item: escrever a função dele em `tools/make_models.py` (o nome da função é o id no
 catálogo), rodar `python3 tools/make_models.py PASTA_DOS_KITS id_do_item` e abrir o jogo. Para voltar um
-item antigo às caixas, basta apagar `models/id_do_item.json` (os 75 itens novos só existem como modelo).
+item antigo às caixas, basta apagar `models/id_do_item.json` (os itens que só existem como modelo `.json` ou em `scripts/models.gd` dependem dele).
 
 ## ✅ Já tem
 - Parede reta e ferramenta de cômodo retangular
@@ -59,7 +48,7 @@ item antigo às caixas, basta apagar `models/id_do_item.json` (os 75 itens novos
 
 ## Prioridade 1: o essencial para "parecer Sims"
 - [x] Paredes baixas / recorte no 3D (modos alto, recortado, baixo): tecla P ou End
-- [ ] Modelos 3D no lugar das caixas, com as caixas como reserva (132 itens trocados e 75 novos, com os kits CC0 do Kenney; 110 ainda em caixas, agora com quinas arredondadas: carros, bichos, escadas com corrimão, colunas...)
+- [x] Modelos 3D no lugar das caixas (**391/391** itens do catálogo com modelo `.json` próprio em `models/`, sendo os 70 finais em V2 low-poly)
 - [x] Texturas de verdade para pisos, paredes e telhados (fotos CC0, com relevo e brilho)
 - [x] Rotação: R = 45° (já existia), Alt+R = 15°, Shift inverte o sentido
 - [x] Colocação livre com Alt (móveis podem se sobrepor)
@@ -119,6 +108,27 @@ Saíram da tela porque ainda não estavam boas. Casas antigas que usam continuam
 - [x] Animação ao colocar objetos
 - [x] Modo foto
 - [x] Clima e estações
+- [x] Tela de Configurações (tela cheia/ultrawide, gráficos, desempenho, volumes, câmera)
+
+## Prioridade 7: cenários prontos e entorno
+- [x] Bairro renovado (mata, morros no horizonte, vizinhos colados, lojas na rua da frente)
+- [x] Base dos cenários prontos (menu com 15 cartões, clima/hora fixos, partículas vivas, relevo em volta e luz própria)
+- [x] Kit *Lojas e rua* (40 itens), porta de loja, vitrine, janela pequena, janela em arco, pintura de toras e porta rústica
+- [x] **Clareira de outono** (`clareira`) — polida com relevo, rio curvo, serras em camadas, vento e vida
+- [x] **Terreno entre prédios** (`estreito`) — rua, fachadas, lojas iluminadas, varais, chaminés e horizonte
+- [ ] **Prado de flores** (`prado`)
+- [ ] **Jardim de cerejeiras** (`cerejeiras`)
+- [ ] **Vale nevado com termas** (`termas`)
+- [ ] **Campo de lavanda** (`lavanda`)
+- [ ] **Margem do lago** (`lago`)
+- [ ] **Ilhota no lago** (`ilhota`)
+- [ ] **Praia com falésia** (`praia`)
+- [ ] **Pântano dos vagalumes** (`pantano`)
+- [ ] **Oásis no deserto** (`oasis`)
+- [ ] **Rua de vila antiga** (`vila`)
+- [ ] **Ruínas com árvore gigante** (`ruinas`)
+- [ ] **Terraço na montanha** (`montanha`)
+- [ ] **Ilha flutuante** (`ilha_ceu`)
 
 ## 💕 Extra: presente
 - [ ] Tela inicial com mensagem
